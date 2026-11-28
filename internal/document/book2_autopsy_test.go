@@ -1,6 +1,7 @@
 package document_test
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -140,7 +141,7 @@ func TestBook2MissAutopsy(t *testing.T) {
 	t.Logf("Book2: %d 块 / %d 向量（model=%s, status=%s）｜生产管线：词法50+向量50→FuseRRF(50)→扩池精排(融合16∪向量40)→去重10",
 		len(chunks), len(vrows), emb.Model(), state.IndexStatus)
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 
 	type rowOut struct {
 		name           string

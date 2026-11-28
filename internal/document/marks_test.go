@@ -8,6 +8,7 @@ package document
 //   - parseHeadingMarks 往返与容错。
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func TestAssignMarkSectionPathsMidpoint(t *testing.T) {
 		{"标题恰中点", 500, "第二章 高级配置"},
 	}
 	for _, tc := range cases {
-		pieces := []textChunk{{Content: body, StartOffset: 0, EndOffset: bodyLen}}
+		pieces := []pkgdoc.TextChunk{{Content: body, StartOffset: 0, EndOffset: bodyLen}}
 		assignMarkSectionPaths(pieces, []extract.HeadingMark{
 			markOf(tc.offset, 1, "第二章 高级配置"),
 		})
@@ -51,7 +52,7 @@ func TestAssignMarkSectionPathsMidpoint(t *testing.T) {
 // TestAssignMarkSectionPathsMultiLevel 多级面包屑 + 多 mark 择近：中点越过
 // 2 级标题时应取最后一个 mark 的完整链。
 func TestAssignMarkSectionPathsMultiLevel(t *testing.T) {
-	pieces := []textChunk{{Content: strings.Repeat("乙", 2000), StartOffset: 1000, EndOffset: 3000}}
+	pieces := []pkgdoc.TextChunk{{Content: strings.Repeat("乙", 2000), StartOffset: 1000, EndOffset: 3000}}
 	marks := []extract.HeadingMark{
 		markOf(100, 1, "第一章 总览"),
 		markOf(1200, 1, "第二章 高级配置"),
@@ -82,7 +83,7 @@ func TestMarkBreadcrumbTruncation(t *testing.T) {
 	if strings.ContainsRune(got2, '甲') {
 		t.Fatalf("总长截断应自最老一级丢弃：%q", truncForMark(got2, 120))
 	}
-	if len([]rune(got2)) > sectionPathMax {
+	if len([]rune(got2)) > pkgdoc.SectionPathMax {
 		t.Fatalf("面包屑超上限：%d", len([]rune(got2)))
 	}
 }

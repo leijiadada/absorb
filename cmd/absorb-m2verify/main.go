@@ -12,6 +12,7 @@
 package main
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -119,7 +120,7 @@ func main() {
 	}
 
 	// 3. 查询验证：全部资料范围 + M2 融合
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	for _, q := range queries {
 		fmt.Printf("\n── 查询：%q\n", q)
 		started := time.Now()

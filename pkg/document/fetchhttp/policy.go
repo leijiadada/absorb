@@ -1,4 +1,4 @@
-package document
+package fetchhttp
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	pkgdoc "absorb-agent/pkg/document"
 )
 
 // SSRF 校验：/api/page/prepare 运行在本机桌面环境，URL 经浏览器扩展转发
@@ -80,4 +82,4 @@ func (ssrfPolicy) Check(_ context.Context, rawURL string) error {
 }
 
 // DefaultFetchPolicy 返回默认抓取安全策略（宿主可整体替换后自行终审）。
-func DefaultFetchPolicy() FetchPolicy { return ssrfPolicy{} }
+func DefaultFetchPolicy() pkgdoc.FetchPolicy { return ssrfPolicy{} }

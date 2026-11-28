@@ -13,6 +13,7 @@
 package document
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"fmt"
 	"sort"
@@ -91,7 +92,7 @@ func suggestFromMarks(marks []extract.HeadingMark, total int) []string {
 			continue
 		}
 		seen[idx] = true
-		picked = append(picked, fmt.Sprintf(suggestBookTpl, truncateRunes(levels[idx].Title, headingTitleMax)))
+		picked = append(picked, fmt.Sprintf(suggestBookTpl, pkgdoc.TruncateRunes(levels[idx].Title, pkgdoc.HeadingTitleMax)))
 	}
 	if len(picked) < suggestMin {
 		return nil
@@ -105,7 +106,7 @@ func suggestTitlesFromSections(sections []string) []string {
 	out := make([]string, 0, suggestMax)
 	for _, sp := range sections {
 		if leaf := lastSegment(sp); leaf != "" {
-			out = append(out, truncateRunes(leaf, headingTitleMax))
+			out = append(out, pkgdoc.TruncateRunes(leaf, pkgdoc.HeadingTitleMax))
 		}
 		if len(out) >= suggestMax {
 			break

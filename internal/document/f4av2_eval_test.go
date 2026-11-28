@@ -27,6 +27,7 @@ package document_test
 //	go test ./internal/document/ -run TestQueryRewriteF4AV2 -count=1 -v -timeout 9m
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"os"
 	"path/filepath"
@@ -35,7 +36,6 @@ import (
 	"testing"
 	"time"
 
-	"absorb-agent/internal/document"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
@@ -109,7 +109,7 @@ func TestQueryRewriteF4AV2(t *testing.T) {
 	t.Logf("镜像：%d 块 / %d 向量（%s）｜改写器：%s｜基线 = F4b 生产形态（扩池）｜判定线：R@5≥68%% 且 MRR≥0.44 且零丢失且对照 4/4",
 		len(chunks), len(vrows), emb.Model(), rwModel)
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	type caseOut struct {
 		name                string
 		rankCtl, rankV2     int

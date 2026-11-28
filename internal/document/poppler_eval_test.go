@@ -27,6 +27,7 @@ package document_test
 // ABSORB_PDFTOTEXT，缺失 Skip）。
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -202,7 +203,7 @@ func TestPopplerRescueBooks(t *testing.T) {
 			t.Fatalf("%s 索引未就绪: %+v", book.file, state)
 		}
 		// 检索可达性冒烟：probe 词必须能从索引召回
-		a := document.SharedAnalyzer()
+		a := pkgdoc.SharedAnalyzer()
 		hits, err := st.SearchDocumentChunks(ctx, app, user, a.QueryExpression(book.probe), []string{doc.ID}, 10)
 		if err != nil {
 			t.Fatalf("search %s: %v", book.file, err)
@@ -344,7 +345,7 @@ func scoreSynonymCases(ctx context.Context, t *testing.T, st storage.Storage,
 	app, user, docID string, hybrid bool, emb retrieval.Embedder, reranker retrieval.Reranker,
 ) (float64, float64, float64) {
 	t.Helper()
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	var (
 		recallAt5, recallAt10 float64
 		mrrSum                float64

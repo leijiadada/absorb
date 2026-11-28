@@ -1,6 +1,7 @@
 package document_test
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -129,7 +130,7 @@ func TestF7BreadcrumbPrefix(t *testing.T) {
 	}
 
 	// 4. 配对 runner：plain vs 真面包屑前缀
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	type info struct{ content, sp string }
 	marksInfo := map[int]info{}
 	for _, ch := range marksChunks {

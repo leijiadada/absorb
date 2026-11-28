@@ -26,6 +26,7 @@ package document_test
 //	go test ./internal/document/ -run TestQueryRewriteF4A -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -41,7 +42,6 @@ import (
 	"testing"
 	"time"
 
-	"absorb-agent/internal/document"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
@@ -247,7 +247,7 @@ func TestQueryRewriteF4A(t *testing.T) {
 	t.Logf("镜像：%d 块 / %d 向量（%s）｜改写器：%s｜判定线：R@5≥65%% 且 MRR≥0.44 且对照 4/4",
 		len(chunks), len(vrows), emb.Model(), rwModel)
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	type caseOut struct {
 		name                  string
 		rankPlain, rankF4a    int

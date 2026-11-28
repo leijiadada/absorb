@@ -5,6 +5,7 @@
 package document
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -43,8 +44,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 	if st, err := s.st.LoadDocumentIndexState(ctx, s.app, s.user, documentID); err == nil && st != nil &&
 		st.IndexStatus == storage.IndexStatusReady &&
 		st.IndexedContentHash == dc.ContentHash &&
-		st.ChunkerVersion == ChunkerVersion &&
-		st.TokenizerVersion == TokenizerVersion {
+		st.ChunkerVersion == pkgdoc.ChunkerVersion &&
+		st.TokenizerVersion == pkgdoc.TokenizerVersion {
 		// 词法已就绪：正文/块边界未变，但 marks 可能新增（撤销门控后存量文档
 		// 重新 prepare 落了新 heading_marks）——按新 marks 重算面包屑，仅把
 		// 变化原地刷新 section_path，不重建 chunk、不 re-embed。
@@ -67,8 +68,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 	state := &storage.DocumentIndexState{
 		DocumentID:         documentID,
 		IndexedContentHash: dc.ContentHash,
-		ChunkerVersion:     ChunkerVersion,
-		TokenizerVersion:   TokenizerVersion,
+		ChunkerVersion:     pkgdoc.ChunkerVersion,
+		TokenizerVersion:   pkgdoc.TokenizerVersion,
 	}
 	chunks, err := s.buildChunks(dc.ContentText, parseHeadingMarks(dc.HeadingMarks))
 	if err == nil {
@@ -176,8 +177,8 @@ func embeddingInput(c *storage.DocumentChunk) string {
 // 一致，结构只进元数据层；F3b 软边界切块两轮评测 -5pp 未达标已回滚，
 // 见 design/5.md）。marks 为空时不赋值（HTML/旧文档不变）。
 func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*storage.DocumentChunk, error) {
-	a := SharedAnalyzer()
-	pieces := ChunkText(text)
+	a := pkgdoc.SharedAnalyzer()
+	pieces := pkgdoc.ChunkText(text)
 	assignMarkSectionPaths(pieces, marks)
 	out := make([]*storage.DocumentChunk, 0, len(pieces))
 	for i, p := range pieces {
@@ -196,8 +197,8 @@ func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*stor
 			EndOffset:        p.EndOffset,
 			TokenCount:       utf8.RuneCountInString(trimmed),
 			ContentHash:      hex.EncodeToString(sum[:]),
-			ChunkerVersion:   ChunkerVersion,
-			TokenizerVersion: TokenizerVersion,
+			ChunkerVersion:   pkgdoc.ChunkerVersion,
+			TokenizerVersion: pkgdoc.TokenizerVersion,
 		})
 	}
 	return out, nil
@@ -226,7 +227,7 @@ func parseHeadingMarks(s string) []extract.HeadingMark {
 // 产物，与 plain 基线逐位一致。marks 为空不赋值（HTML 路径走 chunker v4）；
 // 中点在首个标题前（导语区）保持空面包屑。（F3b 软边界切块曾替代本函数，
 // 两轮 -5pp 未达标回滚——F3b 实验记录见 design/5.md。）
-func assignMarkSectionPaths(pieces []textChunk, marks []extract.HeadingMark) {
+func assignMarkSectionPaths(pieces []pkgdoc.TextChunk, marks []extract.HeadingMark) {
 	if len(pieces) == 0 || len(marks) == 0 {
 		return
 	}
@@ -247,9 +248,9 @@ func assignMarkSectionPaths(pieces []textChunk, marks []extract.HeadingMark) {
 func markBreadcrumb(m extract.HeadingMark) string {
 	parts := make([]string, 0, len(m.Path))
 	for _, t := range m.Path {
-		parts = append(parts, truncateRunes(t, headingTitleMax))
+		parts = append(parts, pkgdoc.TruncateRunes(t, pkgdoc.HeadingTitleMax))
 	}
-	return truncatePath(strings.Join(parts, " > "))
+	return pkgdoc.TruncatePath(strings.Join(parts, " > "))
 }
 
 // refreshSectionPaths 存量文档章节导航原地刷新（撤销门控后）：词法索引已就绪、
@@ -267,9 +268,9 @@ func (s *Service) refreshSectionPaths(ctx context.Context, documentID string, dc
 	if err != nil || len(chunks) == 0 {
 		return
 	}
-	pieces := make([]textChunk, len(chunks))
+	pieces := make([]pkgdoc.TextChunk, len(chunks))
 	for i, c := range chunks {
-		pieces[i] = textChunk{Content: c.Content, StartOffset: c.StartOffset, EndOffset: c.EndOffset}
+		pieces[i] = pkgdoc.TextChunk{Content: c.Content, StartOffset: c.StartOffset, EndOffset: c.EndOffset}
 	}
 	assignMarkSectionPaths(pieces, marks)
 	updates := make(map[string]string)

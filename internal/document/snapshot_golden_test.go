@@ -11,6 +11,7 @@ package document_test
 // 重生成：$env:ABSORB_SNAPSHOT="write"; go test ./internal/document/ -run TestSnapshotGolden -count=1
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -346,7 +347,7 @@ func TestSnapshotGolden(t *testing.T) {
 		}
 		return nil
 	}
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	var cases []snapCaseDump
 	for _, qc := range snapshotQueries() {
 		c := snapCaseDump{Query: qc.query, Scope: qc.scope}
@@ -401,11 +402,11 @@ func TestSnapshotGolden(t *testing.T) {
 			k := h.DocumentID + "#" + fmt.Sprint(h.ChunkIndex)
 			_, lx := inLex[k]
 			_, vt := vecRow[k]
-			matched := document.MatchedVector
+			matched := pkgdoc.MatchedVector
 			if lx && vt {
-				matched = document.MatchedBoth
+				matched = pkgdoc.MatchedBoth
 			} else if lx {
-				matched = document.MatchedLexical
+				matched = pkgdoc.MatchedLexical
 			}
 			c.Fused = append(c.Fused, snapFusedDump{Doc: anonKey(h.DocumentID), ChunkIndex: h.ChunkIndex, Matched: matched})
 		}

@@ -24,6 +24,7 @@ package document_test
 //	go test ./internal/document/ -run TestF11Book2 -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,7 +112,7 @@ func f11Pool(fused, vecTop, lexTop []storage.DocumentChunkHit, lexN int) ([]stor
 // （与 f4cRunCase 同类错误处理一致）。
 func f11RunCase(t *testing.T, ctx context.Context, env *f11Env, name, query, anchor string) f11CaseResult {
 	t.Helper()
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	lex50, err := env.st.SearchDocumentChunks(ctx, env.app, env.user, a.QueryExpression(query), env.docScope(), 50)
 	if err != nil {
 		t.Fatalf("f11 lex search failed (case=%s): %v", name, err)

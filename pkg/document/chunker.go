@@ -42,12 +42,12 @@ const (
 	minChunkRunes     = 160 // 碎块合并阈值：块变大后避免产出只有一两句的碎块
 	breakLookback     = 450 // 断句点向前搜索的最大距离（半个窗口内必有自然边界）
 	overlapSnapMax    = 72  // 重叠起点向前吸附的最大距离：更远保持原位（重叠预算充裕）
-	sectionPathMax    = 96  // 面包屑总长上限（rune）：900 块体 + 96 + 1 ≈ 1000，Qwen3 窗口内无截断
-	headingTitleMax   = 40  // 单级标题文本上限（rune）
+	SectionPathMax    = 96  // 面包屑总长上限（rune）：900 块体 + 96 + 1 ≈ 1000，Qwen3 窗口内无截断
+	HeadingTitleMax   = 40  // 单级标题文本上限（rune）
 )
 
-// textChunk 切块产物：原文 + rune 偏移 + 生效标题面包屑。
-type textChunk struct {
+// TextChunk 切块产物：原文 + rune 偏移 + 生效标题面包屑。
+type TextChunk struct {
 	Content     string
 	StartOffset int
 	EndOffset   int
@@ -82,7 +82,7 @@ type fenceSpan struct{ start, end int }
 // ChunkText 把正文切成带偏移的检索片段：有标题时按标题分区（整段成块 +
 // 面包屑，超长分区退回滑动窗口），无标题时整体滑动窗口；断点优先自然边界
 // （空行/换行/句末），无边界才硬切；相邻块重叠且起点吸附语义边界；碎块并入邻块。
-func ChunkText(text string) []textChunk {
+func ChunkText(text string) []TextChunk {
 	rs := []rune(text)
 	n := len(rs)
 	if n == 0 {
@@ -90,7 +90,7 @@ func ChunkText(text string) []textChunk {
 	}
 
 	headings, fences := scanStructure(rs)
-	var out []textChunk
+	var out []TextChunk
 	if len(headings) == 0 {
 		out = chunkByWindow(rs, 0, n, "", fences)
 	} else {
@@ -101,7 +101,7 @@ func ChunkText(text string) []textChunk {
 
 // chunkBySections 标题分区切块：每个标题开启一个分区，相邻分区面包屑同父且
 // 累计 ≤ 目标块的装箱合并（块取首分区面包屑），超长分区退回滑动窗口。
-func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []textChunk {
+func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []TextChunk {
 	paths := breadcrumbPaths(headings)
 	type sect struct {
 		start, end int
@@ -116,7 +116,7 @@ func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []textCh
 		secs = append(secs, sect{h.offset, end, paths[k]})
 	}
 
-	var out []textChunk
+	var out []TextChunk
 	if lead := headings[0].offset; lead > 0 { // 导语区独立成段（空面包屑）：
 		// 不与首个标题分区合并，否则合并块会继承空路径、丢失章节语境
 		out = append(out, chunkByWindow(rs, 0, lead, "", fences)...)
@@ -151,20 +151,20 @@ func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []textCh
 
 // chunkByWindow 滑动窗口切块（v3 算法 + 保护区约束 + 重叠吸附），限定 [lo, hi)
 // 内：块尾优先自然断点，重叠回退并向语义边界吸附，块尾剩余不足目标直接收尾。
-func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []textChunk {
-	var out []textChunk
+func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []TextChunk {
+	var out []TextChunk
 	start := lo
 	for start < hi {
 		end := start + chunkTargetRunes
 		if end >= hi {
-			out = append(out, textChunk{string(rs[start:hi]), start, hi, path})
+			out = append(out, TextChunk{string(rs[start:hi]), start, hi, path})
 			break
 		}
 		brk := findBreak(rs, start, end, fences)
 		if brk <= start {
 			brk = end
 		}
-		out = append(out, textChunk{string(rs[start:brk]), start, brk, path})
+		out = append(out, TextChunk{string(rs[start:brk]), start, brk, path})
 		// 重叠回退：但不小于 start+1，保证单调前进；重叠起点落在词/句中间
 		// 会割裂语义，向前吸附到最近自然边界（吸附量计入重叠预算）。
 		next := brk - chunkOverlapRunes
@@ -181,8 +181,8 @@ func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []tex
 // coalesceTiny 碎块归并（含原尾块合并语义）：小于 minChunkRunes 的块并入邻块
 // ——当前块过小并入前块（面包屑保留前块），前块过小被当前块吸收（面包屑保留
 // 当前块）。覆盖装箱边界处面包屑不同导致无法预合并的孤立小区。
-func coalesceTiny(rs []rune, chunks []textChunk) []textChunk {
-	var out []textChunk
+func coalesceTiny(rs []rune, chunks []TextChunk) []TextChunk {
+	var out []TextChunk
 	for _, c := range chunks {
 		if n := len(out); n == 0 {
 			out = append(out, c)
@@ -356,7 +356,7 @@ func atxHeading(line []rune) (int, string, bool) {
 }
 
 // breadcrumbPaths 六层标题栈（压入 level-N 弹出所有 ≥N）→ 每个标题的面包屑
-// 路径（"H1 > H2 > H3"，标题文本与总长截断见 headingTitleMax/sectionPathMax）。
+// 路径（"H1 > H2 > H3"，标题文本与总长截断见 HeadingTitleMax/SectionPathMax）。
 func breadcrumbPaths(headings []heading) []string {
 	type node struct {
 		level int
@@ -371,15 +371,15 @@ func breadcrumbPaths(headings []heading) []string {
 		stack = append(stack, node{h.level, h.title})
 		parts := make([]string, 0, len(stack))
 		for _, node := range stack {
-			parts = append(parts, truncateRunes(node.title, headingTitleMax))
+			parts = append(parts, TruncateRunes(node.title, HeadingTitleMax))
 		}
-		out[k] = truncatePath(strings.Join(parts, " > "))
+		out[k] = TruncatePath(strings.Join(parts, " > "))
 	}
 	return out
 }
 
-// truncateRunes rune 截断（超长补省略号）。
-func truncateRunes(s string, max int) string {
+// TruncateRunes rune 截断（超长补省略号）。
+func TruncateRunes(s string, max int) string {
 	rs := []rune(s)
 	if len(rs) <= max {
 		return s
@@ -387,12 +387,12 @@ func truncateRunes(s string, max int) string {
 	return string(rs[:max-1]) + "…"
 }
 
-// truncatePath 面包屑总长截断：超长自最老一级开始丢弃（深层标题更具区分度）。
-func truncatePath(path string) string {
-	for len([]rune(path)) > sectionPathMax {
+// TruncatePath 面包屑总长截断：超长自最老一级开始丢弃（深层标题更具区分度）。
+func TruncatePath(path string) string {
+	for len([]rune(path)) > SectionPathMax {
 		parts := strings.SplitN(path, " > ", 2)
 		if len(parts) < 2 {
-			return truncateRunes(path, sectionPathMax)
+			return TruncateRunes(path, SectionPathMax)
 		}
 		path = parts[1]
 	}

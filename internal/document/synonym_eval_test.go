@@ -43,6 +43,7 @@ package document_test
 //	$env:ABSORB_CLOUD_EMBED="1"; $env:ABSORB_EMB_API_KEY="<siliconflow key>"
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"os"
 	"path/filepath"
@@ -220,7 +221,7 @@ func TestSynonymRetrievalBaseline(t *testing.T) {
 	t.Logf("evalset v%d | %d 题 = %d 同义 + %d 对照（v1.0 冻结 2026-11-17）",
 		EvalSetVersion, len(synonymCases), len(synonymCases)-4, 4)
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	type result struct {
 		name    string
 		rank    int // 1-based top10 排名；0=前 10 未命中

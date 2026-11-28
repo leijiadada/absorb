@@ -1,4 +1,4 @@
-package document
+package fetchhttp
 
 // SSRF 校验测试：内网/环回/元数据地址必须被拒，公网地址放行。
 // 域名解析经 lookupIP 接缝注入替身（测试不依赖真实网络）。

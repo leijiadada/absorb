@@ -20,6 +20,7 @@
 package main
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"database/sql"
 	"flag"
@@ -38,7 +39,7 @@ import (
 )
 
 // documentChunkerVersion 重建目标版本（与 document 包当前切块规则一致）。
-const documentChunkerVersion = document.ChunkerVersion
+const documentChunkerVersion = pkgdoc.ChunkerVersion
 
 func main() {
 	dbPath := flag.String("db", defaultDBPath(), "sessions.db 路径（默认自动定位数据目录）")

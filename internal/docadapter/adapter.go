@@ -7,7 +7,7 @@ import (
 	"context"
 	"strconv"
 
-	"absorb-agent/internal/document"
+	"absorb-agent/pkg/document"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
 )

@@ -23,7 +23,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/tool/function"
 
 	"absorb-agent/internal/docadapter"
-	"absorb-agent/internal/document"
+	"absorb-agent/pkg/document"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"

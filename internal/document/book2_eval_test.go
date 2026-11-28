@@ -37,6 +37,7 @@ package document_test
 //	$env:ABSORB_EMB_MODEL="Qwen/Qwen3-Embedding-4B"; $env:ABSORB_RR_MODEL="Qwen/Qwen3-Reranker-4B"
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"encoding/json"
 	"net"
@@ -179,7 +180,7 @@ func TestBook2RetrievalGeneralization(t *testing.T) {
 		t.Fatalf("index not ready: %+v", state)
 	}
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	// 锚点自检：必须在提取正文中真实存在（防锚点笔误假 miss）
 	for _, c := range book2Cases {
 		if !strings.Contains(dc.ContentText, c.anchor) {

@@ -22,6 +22,7 @@ package document_test
 //	go test ./internal/document/ -run TestRerankPoolF4B -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"os"
 	"path/filepath"
@@ -30,7 +31,6 @@ import (
 	"testing"
 	"time"
 
-	"absorb-agent/internal/document"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
@@ -118,7 +118,7 @@ func TestRerankPoolF4B(t *testing.T) {
 	t.Logf("镜像：%d 块 / %d 向量（%s）｜池 = 融合 top%d ∪ 向量 top40｜判定线：R@5≥65%% 且 MRR≥0.44 且对照 4/4",
 		len(chunks), len(vrows), emb.Model(), rrTopN)
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	type caseOut struct {
 		name                  string
 		rankPlain, rankF4b    int

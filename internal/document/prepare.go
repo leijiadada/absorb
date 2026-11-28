@@ -18,6 +18,8 @@ import (
 	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	pkgdoc "absorb-agent/pkg/document"
+	"absorb-agent/pkg/document/fetchhttp"
 )
 
 // Service 文档准备服务：SSRF 校验 → 提取 → 状态分类 → documents 锚点 +
@@ -27,12 +29,12 @@ type Service struct {
 	st        storage.Storage
 	extractor extract.Extractor
 	embedder  retrieval.Embedder // M3：nil = 语义向量禁用（纯词法）
-	policy    FetchPolicy        // 抓取安全策略（公网 URL 终审），默认 ssrfPolicy
+	policy    pkgdoc.FetchPolicy // 抓取安全策略（公网 URL 终审），默认 fetchhttp 实现
 }
 
 // NewService 构建文档准备服务。extractor 为 PDF 提取器（未来格式经同一接缝注入）。
 func NewService(st storage.Storage, ex extract.Extractor, app, user string) *Service {
-	return &Service{app: app, user: user, st: st, extractor: ex, policy: DefaultFetchPolicy()}
+	return &Service{app: app, user: user, st: st, extractor: ex, policy: fetchhttp.DefaultFetchPolicy()}
 }
 
 // extractionVersion 提取器版本：升级提取逻辑（如换 PDF 解析库）后 +1，

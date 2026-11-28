@@ -17,6 +17,7 @@ package document_test
 //	go test ./internal/document/ -run TestF4CProbeBook2   -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"encoding/json"
 	"net"
@@ -67,7 +68,7 @@ type f4cCaseResult struct {
 func f4cRunCase(t *testing.T, ctx context.Context, env *f4cEnv, name, query, anchor string) f4cCaseResult {
 	t.Helper()
 	out := f4cCaseResult{name: name}
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 
 	lex, err := env.st.SearchDocumentChunks(ctx, env.app, env.user, a.QueryExpression(query), []string{env.docID}, 50)
 	if err != nil {

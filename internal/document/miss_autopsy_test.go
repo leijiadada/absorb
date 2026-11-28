@@ -25,6 +25,7 @@ package document_test
 //	go test ./internal/document/ -run TestMissAutopsy -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"math"
 	"os"
@@ -33,7 +34,6 @@ import (
 	"strings"
 	"testing"
 
-	"absorb-agent/internal/document"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
@@ -96,7 +96,7 @@ func TestMissAutopsy(t *testing.T) {
 	t.Logf("镜像：%d 块 / %d 向量（model=%s）｜生产管线：词法50+向量50→RRF(60)→精排%d→去重10",
 		len(chunks), len(vrows), emb.Model(), rrTopN)
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 
 	type rowOut struct {
 		name           string

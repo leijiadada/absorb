@@ -1,6 +1,7 @@
 package document_test
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -95,7 +96,7 @@ func f5RunSuite(t *testing.T, label string, st storage.Storage, app, user, docID
 	vrows []storage.ChunkVectorRow, emb retrieval.Embedder, rr retrieval.Reranker,
 	enrichFn func([]storage.DocumentChunkHit, map[int]string) []storage.DocumentChunkHit) {
 	t.Helper()
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	chunkByIndex := make(map[int]string, len(chunks))
 	anchorKeys := make(map[string]string, len(cases)) // name → anchor block key
 	for _, ch := range chunks {

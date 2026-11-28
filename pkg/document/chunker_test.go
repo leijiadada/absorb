@@ -146,7 +146,7 @@ func TestChunkTextShortText(t *testing.T) {
 }
 
 // checkInvariants 通用断言：偏移不变式 + 首块从头 + 单调前进 + 覆盖到文末。
-func checkInvariants(t *testing.T, text string, chunks []textChunk) {
+func checkInvariants(t *testing.T, text string, chunks []TextChunk) {
 	t.Helper()
 	rs := []rune(text)
 	if len(chunks) == 0 {
