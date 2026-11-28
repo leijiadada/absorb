@@ -30,6 +30,10 @@
 //	search.go  检索编排入口与降级矩阵
 //	ingest.go  摄入编排入口（Process/ProcessStream）
 //
+// 模块形态（Phase 3 拆库）：本包为嵌套 module（go.mod 模块名与 import 路径
+// 一致），宿主经根 go.mod 的本地 replace 引用；单独构建/测试用
+// go -C pkg/document test ./...，可运行示例见 examples/basic。
+//
 // 并发承诺：Pipeline 无会话态，可变配置只在 New 注入，可多 goroutine 同时
 // Process/Search/Fetch；各端口实现的并发安全与限流由实现方负责并在注释
 // 声明。
