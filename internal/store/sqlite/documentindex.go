@@ -230,7 +230,8 @@ func (ss *sqliteStore) UpdateDocumentVectorState(ctx context.Context, app, user,
 // SearchDocumentChunks FTS5 + bm25 检索：query 为分词后的 MATCH 表达式（调用方
 // 经 TextAnalyzer 产出；空查询返回空结果不报错）。documentIDs 为空 = 当前用户
 // 全部已索引文档。租户条件（app/user）与范围（documentIDs）在 SQL 层强制，
-// 不信任调用方拼接。返回按 bm25 升序（越小越相关）。
+// 不信任调用方拼接。返回按 bm25 升序（越小越相关）；并列分按 document_id、
+// chunk_index 决胜，保证融合层输入序可复现。
 func (ss *sqliteStore) SearchDocumentChunks(ctx context.Context, app, user, query string, documentIDs []string, limit int) ([]storage.DocumentChunkHit, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -258,7 +259,7 @@ func (ss *sqliteStore) SearchDocumentChunks(ctx context.Context, app, user, quer
 			args = append(args, id)
 		}
 	}
-	q += ` ORDER BY rank ASC LIMIT ?`
+	q += ` ORDER BY rank ASC, c.document_id ASC, c.chunk_index ASC LIMIT ?`
 	args = append(args, limit)
 
 	ss.mu.Lock()
