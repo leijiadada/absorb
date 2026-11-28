@@ -116,8 +116,7 @@ func (p *PDFExtractor) Extract(ctx context.Context, url string) (*Result, error)
 
 // ExtractLocal 本地文件提取（file:// URL，仅 .pdf，由 document 层前置校验）：
 // 读盘 → poppler 提取 → 与远程路径同一加工管线。主路 httpfetch 引擎只吃远程
-// URL（且入口被 SSRF 校验挡在 file:// 之外），本地分支为 poppler 单引擎——
-// pdftotext 缺失时按可修复错误返回明确引导文案。
+// URL（且入口被 SSRF 校验挡在 file:// 之外），本地分支为 poppler 单引擎。
 func (p *PDFExtractor) ExtractLocal(ctx context.Context, rawURL string) (*Result, error) {
 	path, err := LocalFilePath(rawURL)
 	if err != nil {
@@ -127,6 +126,13 @@ func (p *PDFExtractor) ExtractLocal(ctx context.Context, rawURL string) (*Result
 	if err != nil {
 		return nil, &Error{Status: StatusNetworkError, Message: localReadMessage(err)}
 	}
+	return p.ExtractBytes(ctx, rawURL, data)
+}
+
+// ExtractBytes 从原始字节提取 PDF 正文（本地文件路径与摄入 Bytes 主路径共用）：
+// poppler 单引擎提取 → 乱码守卫 → 与远程路径同一加工管线。pdftotext 缺失时
+// 按可修复错误返回明确引导文案。
+func (p *PDFExtractor) ExtractBytes(ctx context.Context, url string, data []byte) (*Result, error) {
 	bin := pdftotextBin()
 	if bin == "" {
 		return nil, &Error{Status: StatusNetworkError, Message: "本地 PDF 提取依赖 pdftotext（poppler），当前环境不可用。请安装 poppler 并加入 PATH，或用环境变量 ABSORB_PDFTOTEXT 指定 pdftotext 路径"}
@@ -139,7 +145,7 @@ func (p *PDFExtractor) ExtractLocal(ctx context.Context, rawURL string) (*Result
 	if garbledRatio(content) > 0.05 {
 		return nil, &Error{Status: StatusNoText, Message: "文本无法解码（PDF 字体缺少 Unicode 映射，可能是扫描件或特殊编码）"}
 	}
-	return p.finishPDF(ctx, rawURL, content, data, "application/pdf", rawURL, false, false, true)
+	return p.finishPDF(ctx, url, content, data, "application/pdf", url, false, false, true)
 }
 
 // localReadMessage 读盘失败映射：按错误类别给可操作文案，系统错误原文随附

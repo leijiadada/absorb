@@ -3,7 +3,13 @@ package document
 import (
 	"context"
 	"time"
+
+	"absorb-agent/pkg/document/extract"
 )
+
+// HeadingMark 章节标题元数据（提取层产物的根级别名）：正文一个字节不动，
+// 结构只进元数据层——切块后按中点规则赋 SectionPath（AssignSectionPaths）。
+type HeadingMark = extract.HeadingMark
 
 // 稳定面①②③数据契约（design/document-lib-design.md §2.1）。
 // 冻结承诺：只加字段、不删字段、不改字段语义；新字段必须零值安全
@@ -65,9 +71,16 @@ type Chunk struct {
 // Bundle 摄入输出（稳定面②）：接入端据此入库的唯一事实源。
 type Bundle struct {
 	Doc      DocMeta
+	Text     string // 完整正文（Chunks 的父文本；接入端落 content_text 列）
 	Sections []Section
 	Chunks   []Chunk
 	Vectors  [][]float32 // 与 Chunks 一一对应；未注入 Embedder 时为 nil
+	// Marks PDF 章节标题元数据（提取层产物，rune 偏移+层级+面包屑链）：接入端
+	// 落 heading_marks 列、重prepare 时按偏移刷新 section_path 用。
+	Marks []HeadingMark
+	// Diagnostics 提取决策摘要（择优切换/TOC 删除量/marks 数/引擎失败原因），
+	// 供接入端日志。
+	Diagnostics string
 }
 
 // Sink 流式输出口（稳定面①）：入库动作发生在回调里；回调出错即中止管线

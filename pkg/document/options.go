@@ -1,5 +1,7 @@
 package document
 
+import "absorb-agent/pkg/document/extract"
+
 // Option 管线可选项：可变配置只在 New 注入（Pipeline 并发安全的前提）。
 // 只增不改；新能力走新增 Option。
 type Option func(*Pipeline)
@@ -7,6 +9,12 @@ type Option func(*Pipeline)
 func WithFetcher(f Fetcher) Option     { return func(p *Pipeline) { p.fetcher = f } }
 func WithFetchPolicy(pol FetchPolicy) Option {
 	return func(p *Pipeline) { p.policy = pol }
+}
+
+// WithExtractor 注入提取器（摄入融合模式）：宿主抓取链一步完成获取+提取，
+// URL 语义归提取器；未注入时 URL 走 Fetcher 代抓 + 库内字节提取。
+func WithExtractor(e extract.Extractor) Option {
+	return func(p *Pipeline) { p.extractor = e }
 }
 func WithEmbedder(e Embedder) Option   { return func(p *Pipeline) { p.embedder = e } }
 func WithLexicalSource(s LexicalSource) Option {

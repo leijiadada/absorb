@@ -1,6 +1,10 @@
 package document
 
-import "context"
+import (
+	"context"
+
+	"absorb-agent/pkg/document/extract"
+)
 
 // Pipeline 三管线装配：抓取/摄入/检索共用端口实例。无会话态，可变配置只在
 // New 注入；可被多 goroutine 同时使用，各端口实现的并发安全与限流由实现方
@@ -8,6 +12,7 @@ import "context"
 type Pipeline struct {
 	fetcher  Fetcher
 	policy   FetchPolicy
+	extractor extract.Extractor
 	embedder Embedder
 	lexical  LexicalSource
 	vector   VectorSource
