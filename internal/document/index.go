@@ -179,10 +179,10 @@ func embeddingInput(c *storage.DocumentChunk) string {
 func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*storage.DocumentChunk, error) {
 	a := pkgdoc.SharedAnalyzer()
 	pieces := pkgdoc.ChunkText(text)
-	assignMarkSectionPaths(pieces, marks)
+	pkgdoc.AssignSectionPaths(pieces, marks)
 	out := make([]*storage.DocumentChunk, 0, len(pieces))
 	for i, p := range pieces {
-		trimmed := strings.TrimSpace(p.Content)
+		trimmed := strings.TrimSpace(p.Text)
 		if trimmed == "" {
 			continue
 		}
@@ -191,10 +191,10 @@ func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*stor
 			DocumentID:       "",
 			ChunkIndex:       i,
 			SectionPath:      p.SectionPath,
-			Content:          p.Content,
+			Content:          p.Text,
 			SearchText:       a.SearchText(trimmed),
-			StartOffset:      p.StartOffset,
-			EndOffset:        p.EndOffset,
+			StartOffset:      p.CharFrom,
+			EndOffset:        p.CharTo,
 			TokenCount:       utf8.RuneCountInString(trimmed),
 			ContentHash:      hex.EncodeToString(sum[:]),
 			ChunkerVersion:   pkgdoc.ChunkerVersion,
@@ -220,39 +220,6 @@ func parseHeadingMarks(s string) []extract.HeadingMark {
 	return marks
 }
 
-// assignMarkSectionPaths F3a/F3c 定稿形态（2026-11-18 评审契约）：chunk 的
-// SectionPath = 满足 mark.Offset ≤ chunk.Start + chunkLen/2 的最后一个 mark
-// 的面包屑——标题命名其后内容，取中点让「标题后内容占块多数」的块归新章节。
-// 只补元数据不动块边界：Content/StartOffset/EndOffset 均为 ChunkText 原样
-// 产物，与 plain 基线逐位一致。marks 为空不赋值（HTML 路径走 chunker v4）；
-// 中点在首个标题前（导语区）保持空面包屑。（F3b 软边界切块曾替代本函数，
-// 两轮 -5pp 未达标回滚——F3b 实验记录见 design/5.md。）
-func assignMarkSectionPaths(pieces []pkgdoc.TextChunk, marks []extract.HeadingMark) {
-	if len(pieces) == 0 || len(marks) == 0 {
-		return
-	}
-	for i := range pieces {
-		c := &pieces[i]
-		mid := c.StartOffset + (c.EndOffset-c.StartOffset)/2
-		j := sort.Search(len(marks), func(k int) bool { return marks[k].Offset > mid }) - 1
-		if j < 0 {
-			continue
-		}
-		c.SectionPath = markBreadcrumb(marks[j])
-	}
-}
-
-// markBreadcrumb mark 面包屑拼接：Path 链（含自身标题）逐级截断（v4 同款
-// 单级 40 rune）后以 " > " 连接，总长截断（v4 同款 96 rune 自最老一级丢弃，
-// 深层标题更具区分度）——与 HTML 路径 breadcrumbPaths 产物同形态。
-func markBreadcrumb(m extract.HeadingMark) string {
-	parts := make([]string, 0, len(m.Path))
-	for _, t := range m.Path {
-		parts = append(parts, pkgdoc.TruncateRunes(t, pkgdoc.HeadingTitleMax))
-	}
-	return pkgdoc.TruncatePath(strings.Join(parts, " > "))
-}
-
 // refreshSectionPaths 存量文档章节导航原地刷新（撤销门控后）：词法索引已就绪、
 // 正文/块边界未变，但本次 prepare 新落了 heading_marks（旧文档在门控下无 marks）。
 // 用库内 chunk 偏移 + 新 marks 按同一中点规则重算面包屑，仅把与库内不同的按
@@ -268,11 +235,11 @@ func (s *Service) refreshSectionPaths(ctx context.Context, documentID string, dc
 	if err != nil || len(chunks) == 0 {
 		return
 	}
-	pieces := make([]pkgdoc.TextChunk, len(chunks))
+	pieces := make([]pkgdoc.Chunk, len(chunks))
 	for i, c := range chunks {
-		pieces[i] = pkgdoc.TextChunk{Content: c.Content, StartOffset: c.StartOffset, EndOffset: c.EndOffset}
+		pieces[i] = pkgdoc.Chunk{Text: c.Content, CharFrom: c.StartOffset, CharTo: c.EndOffset}
 	}
-	assignMarkSectionPaths(pieces, marks)
+	pkgdoc.AssignSectionPaths(pieces, marks)
 	updates := make(map[string]string)
 	for i, c := range chunks {
 		if pieces[i].SectionPath != c.SectionPath {

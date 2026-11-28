@@ -14,8 +14,8 @@ func TestChunkTextOffsetInvariant(t *testing.T) {
 	text := strings.Repeat("智能体工程改变软件研发模式。这是第二句。第三句更长一些，用来拉开窗口距离。\n\n", 120)
 	rs := []rune(text)
 	for _, c := range ChunkText(text) {
-		if got := string(rs[c.StartOffset:c.EndOffset]); got != c.Content {
-			t.Fatalf("offset invariant broken: [%d:%d]", c.StartOffset, c.EndOffset)
+		if got := string(rs[c.CharFrom:c.CharTo]); got != c.Text {
+			t.Fatalf("offset invariant broken: [%d:%d]", c.CharFrom, c.CharTo)
 		}
 	}
 }
@@ -27,20 +27,20 @@ func TestChunkTextCoversAllText(t *testing.T) {
 	if len(chunks) < 2 {
 		t.Fatalf("chunks = %d, want multiple", len(chunks))
 	}
-	if chunks[0].StartOffset != 0 {
-		t.Fatalf("first chunk start = %d, want 0", chunks[0].StartOffset)
+	if chunks[0].CharFrom != 0 {
+		t.Fatalf("first chunk start = %d, want 0", chunks[0].CharFrom)
 	}
 	last := chunks[len(chunks)-1]
 	total := len([]rune(text))
-	if last.EndOffset != total {
-		t.Fatalf("last chunk end = %d, want %d", last.EndOffset, total)
+	if last.CharTo != total {
+		t.Fatalf("last chunk end = %d, want %d", last.CharTo, total)
 	}
 	for i := 1; i < len(chunks); i++ {
-		if chunks[i].StartOffset > chunks[i-1].EndOffset {
-			t.Fatalf("gap between chunk %d and %d: %d > %d", i-1, i, chunks[i].StartOffset, chunks[i-1].EndOffset)
+		if chunks[i].CharFrom > chunks[i-1].CharTo {
+			t.Fatalf("gap between chunk %d and %d: %d > %d", i-1, i, chunks[i].CharFrom, chunks[i-1].CharTo)
 		}
-		if chunks[i].StartOffset <= chunks[i-1].StartOffset {
-			t.Fatalf("chunk %d not advancing: start %d <= %d", i, chunks[i].StartOffset, chunks[i-1].StartOffset)
+		if chunks[i].CharFrom <= chunks[i-1].CharFrom {
+			t.Fatalf("chunk %d not advancing: start %d <= %d", i, chunks[i].CharFrom, chunks[i-1].CharFrom)
 		}
 	}
 }
@@ -56,8 +56,8 @@ func TestChunkTextPrefersParagraphBreak(t *testing.T) {
 		t.Fatalf("chunks = %d", len(chunks))
 	}
 	first := chunks[0]
-	if !strings.HasSuffix(first.Content, "\n\n") || strings.Contains(first.Content, "乙") {
-		t.Fatalf("break should fall on paragraph boundary, got suffix %q", first.Content[max(0, len(first.Content)-8):])
+	if !strings.HasSuffix(first.Text, "\n\n") || strings.Contains(first.Text, "乙") {
+		t.Fatalf("break should fall on paragraph boundary, got suffix %q", first.Text[max(0, len(first.Text)-8):])
 	}
 }
 
@@ -73,9 +73,9 @@ func TestChunkTextPrefersLineBreakOverSentence(t *testing.T) {
 		t.Fatalf("chunks = %d", len(chunks))
 	}
 	first := chunks[0]
-	if first.EndOffset != 801 || !strings.HasSuffix(first.Content, "\n") {
+	if first.CharTo != 801 || !strings.HasSuffix(first.Text, "\n") {
 		t.Fatalf("break should fall on line break at 801, got end=%d suffix=%q",
-			first.EndOffset, first.Content[max(0, len(first.Content)-8):])
+			first.CharTo, first.Text[max(0, len(first.Text)-8):])
 	}
 }
 
@@ -94,9 +94,9 @@ func TestChunkTextPrefersBlankLineOverCloserBreaks(t *testing.T) {
 		t.Fatalf("chunks = %d", len(chunks))
 	}
 	first := chunks[0]
-	if first.EndOffset != 702 || !strings.HasSuffix(first.Content, "\n\n") {
+	if first.CharTo != 702 || !strings.HasSuffix(first.Text, "\n\n") {
 		t.Fatalf("blank line at 700 should win, got end=%d suffix=%q",
-			first.EndOffset, first.Content[max(0, len(first.Content)-8):])
+			first.CharTo, first.Text[max(0, len(first.Text)-8):])
 	}
 }
 
@@ -112,13 +112,13 @@ func TestChunkTextBlankLineRunFullyConsumed(t *testing.T) {
 		t.Fatalf("chunks = %d", len(chunks))
 	}
 	first, second := chunks[0], chunks[1]
-	if first.EndOffset != 883 || !strings.HasSuffix(first.Content, "\n\n\n") {
+	if first.CharTo != 883 || !strings.HasSuffix(first.Text, "\n\n\n") {
 		t.Fatalf("whole newline run should stay in first chunk, got end=%d suffix=%q",
-			first.EndOffset, first.Content[max(0, len(first.Content)-8):])
+			first.CharTo, first.Text[max(0, len(first.Text)-8):])
 	}
-	if second.StartOffset != first.EndOffset-chunkOverlapRunes {
-		t.Fatalf("overlap start mismatch: second.StartOffset=%d want %d",
-			second.StartOffset, first.EndOffset-chunkOverlapRunes)
+	if second.CharFrom != first.CharTo-chunkOverlapRunes {
+		t.Fatalf("overlap start mismatch: second.CharFrom=%d want %d",
+			second.CharFrom, first.CharTo-chunkOverlapRunes)
 	}
 }
 
@@ -129,8 +129,8 @@ func TestChunkTextTinyTailMerged(t *testing.T) {
 	b.WriteString("尾。")                         // 碎尾
 	chunks := ChunkText(b.String())
 	last := chunks[len(chunks)-1]
-	if last.EndOffset-last.StartOffset < minChunkRunes && len(chunks) > 1 {
-		t.Fatalf("tiny tail not merged: last len=%d", last.EndOffset-last.StartOffset)
+	if last.CharTo-last.CharFrom < minChunkRunes && len(chunks) > 1 {
+		t.Fatalf("tiny tail not merged: last len=%d", last.CharTo-last.CharFrom)
 	}
 }
 
@@ -140,31 +140,31 @@ func TestChunkTextShortText(t *testing.T) {
 		t.Fatalf("empty text chunks = %d", len(got))
 	}
 	one := ChunkText("短文。")
-	if len(one) != 1 || one[0].StartOffset != 0 || one[0].EndOffset != 3 {
+	if len(one) != 1 || one[0].CharFrom != 0 || one[0].CharTo != 3 {
 		t.Fatalf("short text mismatch: %+v", one)
 	}
 }
 
 // checkInvariants 通用断言：偏移不变式 + 首块从头 + 单调前进 + 覆盖到文末。
-func checkInvariants(t *testing.T, text string, chunks []TextChunk) {
+func checkInvariants(t *testing.T, text string, chunks []Chunk) {
 	t.Helper()
 	rs := []rune(text)
 	if len(chunks) == 0 {
 		return
 	}
-	if chunks[0].StartOffset != 0 {
-		t.Fatalf("first chunk start = %d, want 0", chunks[0].StartOffset)
+	if chunks[0].CharFrom != 0 {
+		t.Fatalf("first chunk start = %d, want 0", chunks[0].CharFrom)
 	}
-	if chunks[len(chunks)-1].EndOffset != len(rs) {
-		t.Fatalf("last chunk end = %d, want %d", chunks[len(chunks)-1].EndOffset, len(rs))
+	if chunks[len(chunks)-1].CharTo != len(rs) {
+		t.Fatalf("last chunk end = %d, want %d", chunks[len(chunks)-1].CharTo, len(rs))
 	}
 	for i, c := range chunks {
-		if got := string(rs[c.StartOffset:c.EndOffset]); got != c.Content {
-			t.Fatalf("chunk %d offset invariant broken: [%d:%d]", i, c.StartOffset, c.EndOffset)
+		if got := string(rs[c.CharFrom:c.CharTo]); got != c.Text {
+			t.Fatalf("chunk %d offset invariant broken: [%d:%d]", i, c.CharFrom, c.CharTo)
 		}
-		if i > 0 && (c.StartOffset > chunks[i-1].EndOffset || c.StartOffset <= chunks[i-1].StartOffset) {
+		if i > 0 && (c.CharFrom > chunks[i-1].CharTo || c.CharFrom <= chunks[i-1].CharFrom) {
 			t.Fatalf("chunk %d not advancing/overlapping correctly: %d (prev %d..%d)",
-				i, c.StartOffset, chunks[i-1].StartOffset, chunks[i-1].EndOffset)
+				i, c.CharFrom, chunks[i-1].CharFrom, chunks[i-1].CharTo)
 		}
 	}
 }
@@ -189,7 +189,7 @@ func TestChunkTextHeadingSections(t *testing.T) {
 	if chunks[1].SectionPath != "部署指南 > 高级配置" {
 		t.Fatalf("chunk1 path = %q, want %q", chunks[1].SectionPath, "部署指南 > 高级配置")
 	}
-	if !strings.Contains(chunks[0].Content, "安装章节") || !strings.Contains(chunks[1].Content, "配置章节") {
+	if !strings.Contains(chunks[0].Text, "安装章节") || !strings.Contains(chunks[1].Text, "配置章节") {
 		t.Fatalf("section content misplaced")
 	}
 }
@@ -237,9 +237,9 @@ func TestChunkTextFenceProtected(t *testing.T) {
 	checkInvariants(t, text, chunks)
 	for _, c := range chunks {
 		// 块起点严格落在围栏内部（不含围栏首行）时，必须紧跟换行之后
-		if c.StartOffset > fences[0].start && c.StartOffset < fences[0].end &&
-			rs[c.StartOffset-1] != '\n' {
-			t.Fatalf("chunk starts mid-line inside fence at %d", c.StartOffset)
+		if c.CharFrom > fences[0].start && c.CharFrom < fences[0].end &&
+			rs[c.CharFrom-1] != '\n' {
+			t.Fatalf("chunk starts mid-line inside fence at %d", c.CharFrom)
 		}
 	}
 }
@@ -273,11 +273,11 @@ func TestChunkTextOverlapSnappedToSentence(t *testing.T) {
 	if len(chunks) != 2 {
 		t.Fatalf("chunks = %d, want 2", len(chunks))
 	}
-	if chunks[0].EndOffset != 602 {
-		t.Fatalf("first break = %d, want 602", chunks[0].EndOffset)
+	if chunks[0].CharTo != 602 {
+		t.Fatalf("first break = %d, want 602", chunks[0].CharTo)
 	}
 	// brk-180=422 落在句中（rs[422]='句'），吸附到 424 的句号之后 = 425
-	if chunks[1].StartOffset != 425 || !strings.HasPrefix(chunks[1].Content, "前导句子。") {
-		t.Fatalf("overlap start = %d, want 425（句末边界）", chunks[1].StartOffset)
+	if chunks[1].CharFrom != 425 || !strings.HasPrefix(chunks[1].Text, "前导句子。") {
+		t.Fatalf("overlap start = %d, want 425（句末边界）", chunks[1].CharFrom)
 	}
 }

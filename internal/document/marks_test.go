@@ -39,8 +39,8 @@ func TestAssignMarkSectionPathsMidpoint(t *testing.T) {
 		{"标题恰中点", 500, "第二章 高级配置"},
 	}
 	for _, tc := range cases {
-		pieces := []pkgdoc.TextChunk{{Content: body, StartOffset: 0, EndOffset: bodyLen}}
-		assignMarkSectionPaths(pieces, []extract.HeadingMark{
+		pieces := []pkgdoc.Chunk{{Text: body, CharFrom: 0, CharTo: bodyLen}}
+		pkgdoc.AssignSectionPaths(pieces, []extract.HeadingMark{
 			markOf(tc.offset, 1, "第二章 高级配置"),
 		})
 		if got := pieces[0].SectionPath; got != tc.want {
@@ -52,13 +52,13 @@ func TestAssignMarkSectionPathsMidpoint(t *testing.T) {
 // TestAssignMarkSectionPathsMultiLevel 多级面包屑 + 多 mark 择近：中点越过
 // 2 级标题时应取最后一个 mark 的完整链。
 func TestAssignMarkSectionPathsMultiLevel(t *testing.T) {
-	pieces := []pkgdoc.TextChunk{{Content: strings.Repeat("乙", 2000), StartOffset: 1000, EndOffset: 3000}}
+	pieces := []pkgdoc.Chunk{{Text: strings.Repeat("乙", 2000), CharFrom: 1000, CharTo: 3000}}
 	marks := []extract.HeadingMark{
 		markOf(100, 1, "第一章 总览"),
 		markOf(1200, 1, "第二章 高级配置"),
 		markOf(1800, 2, "第二章 高级配置", "2.3 知识治理机制"),
 	}
-	assignMarkSectionPaths(pieces, marks) // mid = 2000 ≥ 1800 → 2.3 的链
+	pkgdoc.AssignSectionPaths(pieces, marks) // mid = 2000 ≥ 1800 → 2.3 的链
 	want := "第二章 高级配置 > 2.3 知识治理机制"
 	if got := pieces[0].SectionPath; got != want {
 		t.Fatalf("SectionPath = %q, want %q", got, want)
@@ -69,7 +69,13 @@ func TestAssignMarkSectionPathsMultiLevel(t *testing.T) {
 // 总长 96 rune 自最老一级丢弃。
 func TestMarkBreadcrumbTruncation(t *testing.T) {
 	long := strings.Repeat("长", 50)
-	got := markBreadcrumb(markOf(0, 2, "首", long, "尾"))
+	// 经 AssignSectionPaths 观察面包屑产物：mark offset 0 ≤ 块中点 → 必赋值
+	observe := func(m extract.HeadingMark) string {
+		pieces := []pkgdoc.Chunk{{Text: "正文", CharFrom: 0, CharTo: 10}}
+		pkgdoc.AssignSectionPaths(pieces, []extract.HeadingMark{m})
+		return pieces[0].SectionPath
+	}
+	got := observe(markOf(0, 2, "首", long, "尾"))
 	// 单级截断到 40（39 + …）
 	if !strings.Contains(got, strings.Repeat("长", 39)+"…") {
 		t.Fatalf("单级截断缺失：%q", truncForMark(got, 60))
@@ -79,7 +85,7 @@ func TestMarkBreadcrumbTruncation(t *testing.T) {
 	}
 	// 总长：构造超长链，最老一级应被丢弃
 	parts := []string{strings.Repeat("甲", 45), strings.Repeat("乙", 45), strings.Repeat("丙", 45)}
-	got2 := markBreadcrumb(markOf(0, 3, parts...))
+	got2 := observe(markOf(0, 3, parts...))
 	if strings.ContainsRune(got2, '甲') {
 		t.Fatalf("总长截断应自最老一级丢弃：%q", truncForMark(got2, 120))
 	}

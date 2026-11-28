@@ -5,7 +5,12 @@
 // 仅 HTML(Markdown) 提取产物含 # 标题行；PDF 纯文本自动降级为无面包屑窗口切块。
 package document
 
-import "strings"
+import (
+	"sort"
+	"strings"
+
+	"absorb-agent/pkg/document/extract"
+)
 
 // ChunkerVersion 切块规则版本：窗口/边界策略变化时 +1，触发全量索引重建。
 // v2（2026-11-15）：目标块 800→400——bge 系 embedding 训练上下文 512 token
@@ -46,13 +51,9 @@ const (
 	HeadingTitleMax   = 40  // 单级标题文本上限（rune）
 )
 
-// TextChunk 切块产物：原文 + rune 偏移 + 生效标题面包屑。
-type TextChunk struct {
-	Content     string
-	StartOffset int
-	EndOffset   int
-	SectionPath string
-}
+// 切块产物以公共 Chunk（types.go）为载体：Text=原文片段，[CharFrom,CharTo)
+// 为 rune 偏移，SectionPath=生效标题面包屑——摄入输出与检索候选共用同一结构
+// （一套结构走三段）。
 
 // 断点优先级（数值大者胜，同级取窗口内最靠右的）：
 // 空行（连续换行 run，段落/页界）> 单换行（列表项/表格行/硬换行）> 句末标点。
@@ -82,7 +83,7 @@ type fenceSpan struct{ start, end int }
 // ChunkText 把正文切成带偏移的检索片段：有标题时按标题分区（整段成块 +
 // 面包屑，超长分区退回滑动窗口），无标题时整体滑动窗口；断点优先自然边界
 // （空行/换行/句末），无边界才硬切；相邻块重叠且起点吸附语义边界；碎块并入邻块。
-func ChunkText(text string) []TextChunk {
+func ChunkText(text string) []Chunk {
 	rs := []rune(text)
 	n := len(rs)
 	if n == 0 {
@@ -90,7 +91,7 @@ func ChunkText(text string) []TextChunk {
 	}
 
 	headings, fences := scanStructure(rs)
-	var out []TextChunk
+	var out []Chunk
 	if len(headings) == 0 {
 		out = chunkByWindow(rs, 0, n, "", fences)
 	} else {
@@ -101,7 +102,7 @@ func ChunkText(text string) []TextChunk {
 
 // chunkBySections 标题分区切块：每个标题开启一个分区，相邻分区面包屑同父且
 // 累计 ≤ 目标块的装箱合并（块取首分区面包屑），超长分区退回滑动窗口。
-func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []TextChunk {
+func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []Chunk {
 	paths := breadcrumbPaths(headings)
 	type sect struct {
 		start, end int
@@ -116,7 +117,7 @@ func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []TextCh
 		secs = append(secs, sect{h.offset, end, paths[k]})
 	}
 
-	var out []TextChunk
+	var out []Chunk
 	if lead := headings[0].offset; lead > 0 { // 导语区独立成段（空面包屑）：
 		// 不与首个标题分区合并，否则合并块会继承空路径、丢失章节语境
 		out = append(out, chunkByWindow(rs, 0, lead, "", fences)...)
@@ -151,20 +152,20 @@ func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []TextCh
 
 // chunkByWindow 滑动窗口切块（v3 算法 + 保护区约束 + 重叠吸附），限定 [lo, hi)
 // 内：块尾优先自然断点，重叠回退并向语义边界吸附，块尾剩余不足目标直接收尾。
-func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []TextChunk {
-	var out []TextChunk
+func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []Chunk {
+	var out []Chunk
 	start := lo
 	for start < hi {
 		end := start + chunkTargetRunes
 		if end >= hi {
-			out = append(out, TextChunk{string(rs[start:hi]), start, hi, path})
+			out = append(out, Chunk{Text: string(rs[start:hi]), CharFrom: start, CharTo: hi, SectionPath: path})
 			break
 		}
 		brk := findBreak(rs, start, end, fences)
 		if brk <= start {
 			brk = end
 		}
-		out = append(out, TextChunk{string(rs[start:brk]), start, brk, path})
+		out = append(out, Chunk{Text: string(rs[start:brk]), CharFrom: start, CharTo: brk, SectionPath: path})
 		// 重叠回退：但不小于 start+1，保证单调前进；重叠起点落在词/句中间
 		// 会割裂语义，向前吸附到最近自然边界（吸附量计入重叠预算）。
 		next := brk - chunkOverlapRunes
@@ -181,20 +182,20 @@ func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []Tex
 // coalesceTiny 碎块归并（含原尾块合并语义）：小于 minChunkRunes 的块并入邻块
 // ——当前块过小并入前块（面包屑保留前块），前块过小被当前块吸收（面包屑保留
 // 当前块）。覆盖装箱边界处面包屑不同导致无法预合并的孤立小区。
-func coalesceTiny(rs []rune, chunks []TextChunk) []TextChunk {
-	var out []TextChunk
+func coalesceTiny(rs []rune, chunks []Chunk) []Chunk {
+	var out []Chunk
 	for _, c := range chunks {
 		if n := len(out); n == 0 {
 			out = append(out, c)
 			continue
-		} else if out[n-1].EndOffset-out[n-1].StartOffset < minChunkRunes {
-			c.StartOffset = out[n-1].StartOffset // 前块过小：被当前块吸收
-			c.Content = string(rs[c.StartOffset:c.EndOffset])
+		} else if out[n-1].CharTo-out[n-1].CharFrom < minChunkRunes {
+			c.CharFrom = out[n-1].CharFrom // 前块过小：被当前块吸收
+			c.Text = string(rs[c.CharFrom:c.CharTo])
 			out[n-1] = c
 			continue
-		} else if c.EndOffset-c.StartOffset < minChunkRunes {
-			out[n-1].EndOffset = c.EndOffset // 当前块过小：并入前块
-			out[n-1].Content = string(rs[out[n-1].StartOffset:out[n-1].EndOffset])
+		} else if c.CharTo-c.CharFrom < minChunkRunes {
+			out[n-1].CharTo = c.CharTo // 当前块过小：并入前块
+			out[n-1].Text = string(rs[out[n-1].CharFrom:out[n-1].CharTo])
 			continue
 		}
 		out = append(out, c)
@@ -397,4 +398,41 @@ func TruncatePath(path string) string {
 		path = parts[1]
 	}
 	return path
+}
+
+// AssignSectionPaths marks 中点赋值（F3a/F3c 定稿形态，2026-11-18 评审契约）：
+// chunk 的 SectionPath = 满足 mark.Offset ≤ chunk 起点 + 块长/2 的最后一个
+// mark 的面包屑——标题命名其后内容，取中点让「标题后内容占块多数」的块归新
+// 章节。只补元数据不动块边界：Text/CharFrom/CharTo 均为 ChunkText 原样产物，
+// 与 plain 基线逐位一致。marks 为空不赋值（HTML 路径走标题分区）；中点在
+// 首个标题前（导语区）保持空面包屑。marks 无需有序，函数内按 Offset 升序
+// 排序保证二分正确。（F3b 软边界切块曾替代本函数，两轮 -5pp 未达标回滚
+// ——F3b 实验记录见 design/5.md。）
+func AssignSectionPaths(pieces []Chunk, marks []extract.HeadingMark) {
+	if len(pieces) == 0 || len(marks) == 0 {
+		return
+	}
+	sorted := make([]extract.HeadingMark, len(marks))
+	copy(sorted, marks)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Offset < sorted[j].Offset })
+	for i := range pieces {
+		c := &pieces[i]
+		mid := c.CharFrom + (c.CharTo-c.CharFrom)/2
+		j := sort.Search(len(sorted), func(k int) bool { return sorted[k].Offset > mid }) - 1
+		if j < 0 {
+			continue
+		}
+		c.SectionPath = MarkBreadcrumb(sorted[j])
+	}
+}
+
+// MarkBreadcrumb mark 面包屑拼接：Path 链（含自身标题）逐级截断（v4 同款
+// 单级 40 rune）后以 " > " 连接，总长截断（v4 同款 96 rune 自最老一级丢弃，
+// 深层标题更具区分度）——与标题分区路径 breadcrumbPaths 产物同形态。
+func MarkBreadcrumb(m extract.HeadingMark) string {
+	parts := make([]string, 0, len(m.Path))
+	for _, t := range m.Path {
+		parts = append(parts, TruncateRunes(t, HeadingTitleMax))
+	}
+	return TruncatePath(strings.Join(parts, " > "))
 }
