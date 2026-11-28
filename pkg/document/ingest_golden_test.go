@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -81,6 +82,8 @@ func goldenCases() map[string]string {
 			"\n\n## 二级标题乙\n\n" + para + "\n\n### 三级标题\n\n" + para,
 		// 代码围栏：围栏内 # 行不是标题；围栏本体是切块断点候选
 		"ingest_fence": "# 配置示例\n\n" + para + "\n\n```go\n# 这不是标题\nfunc main() {\nprintln(\"围栏保护验证\")\n}\n```\n\n尾段正文与代码块相邻，验证围栏闭合后的断点恢复。" + para,
+		// 超窗口长文：触发多块切分 + 重叠回退（Overlap 字段语义锁定）
+		"ingest_window": strings.Repeat(para+"\n\n", 10),
 	}
 }
 

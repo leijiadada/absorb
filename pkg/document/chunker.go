@@ -155,17 +155,22 @@ func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []Chunk 
 func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []Chunk {
 	var out []Chunk
 	start := lo
+	prevEnd := 0 // 前块终点：本块与前块的实际重叠 rune 数（含吸附量）
 	for start < hi {
 		end := start + chunkTargetRunes
+		overlap := 0
+		if prevEnd > start {
+			overlap = prevEnd - start
+		}
 		if end >= hi {
-			out = append(out, Chunk{Text: string(rs[start:hi]), CharFrom: start, CharTo: hi, SectionPath: path})
+			out = append(out, Chunk{Text: string(rs[start:hi]), CharFrom: start, CharTo: hi, SectionPath: path, Overlap: overlap})
 			break
 		}
 		brk := findBreak(rs, start, end, fences)
 		if brk <= start {
 			brk = end
 		}
-		out = append(out, Chunk{Text: string(rs[start:brk]), CharFrom: start, CharTo: brk, SectionPath: path})
+		out = append(out, Chunk{Text: string(rs[start:brk]), CharFrom: start, CharTo: brk, SectionPath: path, Overlap: overlap})
 		// 重叠回退：但不小于 start+1，保证单调前进；重叠起点落在词/句中间
 		// 会割裂语义，向前吸附到最近自然边界（吸附量计入重叠预算）。
 		next := brk - chunkOverlapRunes
@@ -175,6 +180,7 @@ func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []Chu
 			next = snapToBreak(rs, next, brk, fences)
 		}
 		start = next
+		prevEnd = brk
 	}
 	return out
 }

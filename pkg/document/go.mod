@@ -1,6 +1,6 @@
 module absorb-agent/pkg/document
 
-go 1.27.4
+go 1.26.0
 
 require (
 	github.com/go-ego/gse v1.0.0
