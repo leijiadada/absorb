@@ -1,6 +1,12 @@
 // Package document 提供文档抓取、加工与检索的编排库。
-// 依赖方向：接入端 → 本包（单向）；本包只声明端口，不持有存储，核心路径
-// 零网络依赖（fetchhttp 子包为可选默认实现，可整体替换）。
+// 依赖方向：接入端 → 本包（单向）；本包只声明端口，不持有存储。核心编排
+// （切块/融合/精排/降级）运行时零网络调用——抓取与提取分别由 Fetcher 端口
+// 与 extract 子包承担。
+//
+// 依赖面事实：根包类型（Bundle.Marks 等）直接引用 extract.HeadingMark，
+// extract 是硬依赖而非可选子包——import 本包即传递引入 extract（含 docling
+// 及其依赖树）。fetchhttp/storelite/inferhttp 才是可选子包（不 import 即
+// 不参与构建）：fetchhttp 为 Fetcher 端口的默认实现，可整体替换。
 //
 // 三条管线的现状（design/document-lib-design.md §11 迁移阶段）：
 //
