@@ -27,11 +27,12 @@ type Service struct {
 	st        storage.Storage
 	extractor extract.Extractor
 	embedder  retrieval.Embedder // M3：nil = 语义向量禁用（纯词法）
+	policy    FetchPolicy        // 抓取安全策略（公网 URL 终审），默认 ssrfPolicy
 }
 
 // NewService 构建文档准备服务。extractor 为 PDF 提取器（未来格式经同一接缝注入）。
 func NewService(st storage.Storage, ex extract.Extractor, app, user string) *Service {
-	return &Service{app: app, user: user, st: st, extractor: ex}
+	return &Service{app: app, user: user, st: st, extractor: ex, policy: DefaultFetchPolicy()}
 }
 
 // extractionVersion 提取器版本：升级提取逻辑（如换 PDF 解析库）后 +1，
@@ -105,7 +106,7 @@ func (s *Service) Prepare(ctx context.Context, rawURL, title string) (*PrepareRe
 	if u, perr := neturl.Parse(url); perr == nil && u.Scheme == "file" {
 		return s.prepareLocalFile(ctx, url, title, start, base)
 	}
-	if err := ValidatePublicURL(url); err != nil {
+	if err := s.policy.Check(ctx, url); err != nil {
 		base.Status, base.Message = extract.StatusInvalidURL, err.Error()
 		return &base, nil
 	}

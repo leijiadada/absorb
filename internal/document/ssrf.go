@@ -1,6 +1,7 @@
 package document
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -69,3 +70,14 @@ func isPublicIP(ip net.IP) bool {
 	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified())
 }
+
+// ssrfPolicy FetchPolicy 默认实现：ValidatePublicURL 的端口适配。
+// ctx 暂不参与校验——DNS 解析为同步调用；逐跳校验增强时再透传。
+type ssrfPolicy struct{}
+
+func (ssrfPolicy) Check(_ context.Context, rawURL string) error {
+	return ValidatePublicURL(rawURL)
+}
+
+// DefaultFetchPolicy 返回默认抓取安全策略（宿主可整体替换后自行终审）。
+func DefaultFetchPolicy() FetchPolicy { return ssrfPolicy{} }
