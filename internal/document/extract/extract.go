@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"absorb-agent/internal/log"
+	"log/slog"
 	fetch_page "absorb-agent/tool/fetch_page"
 )
 
@@ -176,7 +176,7 @@ func (p *PDFExtractor) finishPDF(ctx context.Context, url string, content string
 		var outlineHit int
 		marks, outlineHit = HybridOutlinePaths(ctx, marks, data, content)
 		if outlineHit > 0 {
-			log.Infof("[Absorb] outline hybrid | url=%s covered=%d total_marks=%d", url, outlineHit, len(marks))
+			slog.Info("[Absorb] outline hybrid", "url", url, "covered", outlineHit, "total_marks", len(marks))
 			if len(marks) > marksHit {
 				marksHit = len(marks)
 			}
@@ -222,7 +222,7 @@ func (p *PDFExtractor) betterPopplerText(ctx context.Context, url, contentType, 
 	alt, err := PopplerText(ctx, bin, data)
 	if err != nil {
 		if ctx.Err() == nil { // 请求取消是预期行为，不刷屏
-			log.Warnf("[Absorb] poppler extract failed (url=%s): %v", url, err)
+			slog.Warn("[Absorb] poppler extract failed", "url", url, "err", err)
 		}
 		return "", data, false
 	}

@@ -18,7 +18,7 @@ import (
 	"sort"
 
 	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
+	"log/slog"
 	"absorb-agent/internal/store/storage"
 )
 
@@ -48,7 +48,7 @@ func buildSuggestions(ctx context.Context, app, user, documentID string, dc *sto
 	// 通道 B：chunk section_path 平铺素材（索引未就绪/加载失败时为空）
 	sections, err := load(ctx, app, user, documentID)
 	if err != nil {
-		log.Warnf("[Absorb] doc suggestions: load sections failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] doc suggestions: load sections failed", "doc", documentID, "err", err)
 		return nil
 	}
 	titles := suggestTitlesFromSections(sections)

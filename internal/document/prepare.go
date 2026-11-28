@@ -10,12 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	neturl "net/url"
 	"strings"
 	"time"
 
 	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
 )
@@ -119,8 +119,8 @@ func (s *Service) Prepare(ctx context.Context, rawURL, title string) (*PrepareRe
 		} else {
 			base.Status, base.Message = extract.StatusNetworkError, err.Error()
 		}
-		log.Warnf("[Absorb] document prepare failed | url=%q status=%s dur=%s msg=%q",
-			url, base.Status, time.Since(start).Round(time.Millisecond), base.Message)
+		slog.Warn("[Absorb] document prepare failed",
+			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
 		return &base, nil
 	}
 
@@ -139,8 +139,8 @@ type localExtractor interface {
 func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start time.Time, base PrepareResult) (*PrepareResult, error) {
 	if err := validateFileURL(url); err != nil {
 		base.Status, base.Message = extract.StatusInvalidURL, err.Error()
-		log.Warnf("[Absorb] local document rejected | url=%q status=%s dur=%s msg=%q",
-			url, base.Status, time.Since(start).Round(time.Millisecond), base.Message)
+		slog.Warn("[Absorb] local document rejected",
+			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
 		return &base, nil
 	}
 	lex, ok := s.extractor.(localExtractor)
@@ -156,8 +156,8 @@ func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start
 		} else {
 			base.Status, base.Message = extract.StatusNetworkError, err.Error()
 		}
-		log.Warnf("[Absorb] local document prepare failed | url=%q status=%s dur=%s msg=%q",
-			url, base.Status, time.Since(start).Round(time.Millisecond), base.Message)
+		slog.Warn("[Absorb] local document prepare failed",
+			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
 		return &base, nil
 	}
 	return s.persist(ctx, res, url, title, start, base)
@@ -169,7 +169,8 @@ func (s *Service) persist(ctx context.Context, res *extract.Result, url, title s
 	text := res.Content
 	if strings.TrimSpace(text) == "" {
 		base.Status, base.Message = extract.StatusNoText, "未提取到文本内容（可能是扫描件或图片型 PDF）"
-		log.Warnf("[Absorb] document prepare empty text | url=%q dur=%s", url, time.Since(start).Round(time.Millisecond))
+		slog.Warn("[Absorb] document prepare empty text",
+			"url", url, "dur", time.Since(start).Round(time.Millisecond))
 		return &base, nil
 	}
 
@@ -208,8 +209,9 @@ func (s *Service) persist(ctx context.Context, res *extract.Result, url, title s
 	// M1：构建检索索引（分块+分词+FTS）。索引是派生数据，失败只标 failed
 	// 不影响本次准备结果；重建由下次读取或 index_state 调度触发。
 	s.BuildIndex(ctx, base.DocumentID, dc)
-	log.Infof("[Absorb] document prepared | url=%q status=%s type=%q chars=%d bytes=%d dur=%s extract{%s}",
-		url, status, res.ContentType, charCount, dc.ByteSize, time.Since(start).Round(time.Millisecond), res.Diagnostics)
+	slog.Info("[Absorb] document prepared",
+		"url", url, "status", status, "type", res.ContentType, "chars", charCount,
+		"bytes", dc.ByteSize, "dur", time.Since(start).Round(time.Millisecond), "extractor", res.Diagnostics)
 
 	base.FinalURL = res.FinalURL
 	base.ContentType = res.ContentType
@@ -231,7 +233,7 @@ func encodeHeadingMarks(marks []extract.HeadingMark) string {
 	}
 	b, err := json.Marshal(marks)
 	if err != nil {
-		log.Warnf("[Absorb] heading_marks encode failed (ignored): %v", err)
+		slog.Warn("[Absorb] heading_marks encode failed, ignored", "err", err)
 		return ""
 	}
 	return string(b)

@@ -9,13 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
 )
@@ -58,8 +58,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 			st.VectorCount == st.ChunkCount {
 			return
 		}
-		log.Infof("[Absorb] document index lexical ready, vectors stale/missing (doc=%s, vector_status=%q, model=%q) — re-embed only",
-			documentID, st.VectorStatus, st.VectorModel)
+		slog.Info("[Absorb] document index lexical ready, vectors stale/missing — re-embed only",
+			"doc", documentID, "vector_status", st.VectorStatus, "model", st.VectorModel)
 		s.embedChunks(ctx, documentID, nil)
 		return
 	}
@@ -84,13 +84,13 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 		state.ChunkCount = 0
 		state.IndexedAt = time.Now()
 		if markErr := s.st.ReplaceDocumentIndex(ctx, s.app, s.user, documentID, nil, state); markErr != nil {
-			log.Warnf("[Absorb] document index mark-failed also failed (doc=%s): %v", documentID, markErr)
+			slog.Warn("[Absorb] document index mark-failed also failed", "doc", documentID, "err", markErr)
 		}
-		log.Warnf("[Absorb] document index build failed (doc=%s, marked pending-rebuild): %v", documentID, err)
+		slog.Warn("[Absorb] document index build failed, marked pending-rebuild", "doc", documentID, "err", err)
 		return
 	}
-	log.Infof("[Absorb] document index built | doc=%s chunks=%d chars=%d dur=%s",
-		documentID, len(chunks), dc.CharCount, time.Since(start).Round(time.Millisecond))
+	slog.Info("[Absorb] document index built",
+		"doc", documentID, "chunks", len(chunks), "chars", dc.CharCount, "dur", time.Since(start).Round(time.Millisecond))
 	s.embedChunks(ctx, documentID, chunks)
 }
 
@@ -107,11 +107,11 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 		var err error
 		chunks, err = s.st.LoadDocumentChunks(ctx, s.app, s.user, documentID)
 		if err != nil {
-			log.Warnf("[Absorb] chunk vectors: load chunks failed (doc=%s): %v", documentID, err)
+			slog.Warn("[Absorb] chunk vectors: load chunks failed", "doc", documentID, "err", err)
 			return
 		}
 		if len(chunks) == 0 {
-			log.Warnf("[Absorb] chunk vectors: no chunks to embed (doc=%s)", documentID)
+			slog.Warn("[Absorb] chunk vectors: no chunks to embed", "doc", documentID)
 			return
 		}
 	}
@@ -125,7 +125,7 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 	}
 	vecs, err := s.embedder.EmbedDocuments(ctx, texts)
 	if err != nil {
-		log.Warnf("[Absorb] chunk embedding failed (doc=%s, lexical-only until next prepare): %v", documentID, err)
+		slog.Warn("[Absorb] chunk embedding failed, lexical-only until next prepare", "doc", documentID, "err", err)
 		s.markVectorState(ctx, documentID, storage.DocumentVectorState{
 			Model: model, Status: storage.VectorStatusFailed, Error: err.Error(),
 		})
@@ -139,7 +139,7 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 		rows[i].Vector = v
 	}
 	if err := s.st.ReplaceDocumentVectors(ctx, s.app, s.user, documentID, model, rows); err != nil {
-		log.Warnf("[Absorb] chunk vector persist failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] chunk vector persist failed", "doc", documentID, "err", err)
 		s.markVectorState(ctx, documentID, storage.DocumentVectorState{
 			Model: model, Status: storage.VectorStatusFailed, Error: err.Error(),
 		})
@@ -148,14 +148,14 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 	s.markVectorState(ctx, documentID, storage.DocumentVectorState{
 		Model: model, Status: storage.VectorStatusReady, Count: len(rows),
 	})
-	log.Infof("[Absorb] chunk vectors built | doc=%s count=%d model=%s dur=%s",
-		documentID, len(rows), model, time.Since(start).Round(time.Millisecond))
+	slog.Info("[Absorb] chunk vectors built",
+		"doc", documentID, "count", len(rows), "model", model, "dur", time.Since(start).Round(time.Millisecond))
 }
 
 // markVectorState 向量域状态落库（失败仅告警——状态记录本身不中断主流程）。
 func (s *Service) markVectorState(ctx context.Context, documentID string, vs storage.DocumentVectorState) {
 	if err := s.st.UpdateDocumentVectorState(ctx, s.app, s.user, documentID, vs); err != nil {
-		log.Warnf("[Absorb] vector state update failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] vector state update failed", "doc", documentID, "err", err)
 	}
 }
 
@@ -212,7 +212,7 @@ func parseHeadingMarks(s string) []extract.HeadingMark {
 	}
 	var marks []extract.HeadingMark
 	if err := json.Unmarshal([]byte(s), &marks); err != nil {
-		log.Warnf("[Absorb] heading_marks parse failed (ignored): %v", err)
+		slog.Warn("[Absorb] heading_marks parse failed, ignored", "err", err)
 		return nil
 	}
 	sort.SliceStable(marks, func(i, j int) bool { return marks[i].Offset < marks[j].Offset })
@@ -282,8 +282,8 @@ func (s *Service) refreshSectionPaths(ctx context.Context, documentID string, dc
 		return
 	}
 	if err := s.st.UpdateSectionPaths(ctx, s.app, s.user, documentID, updates); err != nil {
-		log.Warnf("[Absorb] section_path refresh failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] section_path refresh failed", "doc", documentID, "err", err)
 		return
 	}
-	log.Infof("[Absorb] section_path refreshed in place | doc=%s chunks=%d (no re-embed)", documentID, len(updates))
+	slog.Info("[Absorb] section_path refreshed in place, no re-embed", "doc", documentID, "chunks", len(updates))
 }

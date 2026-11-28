@@ -12,7 +12,7 @@ import (
 	"github.com/go-ego/gse"
 
 	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
+	"log/slog"
 )
 
 // TokenizerVersion 分词策略版本：词典或切分规则变化时 +1，
@@ -44,7 +44,7 @@ func SharedAnalyzer() *TextAnalyzer {
 	analyzerOnce.Do(func() {
 		a, err := NewTextAnalyzer()
 		if err != nil {
-			log.Warnf("[Absorb] text analyzer init failed, fallback to raw text: %v", err)
+			slog.Warn("[Absorb] text analyzer init failed, fallback to raw text", "err", err)
 			return
 		}
 		sharedAnalyzer = a

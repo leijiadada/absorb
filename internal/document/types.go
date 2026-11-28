@@ -50,7 +50,8 @@ type Section struct {
 // （稳定面②与 Scored 复用同一结构）。[CharFrom,CharTo) 满足
 // 正文[o.CharFrom:o.CharTo] == o.Text（rune 偏移口径）。
 type Chunk struct {
-	ID          string // 接入端赋予的稳定标识（宿主形态 "docID#index"）；融合并列定位与路内决胜用
+	DocID       string // 文档归属：摄入产物入库时由接入端赋值；检索候选必填
+	ID          string // 块稳定标识（宿主形态 "docID#index"）；融合定位与并列锚定用
 	Index       int    // 文档内序号
 	Text        string // 原文片段
 	SectionPath string // 章节面包屑（无标题文本为空）
@@ -98,6 +99,7 @@ type Query struct {
 type Hit struct {
 	DocID       string
 	ChunkID     string
+	ChunkIndex  int    // 文档内序号（邻块补全按行号寻址用）
 	Text        string
 	SectionPath string
 	Page        int // 页号（0=无分页信息）

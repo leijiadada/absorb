@@ -6,10 +6,12 @@ package log
 
 import (
 	stdlog "log"
+	"log/slog"
 	"os"
 	"path/filepath"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/exp/zapslog"
 	"go.uber.org/zap/zapcore"
 	"gopkg.in/natefinch/lumberjack.v2"
 	tlog "trpc.group/trpc-go/trpc-agent-go/log"
@@ -59,6 +61,9 @@ func InitLogging(lc conf.LogConfig) error {
 	appLogger := zap.New(core, zap.AddCaller(), zap.AddCallerSkip(1)).Sugar()
 	tlog.Default = appLogger
 	tlog.ContextDefault = appLogger
+
+	// slog 桥接：库层统一走 log/slog，经 zapslog 落到同一轮转文件
+	slog.SetDefault(slog.New(zapslog.NewHandler(core, zapslog.WithCaller(true))))
 
 	stdlog.SetOutput(w)
 	stdlog.SetFlags(stdlog.LstdFlags | stdlog.Lmicroseconds)
