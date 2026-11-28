@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 )
 
 // markOf 构造 mark（Path 末位 = Title，与 extract.overlayMarks 产物同形）。

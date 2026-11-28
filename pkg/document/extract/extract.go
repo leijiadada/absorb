@@ -1,23 +1,18 @@
 // Package extract 文档正文提取（PDF 解读 PR2）：把"获取 + 提取"封装为产品级
 // 文档准备能力，供 /api/page/prepare 使用——不依赖模型按需调用 fetch_page。
 //
-// Extractor 是格式接缝：PDF 先行（复用 FetchPageService/httpfetch 文本层）；
-// 未来 docx/xlsx 等本质是 zip+XML 容器，届时新增实现自取原始字节解包即可接入，
-// document.Service 与存储/上下文链路无需改动。
+// Extractor 是格式接缝：PDF 先行（主路文本层由宿主抓取链经 PrimaryFetch
+// 端口供给）；未来 docx/xlsx 等本质是 zip+XML 容器，届时新增实现自取原始
+// 字节解包即可接入，摄入编排与存储/上下文链路无需改动。
 package extract
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"log/slog"
-	fetch_page "absorb-agent/tool/fetch_page"
 )
 
 // 产品状态枚举（prepare 链路对外语义，document_contents.extraction_status 同值域）。
@@ -58,38 +53,52 @@ type Result struct {
 	Diagnostics string        // 提取决策摘要（择优切换/TOC 删除量/marks 数/引擎失败原因），供 prepare 日志打印
 }
 
+// PrimaryDoc 主路获取产物：宿主抓取链已完成文本层提取与主内容聚焦后的文档
+// 形态。Content 为正文文本（PDF 文本层或 HTML 主内容），其余为获取元信息。
+type PrimaryDoc struct {
+	Content     string
+	ContentType string
+	FinalURL    string // 重定向后最终地址
+	Truncated   bool   // 获取侧静默截断
+}
+
+// PrimaryFetch 主路获取端口：宿主抓取链的接缝。Fetch 返回已分类错误（失败
+// 直接给出 *Error 产品状态），FetchBytes 供 poppler 双跑与结构叠加下载原始
+// 字节（与主路共用代理链与内容上限）。
+type PrimaryFetch interface {
+	Fetch(ctx context.Context, url string) (*PrimaryDoc, error)
+	FetchBytes(ctx context.Context, url string) ([]byte, error)
+}
+
 // Extractor 文档正文提取器（格式接缝）：获取 URL 并提取完整正文。
 // 失败返回 *Error（Status 已分类），供 Service 透传为产品状态。
 type Extractor interface {
 	Extract(ctx context.Context, url string) (*Result, error)
 }
 
-// PDFExtractor 基于 FetchPageService 的提取器：httpfetch 负责 PDF 文本层解析
-// 与 HTML 主内容聚焦，本层不做面向模型的截断/包装。proxyFn/maxBytesFn 供
-// poppler 第二引擎按同一代理链与内容上限下载原始字节（见 poppler.go 择优）。
+// PDFExtractor 基于 PrimaryFetch 端口的提取器：主路文本由宿主抓取链供给，
+// 本层负责 PDF 加工（择优/结构叠加/目录剥离）与本地文件提取。
 type PDFExtractor struct {
-	Fetch      *fetch_page.FetchPageService
-	proxyFn    func() string
-	maxBytesFn func() int64
+	Fetch PrimaryFetch
 }
 
-// NewPDFExtractor 构建提取器。fetch 为 nil 时 Extract 返回网络错误；
-// proxyFn/maxBytesFn 为 poppler 双跑择优的字节下载参数，可为 nil（禁用择优）。
-func NewPDFExtractor(f *fetch_page.FetchPageService, proxyFn func() string, maxBytesFn func() int64) *PDFExtractor {
-	return &PDFExtractor{Fetch: f, proxyFn: proxyFn, maxBytesFn: maxBytesFn}
+// NewPDFExtractor 构建提取器。fetch 为 nil 时 Extract 返回网络错误。
+func NewPDFExtractor(fetch PrimaryFetch) *PDFExtractor {
+	return &PDFExtractor{Fetch: fetch}
 }
 
-// Extract 获取并提取正文；获取层错误经 classify 映射为产品状态。
-// PDF 内容类型走"双跑择优"：主路（httpfetch/dslipak 文本层）之外并行调用
-// pdftotext（poppler），质量分显著更低才切换（见 poppler.go）；pdftotext
-// 缺失或失败时主路结果原样返回，行为与历史版本一致。
+// Extract 获取并提取正文；主路失败的分类（产品状态映射）由 PrimaryFetch 实现
+// 负责，本层只透传。PDF 内容类型走"双跑择优"：主路（宿主抓取链文本层）之外
+// 并行调用 pdftotext（poppler），质量分显著更低才切换（见 poppler.go）；
+// pdftotext 缺失或失败时主路结果原样返回，行为与历史版本一致。
 func (p *PDFExtractor) Extract(ctx context.Context, url string) (*Result, error) {
 	if p.Fetch == nil {
 		return nil, &Error{Status: StatusNetworkError, Message: "获取服务未初始化"}
 	}
 	doc, err := p.Fetch.Fetch(ctx, url)
 	if err != nil {
-		return nil, classify(err)
+		// 主路失败已由端口实现分类为产品状态（*Error），原样透传
+		return nil, err
 	}
 	content := CollapsePDFSpacing(doc.Content)
 	// 乱码守卫：字体缺 ToUnicode cmap 时（实测《人月神话》某文字版、《程序员
@@ -207,15 +216,15 @@ func (p *PDFExtractor) finishPDF(ctx context.Context, url string, content string
 
 // betterPopplerText 跑 pdftotext 第二引擎并与主路文本择优。仅在确认 PDF
 // 内容类型时执行——HTML 主路无需第二引擎，避免每次页面准备的二次下载。
-// 引擎缺失/下载/提取任一失败都静默保持主路结果（择优是增强不是依赖）。
+// 端口缺失/下载/提取任一失败都静默保持主路结果（择优是增强不是依赖）。
 // 返回择优文本、poppler 路使用的原始字节（供结构叠加复用，未跑 poppler 时
 // 为 nil）与是否发生了切换。
 func (p *PDFExtractor) betterPopplerText(ctx context.Context, url, contentType, current string, currentBad bool) (string, []byte, bool) {
 	bin := pdftotextBin()
-	if bin == "" || !strings.Contains(strings.ToLower(contentType), "pdf") {
+	if bin == "" || p.Fetch == nil || !strings.Contains(strings.ToLower(contentType), "pdf") {
 		return "", nil, false
 	}
-	data, err := p.fetchBytes(ctx, url)
+	data, err := p.Fetch.FetchBytes(ctx, url)
 	if err != nil || len(data) == 0 {
 		return "", nil, false
 	}
@@ -228,63 +237,4 @@ func (p *PDFExtractor) betterPopplerText(ctx context.Context, url, contentType, 
 	}
 	best, switched := pickBetterText(current, currentBad, alt)
 	return best, data, switched
-}
-
-// fetchBytes 下载原始 PDF 字节：与主路共用代理解析链与内容上限（超限按
-// 失败处理保持主路结果，与 httpfetch 的 PDF 超限报错语义对齐）。
-func (p *PDFExtractor) fetchBytes(ctx context.Context, url string) ([]byte, error) {
-	maxBytes := int64(0)
-	if p.maxBytesFn != nil {
-		maxBytes = p.maxBytesFn()
-	}
-	if maxBytes <= 0 {
-		maxBytes = 10 << 20
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = fetch_page.ProxyResolver(p.proxyFn)
-	client := &http.Client{Transport: tr, Timeout: 120 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("poppler: 下载失败 status=%d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, errors.New("poppler: 原始字节超内容上限")
-	}
-	return data, nil
-}
-
-// classify 把 FetchError 映射为产品状态（httpfetch 错误语义，见其 fetch.go：
-// PDF 超限 "pdf response body exceeds per-url content limit"；加密走
-// "read pdf: ..." 解析错误；扫描件提取出空文本）。
-func classify(err error) error {
-	var fe *fetch_page.FetchError
-	if !errors.As(err, &fe) {
-		return &Error{Status: StatusNetworkError, Message: err.Error()}
-	}
-	msg := fe.Message
-	lower := strings.ToLower(msg)
-	switch {
-	case fe.StatusCode == 401 || fe.StatusCode == 403:
-		return &Error{Status: StatusNeedsAuth, Message: "文档需要登录或访问权限（桌面端不会继承浏览器 Cookie）: " + msg}
-	case strings.Contains(lower, "exceeds per-url content limit"):
-		return &Error{Status: StatusTooLarge, Message: "文档超过当前内容大小上限，可在设置中调大 fetch 内容上限后重试"}
-	case strings.Contains(lower, "encrypt") || strings.Contains(lower, "password"):
-		return &Error{Status: StatusEncrypted, Message: "文档受密码保护或已加密，暂不支持提取"}
-	case strings.Contains(msg, "未包含可读文本"):
-		return &Error{Status: StatusNoText, Message: "未提取到文本内容（可能是扫描件或图片型 PDF）"}
-	default:
-		return &Error{Status: StatusNetworkError, Message: msg}
-	}
 }

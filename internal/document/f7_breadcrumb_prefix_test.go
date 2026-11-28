@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"

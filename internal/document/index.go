@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
 )

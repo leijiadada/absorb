@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"sort"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"log/slog"
 	"absorb-agent/internal/store/storage"
 )

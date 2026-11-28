@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
 	pkgdoc "absorb-agent/pkg/document"

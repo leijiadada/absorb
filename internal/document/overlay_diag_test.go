@@ -19,7 +19,7 @@ import (
 	"testing"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
 )

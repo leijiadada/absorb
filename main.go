@@ -17,8 +17,8 @@ import (
 	"absorb-agent/internal/bridge"
 	"absorb-agent/internal/chat"
 	"absorb-agent/internal/conf"
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	docextract "absorb-agent/internal/document/extract"
 	"absorb-agent/internal/extsync"
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/knowledge"
@@ -30,6 +30,7 @@ import (
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/telemetry/tokentracker"
 	"absorb-agent/internal/upgrade"
+	docextract "absorb-agent/pkg/document/extract"
 	fetch_page "absorb-agent/tool/fetch_page"
 
 	"github.com/wailsapp/wails/v2"
@@ -191,7 +192,7 @@ func runCLI() {
 func newDocumentAPI(sessionSvc *store.SessionService, proxyFn func() string, maxBytesFn func() int64) *document.API {
 	return document.NewAPI(document.NewService(
 		sessionSvc.Storage(),
-		docextract.NewPDFExtractor(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn),
+		docextract.NewPDFExtractor(docadapter.NewPDFFetch(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn)),
 		chat.AppName, chat.UserID,
 	).WithEmbedder(retrieval.SharedEmbedder()))
 }

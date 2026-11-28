@@ -44,8 +44,9 @@ import (
 	"time"
 	"unicode"
 
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
@@ -470,7 +471,7 @@ func TestSynonymRetrievalStructAB(t *testing.T) {
 	// 生产端到端：双跑择优（乱序项判切）+ 结构进元数据（含两次下载与 docling 解析）。
 	// v7 撤销门控：本书主路切 poppler 后正文不注入标题（injected==0），但仍生成 marks。
 	fetchSvc := fetch_page.NewFetchPageService(proxyFn, nil)
-	prod, err := extract.NewPDFExtractor(fetchSvc, proxyFn, func() int64 { return 50 << 20 }).Extract(ctx, bookURL)
+	prod, err := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetchSvc, proxyFn, func() int64 { return 50 << 20 })).Extract(ctx, bookURL)
 	if err != nil {
 		t.Fatalf("生产提取器失败: %v", err)
 	}

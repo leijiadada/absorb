@@ -18,11 +18,11 @@ import (
 	searchdoc "absorb-agent/tool/search_document"
 
 	"absorb-agent/internal/conf"
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store"
+	"absorb-agent/pkg/document/extract"
 )
 
 // ImageInput 侧栏发来的单张图片。DataURL 为截图类 base64；URL 为网页图公网链接。

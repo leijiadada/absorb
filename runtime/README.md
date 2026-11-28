@@ -10,7 +10,7 @@
 
 两个目录均为零安装、纯便携。agent 启动时自动探测（见 `config/skillconf.go`），命中后前置注入进程 PATH：
 系统已有可用的 sh/bash/python 则优先用系统；缺失（或 `bash` 是 WSL 启动器桩、`python3` 是 Microsoft Store 桩）时用捆绑版兜底。
-poppler 的探测不同：不进 PATH，由 `extract.pdftotextBin()` 按「ABSORB_PDFTOTEXT 环境变量 → exe 旁 runtime/poppler → PATH」顺序解析（见 `internal/document/extract/poppler.go`）。
+poppler 的探测不同：不进 PATH，由 `extract.pdftotextBin()` 按「ABSORB_PDFTOTEXT 环境变量 → exe 旁 runtime/poppler → PATH」顺序解析（见 `pkg/document/extract/poppler.go`）。
 
 ---
 
@@ -106,7 +106,7 @@ Python 3.x 遵循 **PSF License Agreement**（PSF 2.0 兼容），允许再分�
 ## 用途
 
 本地 file:// PDF 的提取引擎（本地文件不走 httpfetch 主路，poppler 是唯一引擎，
-见 `internal/document/extract/localfile.go` / `ExtractLocal`）；远程 PDF 的双跑
+见 `pkg/document/extract/localfile.go` / `ExtractLocal`）；远程 PDF 的双跑
 择优第二引擎也复用同一查找逻辑。`share/poppler/` 是 CID/unicode 映射数据
 （缺内嵌 ToUnicode 的中文 PDF 依赖它），`PopplerText` 调用时自动以
 `POPPLER_DATADIR` 注入捆绑数据目录。

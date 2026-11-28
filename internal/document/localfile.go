@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 )
 
 // validateFileURL file:// URL 校验，失败返回带原因的错误（prepare 层映射为

@@ -15,7 +15,8 @@ import (
 	"time"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/internal/docadapter"
+	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
@@ -242,8 +243,8 @@ func TestF5NeighborContextBook2(t *testing.T) {
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	defer srv.Close()
-	ex := extract.NewPDFExtractor(fetch.NewFetchPageService(func() string { return "" },
-		func() int64 { return 200 << 20 }), func() string { return "" }, func() int64 { return 200 << 20 })
+	ex := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetch.NewFetchPageService(func() string { return "" },
+		func() int64 { return 200 << 20 }), func() string { return "" }, func() int64 { return 200 << 20 }))
 	xctx, xcancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer xcancel()
 	res, err := ex.Extract(xctx, "http://"+ln.Addr().String()+"/book.pdf")

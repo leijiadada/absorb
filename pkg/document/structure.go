@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-ego/gse"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 	"log/slog"
 )
 
