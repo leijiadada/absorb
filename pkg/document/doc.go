@@ -1,0 +1,33 @@
+// Package document 提供文档抓取、加工与检索的编排库。
+// 依赖方向：接入端 → 本包（单向）；本包只声明端口，不持有存储，核心路径
+// 零网络依赖（fetchhttp 子包为可选默认实现，可整体替换）。
+//
+// 三条管线的现状（design/document-lib-design.md §11 迁移阶段）：
+//
+//	检索  Pipeline.Search / SearchWithStats（search.go）：查询预处理 →
+//	      词法/向量双路召回 → RRF 融合 → 精排池重排（可选）→ 邻块补全
+//	      （可选）。候选经 LexicalSource/VectorSource 端口由接入端供给，
+//	      库不持有存储；降级矩阵见 search.go 注释。
+//	抓取  Pipeline.Fetch（pipeline.go）：Fetcher 端口调度，未注入返回
+//	      ErrNoFetcher。默认 SSRF 策略与传输实现在 fetchhttp 子包，冻结点
+//	      仅在 FetchPolicy 注入，内部可整体重构。
+//	摄入  Process / ProcessStream（Phase 2 迁入）：编排当前留在接入端
+//	      （宿主 prepare/index），Input/Bundle/Sink 契约已在 types.go 定稿。
+//
+// 稳定面索引（冻结承诺：只加字段不改签名；新字段零值安全，nil/0 不改变
+// 旧行为；新能力走新增 Option 或新方法）：
+//
+//	types.go   稳定面①②③数据契约：Input/Sink（输入输出）、
+//	           Bundle/DocMeta/Section/Chunk（持久化输出）、Query/Hit/
+//	           Filter/Scored（检索）、FetchRequest/FetchResult（抓取）
+//	ports.go   稳定面④端口：Fetcher/FetchPolicy/Embedder/LexicalSource/
+//	           VectorSource/Reranker/ChunkStore/Rewriter
+//	options.go 全部 With* Option（只增不改）
+//	errors.go  哨兵错误 ErrNoFetcher/ErrNoRetrievalSource/ErrInvalidInput
+//	           （errors.Is 判定；端口实现错误以 %w 包装并附来源标签）
+//	search.go  检索编排入口与降级矩阵
+//
+// 并发承诺：Pipeline 无会话态，可变配置只在 New 注入，可多 goroutine 同时
+// Process/Search/Fetch；各端口实现的并发安全与限流由实现方负责并在注释
+// 声明。
+package document
