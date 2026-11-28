@@ -1,8 +1,14 @@
 package document
 
-// search_equiv_test.go —— 库内融合/精排编排与宿主参考实现（internal/retrieval）
-// 的等价性：同一候选输入下输出序逐位一致，锁编排迁移零行为变更
-// （design/document-lib-design.md §13.1）。精排分数取 1/16 的整数倍——
+// search_equiv_test.go —— 库检索编排（pkg/document Pipeline 公共接缝）与宿主
+// 参考实现（internal/retrieval）的等价性：同一候选输入下输出序逐位一致，锁
+// 编排迁移零行为变更（design/document-lib-design.md §13.1）。
+//
+// 嵌套 module 后库私有编排（fuseRRF/rerankPool）不可白盒触达，等价性改经
+// Search 全管线验证：假词法/向量源喂固定候选（Query.Recall 显式传 50 与参考
+// 实现 FuseRRF 第三参对齐；TopK 不在库内截断输出）；精排 applied 标记经
+// Hit.Reranked 全置位观测（池生效时主榜与缀尾全部置位，降级路径全部清零，
+// 与 rerankPool 返回的 applied 布尔一一对应）。精排分数取 1/16 的整数倍——
 // float32 精确可表示，两端比较无舍入漂移。
 
 import (
@@ -15,6 +21,7 @@ import (
 
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	pkgdoc "absorb-agent/pkg/document"
 )
 
 func eqRand(seed int64) *rand.Rand { return rand.New(rand.NewSource(seed)) }
@@ -36,11 +43,11 @@ func eqHits(r *rand.Rand, n int) []storage.DocumentChunkHit {
 }
 
 // eqToScored storage 命中 → 库候选（与 docadapter 同构映射）。
-func eqToScored(hits []storage.DocumentChunkHit) []Scored {
-	out := make([]Scored, len(hits))
+func eqToScored(hits []storage.DocumentChunkHit) []pkgdoc.Scored {
+	out := make([]pkgdoc.Scored, len(hits))
 	for i, h := range hits {
-		out[i] = Scored{
-			Chunk: Chunk{
+		out[i] = pkgdoc.Scored{
+			Chunk: pkgdoc.Chunk{
 				DocID: h.DocumentID,
 				ID:    h.DocumentID + "#" + strconv.Itoa(h.ChunkIndex),
 				Index: h.ChunkIndex,
@@ -124,16 +131,67 @@ func (e eqFloat32) Rerank(ctx context.Context, query string, texts []string) ([]
 	return out, nil
 }
 
-func eqPipeline(r interface {
-	Rerank(ctx context.Context, query string, docs []string) ([]float64, error)
-}) *Pipeline {
-	return &Pipeline{
-		reranker: eqFloat32{inner: r},
-		pool:     RerankPoolConfig{TopN: 16, VectorSeed: 40, LexicalSeed: 25},
-	}
+// eqLexSource/eqVecSource 固定候选假源：Query.Recall 经实参传入，本替身恒返
+// 全量候选（Search 侧不截断，候选序 = 参考实现输入序）。
+type eqLexSource struct{ cands []pkgdoc.Scored }
+
+func (s eqLexSource) Search(ctx context.Context, q string, f pkgdoc.Filter, topK int) ([]pkgdoc.Scored, error) {
+	return s.cands, nil
 }
 
-func eqCheckOrders(t *testing.T, stage string, ref []storage.DocumentChunkHit, lib []Hit) {
+type eqVecSource struct{ cands []pkgdoc.Scored }
+
+func (s eqVecSource) Search(ctx context.Context, vec []float32, f pkgdoc.Filter, topK int) ([]pkgdoc.Scored, error) {
+	return s.cands, nil
+}
+
+// eqEmbedder 单查询单向量替身：仅为启用语义路（向量源只在 embedder 存在时被
+// 调度），向量值本身不参与断言。
+type eqEmbedder struct{}
+
+func (eqEmbedder) Model() string { return "eq-embed" }
+
+func (eqEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i := range texts {
+		out[i] = []float32{1}
+	}
+	return out, nil
+}
+
+// eqQuery 固定 recall=50（与参考实现 FuseRRF 第三参对齐）；查询词项经
+// prepQuery 非空（与原白盒用词一致）。
+func eqQuery(recall int) pkgdoc.Query {
+	return pkgdoc.Query{Text: "等价性探针", TopK: 8, Recall: recall}
+}
+
+// eqSearchPipeline 装配库检索管线：假双路源 + 语义路启用（+可选精排池配置）。
+func eqSearchPipeline(lex, vec []pkgdoc.Scored, rr pkgdoc.Reranker, pool pkgdoc.RerankPoolConfig) *pkgdoc.Pipeline {
+	opts := []pkgdoc.Option{
+		pkgdoc.WithLexicalSource(eqLexSource{cands: lex}),
+		pkgdoc.WithVectorSource(eqVecSource{cands: vec}),
+		pkgdoc.WithEmbedder(eqEmbedder{}),
+	}
+	if rr != nil {
+		opts = append(opts, pkgdoc.WithReranker(rr))
+	}
+	if pool.TopN > 0 || pool.VectorSeed > 0 || pool.LexicalSeed > 0 {
+		opts = append(opts, pkgdoc.WithRerankPool(pool))
+	}
+	return pkgdoc.New(opts...)
+}
+
+// eqAllReranked applied 观测：池生效时全部命中置位，降级/未配置全部清零。
+func eqAllReranked(hits []pkgdoc.Hit) bool {
+	for _, h := range hits {
+		if !h.Reranked {
+			return false
+		}
+	}
+	return len(hits) > 0
+}
+
+func eqCheckOrders(t *testing.T, stage string, ref []storage.DocumentChunkHit, lib []pkgdoc.Hit) {
 	t.Helper()
 	if len(ref) != len(lib) {
 		t.Fatalf("%s: 长度不一致 ref=%d lib=%d", stage, len(ref), len(lib))
@@ -146,6 +204,7 @@ func eqCheckOrders(t *testing.T, stage string, ref []storage.DocumentChunkHit, l
 }
 
 func TestSearchEquivalenceFuseWithReference(t *testing.T) {
+	ctx := context.Background()
 	for _, seed := range []int64{1, 20261128, 42} {
 		r := eqRand(seed)
 		lex, vec := eqHits(r, 50), eqHits(r, 45)
@@ -153,8 +212,12 @@ func TestSearchEquivalenceFuseWithReference(t *testing.T) {
 		r.Shuffle(len(vec), func(i, j int) { vec[i], vec[j] = vec[j], vec[i] })
 
 		ref := retrieval.FuseRRF(lex, vec, 50)
-		lib := fuseRRF(eqToScored(lex), eqToScored(vec), 50)
-		eqCheckOrders(t, fmt.Sprintf("fuse seed=%d", seed), ref, hitsFromFused(lib, false))
+		lib, err := eqSearchPipeline(eqToScored(lex), eqToScored(vec), nil, pkgdoc.RerankPoolConfig{}).
+			Search(ctx, eqQuery(50))
+		if err != nil {
+			t.Fatalf("seed=%d Search: %v", seed, err)
+		}
+		eqCheckOrders(t, fmt.Sprintf("fuse seed=%d", seed), ref, lib)
 	}
 }
 
@@ -178,19 +241,21 @@ func TestSearchEquivalenceRerankWithReference(t *testing.T) {
 		lex, vec := eqHits(r, 50), eqHits(r, 45)
 		r.Shuffle(len(lex), func(i, j int) { lex[i], lex[j] = lex[j], lex[i] })
 		r.Shuffle(len(vec), func(i, j int) { vec[i], vec[j] = vec[j], vec[i] })
-		libLex, libVec := eqToScored(lex), eqToScored(vec)
-		libFused := fuseRRF(libLex, libVec, 50)
 
 		for _, tc := range cases {
 			refFused := retrieval.FuseRRF(lex, vec, 50)
 			refPool, refApplied := retrieval.RerankPoolCandidates(ctx, refFused, vec, lex, query, tc.rr, retrieval.RerankPoolSpec{
 				TopN: 16, VecSeed: 40, LexSeed: 25,
 			})
-			libPool, libApplied := eqPipeline(tc.rr).rerankPool(ctx, query, libFused, libLex, libVec)
-			if refApplied != libApplied {
-				t.Fatalf("seed=%d %s: applied 不一致 ref=%t lib=%t", seed, tc.name, refApplied, libApplied)
+			libHits, err := eqSearchPipeline(eqToScored(lex), eqToScored(vec), eqFloat32{inner: tc.rr},
+				pkgdoc.RerankPoolConfig{TopN: 16, VectorSeed: 40, LexicalSeed: 25}).Search(ctx, eqQuery(50))
+			if err != nil {
+				t.Fatalf("seed=%d %s: Search: %v", seed, tc.name, err)
 			}
-			eqCheckOrders(t, fmt.Sprintf("rerank seed=%d %s", seed, tc.name), refPool, libPool)
+			if refApplied != eqAllReranked(libHits) {
+				t.Fatalf("seed=%d %s: applied 不一致 ref=%t lib=%t", seed, tc.name, refApplied, eqAllReranked(libHits))
+			}
+			eqCheckOrders(t, fmt.Sprintf("rerank seed=%d %s", seed, tc.name), refPool, libHits)
 		}
 	}
 }
@@ -199,32 +264,36 @@ func TestSearchEquivalenceRerankNil(t *testing.T) {
 	ctx := context.Background()
 	r := eqRand(11)
 	lex, vec := eqHits(r, 20), eqHits(r, 10)
-	libFused := fuseRRF(eqToScored(lex), eqToScored(vec), 50)
-	expect := hitsFromFused(libFused, false)
-	got, applied := (&Pipeline{pool: RerankPoolConfig{TopN: 16, VectorSeed: 40, LexicalSeed: 25}}).
-		rerankPool(ctx, "q", libFused, eqToScored(lex), eqToScored(vec))
-	if applied {
+	libHits, err := eqSearchPipeline(eqToScored(lex), eqToScored(vec), nil,
+		pkgdoc.RerankPoolConfig{TopN: 16, VectorSeed: 40, LexicalSeed: 25}).Search(ctx, eqQuery(50))
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if eqAllReranked(libHits) {
 		t.Fatal("nil 精排器不应标记 applied")
 	}
-	eqCheckOrders(t, "nil-rerank", retrieval.FuseRRF(lex, vec, 50), got)
-	_ = expect
+	eqCheckOrders(t, "nil-rerank", retrieval.FuseRRF(lex, vec, 50), libHits)
 }
 
 func TestFuseMatchedMarking(t *testing.T) {
-	lex := []Scored{
-		{Chunk: Chunk{DocID: "d1", ID: "d1#0", Index: 0, Text: "A"}, Score: -1},
-		{Chunk: Chunk{DocID: "d1", ID: "d1#1", Index: 1, Text: "B"}, Score: -2},
+	ctx := context.Background()
+	lex := []pkgdoc.Scored{
+		{Chunk: pkgdoc.Chunk{DocID: "d1", ID: "d1#0", Index: 0, Text: "A"}, Score: -1},
+		{Chunk: pkgdoc.Chunk{DocID: "d1", ID: "d1#1", Index: 1, Text: "B"}, Score: -2},
 	}
-	vec := []Scored{
-		{Chunk: Chunk{DocID: "d1", ID: "d1#1", Index: 1, Text: "B"}, Score: 0},
-		{Chunk: Chunk{DocID: "d1", ID: "d1#2", Index: 2, Text: "C"}, Score: 0},
+	vec := []pkgdoc.Scored{
+		{Chunk: pkgdoc.Chunk{DocID: "d1", ID: "d1#1", Index: 1, Text: "B"}, Score: 0},
+		{Chunk: pkgdoc.Chunk{DocID: "d1", ID: "d1#2", Index: 2, Text: "C"}, Score: 0},
 	}
-	hits := hitsFromFused(fuseRRF(lex, vec, 10), false)
+	hits, err := eqSearchPipeline(lex, vec, nil, pkgdoc.RerankPoolConfig{}).Search(ctx, eqQuery(10))
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
 	// B 双路命中分叠加居首；A/C 各单路，并列分按插入序（词法先于向量）
 	want := []struct {
 		id      string
 		matched string
-	}{{"d1#1", MatchedBoth}, {"d1#0", MatchedLexical}, {"d1#2", MatchedVector}}
+	}{{"d1#1", pkgdoc.MatchedBoth}, {"d1#0", pkgdoc.MatchedLexical}, {"d1#2", pkgdoc.MatchedVector}}
 	for i, w := range want {
 		if hits[i].ChunkID != w.id || hits[i].Matched != w.matched {
 			t.Fatalf("位次 %d: got (%s,%s) want (%s,%s)", i, hits[i].ChunkID, hits[i].Matched, w.id, w.matched)
