@@ -75,18 +75,20 @@ func TestEmbedBatchOrdering(t *testing.T) {
 	}
 }
 
-// TestEmbedShuffleRestore 服务端乱序返回时按 index 还原输入序。
+// TestEmbedShuffleRestore 服务端乱序返回时按 index 还原输入序。样本必须
+// 不等长：向量值=文本长度，等长样本还原对错不可区分（恒通过假测试）。
 func TestEmbedShuffleRestore(t *testing.T) {
 	var batches [][]string
 	srv := newEmbedServer(t, &batches, "shuffle")
 	defer srv.Close()
 	e := NewEmbedder(Config{BaseURL: srv.URL})
-	out, err := e.Embed(context.Background(), []string{"甲", "乙"})
+	in := []string{"甲", "乙丙"} // 维度 1 vs 2，可区分
+	out, err := e.Embed(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Embed: %v", err)
 	}
-	if out[0][0] != 1 || out[1][0] != 1 { // 甲/乙均单字——按 index 还原后各归其位
-		t.Fatalf("restore failed: %v", out)
+	if out[0][0] != 1 || out[1][0] != 2 {
+		t.Fatalf("restore failed: dims = [%v %v], want [1 2]（按 index 各归其位）", out[0][0], out[1][0])
 	}
 }
 

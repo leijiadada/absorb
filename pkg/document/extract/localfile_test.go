@@ -34,3 +34,39 @@ func TestPdftotextBinBundledLookup(t *testing.T) {
 	}
 	_ = pdftotextBinIn([]string{t.TempDir()}) // PATH 兜底分支仅执行不断言
 }
+
+// TestLocalFilePath file:// URL → 本地路径转换的全分支：合法盘符/percent
+// 解码、UNC 拒绝、非 file scheme 拒绝、缺路径拒绝。
+func TestLocalFilePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		for raw, want := range map[string]string{
+			"file:///D:/lj/x.pdf":                                   `D:\lj\x.pdf`,
+			"file:///D:/lj/%E7%94%B5%E5%AD%90%E4%B9%A6/x.pdf":       `D:\lj\电子书\x.pdf`, // percent 解码
+			"  file:///D:/lj/x.pdf  ":                               `D:\lj\x.pdf`,     // 首尾空白容忍
+		} {
+			got, err := LocalFilePath(raw)
+			if err != nil || got != want {
+				t.Fatalf("LocalFilePath(%q) = (%q, %v), want %q", raw, got, err, want)
+			}
+		}
+		// Windows 下 /relative 剥前导斜杠后非绝对，拒绝
+		if _, err := LocalFilePath("file:///relative/x.pdf"); err == nil {
+			t.Fatal("windows relative path should fail")
+		}
+	} else {
+		got, err := LocalFilePath("file:///tmp/x.pdf")
+		if err != nil || got != "/tmp/x.pdf" {
+			t.Fatalf("unix abs = (%q, %v)", got, err)
+		}
+	}
+	for raw, why := range map[string]string{
+		"file://server/share/x.pdf": "UNC",   // 网络共享语义
+		"http://example.com/x.pdf":  "scheme", // 非 file
+		"file:///":                  "空路径",
+		"":                          "空串",
+	} {
+		if _, err := LocalFilePath(raw); err == nil {
+			t.Fatalf("%q 应拒绝（%s）", raw, why)
+		}
+	}
+}
