@@ -6,6 +6,7 @@ package extract
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -101,6 +102,27 @@ func findRepoPath(rel string) string {
 		dir += "/.."
 	}
 	return ""
+}
+
+// TestPopplerTextMinimal 最小 fixture 主路径：仓库内 595 字节合法 PDF，
+// pdftotext 可用即常态可跑（不依赖本机样书）——真提取管线（进程调用 →
+// 正文加工）的 CI 覆盖锚点。
+func TestPopplerTextMinimal(t *testing.T) {
+	bin := pdftotextBin()
+	if bin == "" {
+		t.Skip("pdftotext 不可用（未装 Poppler 且未设 ABSORB_PDFTOTEXT），跳过")
+	}
+	data, err := os.ReadFile(filepath.Join("testdata", "minimal.pdf"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	text, err := PopplerText(context.Background(), bin, data)
+	if err != nil {
+		t.Fatalf("PopplerText: %v", err)
+	}
+	if !strings.Contains(text, "minimal fixture text") {
+		t.Fatalf("fixture text not extracted: %q", text)
+	}
 }
 
 // TestPopplerTextReal 真书冒烟：仓库 docs/pdf 下的《人月神话》文字版是主路

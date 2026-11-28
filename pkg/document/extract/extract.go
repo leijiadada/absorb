@@ -117,13 +117,24 @@ func (p *PDFExtractor) Extract(ctx context.Context, url string) (*Result, error)
 	return p.finishPDF(ctx, url, content, data, doc.ContentType, doc.FinalURL, doc.Truncated, currentBad, switched)
 }
 
+// maxLocalPDFBytes 本地读取上限：远程路径有流式与截断门控，本地 ReadFile
+// 一次性进内存，必须自设闸门防超大文件撑爆内存（测试可临时改写）。
+var maxLocalPDFBytes = int64(256) << 20
+
 // ExtractLocal 本地文件提取（file:// URL，仅 .pdf，由 document 层前置校验）：
 // 读盘 → poppler 提取 → 与远程路径同一加工管线。主路 httpfetch 引擎只吃远程
 // URL（且入口被 SSRF 校验挡在 file:// 之外），本地分支为 poppler 单引擎。
+// 大小上限在本函数自设（纵深防御：前置校验层不管体积）。
 func (p *PDFExtractor) ExtractLocal(ctx context.Context, rawURL string) (*Result, error) {
 	path, err := LocalFilePath(rawURL)
 	if err != nil {
 		return nil, &Error{Status: StatusInvalidURL, Message: err.Error()}
+	}
+	if fi, statErr := os.Stat(path); statErr == nil && fi.Size() > maxLocalPDFBytes {
+		return nil, &Error{
+			Status:  StatusTooLarge,
+			Message: fmt.Sprintf("本地文件 %dMB 超过 %dMB 上限", fi.Size()>>20, maxLocalPDFBytes>>20),
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
