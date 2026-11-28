@@ -379,8 +379,11 @@ func breadcrumbPaths(headings []heading) []string {
 	return out
 }
 
-// TruncateRunes rune 截断（超长补省略号）。
+// TruncateRunes rune 截断（超长补省略号）；max<=0 无可用空间返回空串。
 func TruncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	rs := []rune(s)
 	if len(rs) <= max {
 		return s

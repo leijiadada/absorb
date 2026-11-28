@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/go-ego/gse"
 
@@ -158,13 +159,12 @@ func normalizeText(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(b.String())), " ")
 }
 
-// isPunctOnly token 是否只含标点/符号（FTS 无价值）。
+// isPunctOnly token 是否只含标点/符号（FTS 无价值）。按 unicode 字母/数字
+// 分类判定——非中英文字表（假名/谚文/西里尔/希腊等）同样是有效检索词形，
+// 只滤纯符号。
 func isPunctOnly(s string) bool {
 	for _, r := range s {
-		switch {
-		case r >= '0' && r <= '9', r >= 'a' && r <= 'z',
-			r >= 0x4E00 && r <= 0x9FFF, // CJK 统一表意文字
-			r >= 0x3400 && r <= 0x4DBF: // CJK 扩展 A
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
 			return false
 		}
 	}

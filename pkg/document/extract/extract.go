@@ -37,9 +37,12 @@ func Injectable(status string) bool {
 type Error struct {
 	Status  string
 	Message string
+	Err     error `json:"-"` // 原始错误链（策略拒绝/获取失败等），errors.Is/As 可穿透
 }
 
 func (e *Error) Error() string { return e.Message }
+
+func (e *Error) Unwrap() error { return e.Err }
 
 // Result 提取产物：完整正文（无模型侧截断）与获取元信息。Marks 为 PDF 章节
 // 标题元数据（F3a，仅 PDF 路径可能非空）——正文一个字节不动，结构只进元

@@ -50,12 +50,19 @@ type client struct {
 }
 
 func newClient(cfg Config, timeout time.Duration) client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.Proxy != nil {
-		tr.Proxy = cfg.Proxy
+	hc := &http.Client{Timeout: timeout}
+	// Clone 默认传输层以注入代理并复用连接池；DefaultTransport 被替换为
+	// 自定义 RoundTripper 时不可断言/克隆，原样使用（Proxy 配置不生效，
+	// 极端场景不炸）
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = tr.Clone()
+		if cfg.Proxy != nil {
+			tr.Proxy = cfg.Proxy
+		}
+		hc.Transport = tr
 	}
 	return client{
-		hc:      &http.Client{Transport: tr, Timeout: timeout},
+		hc:      hc,
 		baseURL: strings.TrimSuffix(cfg.BaseURL, "/"),
 		apiKey:  cfg.APIKey,
 		retries: cfg.MaxRetries,

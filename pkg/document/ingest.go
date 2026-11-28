@@ -69,7 +69,7 @@ func (p *Pipeline) extractDocument(ctx context.Context, in Input) (*extract.Resu
 		// 失败映射为 invalid_url 产品状态
 		if p.policy != nil {
 			if err := p.policy.Check(ctx, url); err != nil {
-				return nil, &extract.Error{Status: extract.StatusInvalidURL, Message: err.Error()}
+				return nil, &extract.Error{Status: extract.StatusInvalidURL, Message: err.Error(), Err: err}
 			}
 		}
 		if p.extractor != nil {

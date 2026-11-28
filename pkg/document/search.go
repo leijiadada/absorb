@@ -14,14 +14,16 @@ import (
 const (
 	DefaultTopK        = 8
 	defaultRecallFloor = 24
+	maxRewriteQueries  = 8 // 改写查询集上限
 )
 
-// SearchResult 检索输出：Hits 按最终序排列，附融合前双路候选计数供接入端
-// 观测（span/日志）。
+// SearchResult 检索输出：Hits 按最终序排列，附融合前双路候选计数与精排
+// 生效标记供接入端观测（span/日志）。
 type SearchResult struct {
 	Hits         []Hit
-	LexicalCount int // 融合前词法候选数
-	VectorCount  int // 融合前向量候选数
+	LexicalCount int  // 融合前词法候选数
+	VectorCount  int  // 融合前向量候选数
+	Reranked     bool // 精排池是否生效（applied）；false = 未配置或降级融合序
 }
 
 // poolEntry 精排池条目：候选 + 融合分（种子未进融合榜时为路内原始分）+ 命中路。
@@ -72,6 +74,11 @@ func (p *Pipeline) SearchWithStats(ctx context.Context, q Query) (SearchResult, 
 		if err != nil {
 			slog.Warn("[Absorb] query rewrite failed, fallback to original query", "err", err)
 		} else if len(rewritten) > 0 {
+			// 改写集上限：词法调用数与融合候选量随改写条数线性放大，防御
+			// 劣质改写器（超限截断，保序取前 N）
+			if len(rewritten) > maxRewriteQueries {
+				rewritten = rewritten[:maxRewriteQueries]
+			}
 			queries = rewritten
 		}
 	}
@@ -114,10 +121,10 @@ func (p *Pipeline) SearchWithStats(ctx context.Context, q Query) (SearchResult, 
 	// ⑤ RRF 融合
 	fused := fuseRRF(lexAll, vecAll, recall)
 	// ⑥ 精排池重排（未配置精排 = 融合序直出）
-	hits, _ := p.rerankPool(ctx, q.Text, fused, lexAll, vecAll)
+	hits, applied := p.rerankPool(ctx, q.Text, fused, lexAll, vecAll)
 	// ⑦ 邻块补全（未注入 ChunkStore = 跳过）
 	hits = p.expandNeighbors(ctx, hits)
-	return SearchResult{Hits: hits, LexicalCount: len(lexAll), VectorCount: len(vecAll)}, nil
+	return SearchResult{Hits: hits, LexicalCount: len(lexAll), VectorCount: len(vecAll), Reranked: applied}, nil
 }
 
 // rerankPool 精排池重排（F4b 三路种子 + F11 词法种子）：池 = 融合榜 topN ∪
