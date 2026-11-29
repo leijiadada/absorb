@@ -28,7 +28,9 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/runner"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 
+	browserctl "absorb-agent/internal/browser"
 	askuser "absorb-agent/tool/askuser"
+	browsertools "absorb-agent/tool/browser"
 	fetch "absorb-agent/tool/fetch_page"
 	readpage "absorb-agent/tool/read_page"
 	recall "absorb-agent/tool/recall_history"
@@ -102,10 +104,29 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 			cfg.Summary.EventThreshold, cfg.Summary.TokenThreshold, cfg.Summary.QueueSize)
 	}
 
+	// 基础工具 + 浏览器代填/发布工具（显式开启时注册）。
+	allTools := []tool.Tool{
+		readpage.NewReadPageTool(),        // 网页章节读取：目录 + 按节读全文（确定性定位，替代关键词猜词）
+		searchdoc.NewSearchDocumentTool(), // 长文档（PDF）全文证据检索（M1：chunks+FTS5，30k 缓存之外可达）+ 读页模式
+		fetchTool,                         // 需要访问 URL 资源时直接抓取（基于 httpfetch，开主内容提取）
+		recall.NewRecallHistoryTool(),     // 摘要折叠细节按需回溯（index 目录 / fetch 原文切片）
+		askuser.NewAskUserTool(),          // 指代无法消解/Guided 开场时向用户提问（LongRunner pending，提问即终止本轮）
+	}
+	if cfg.Browser.Enabled {
+		allTools = append(allTools, browsertools.NewTools(browserctl.Default(), true)...)
+	}
+
+	instruction := ps.SystemInstruction()
+	if cfg.Browser.Enabled {
+		// 方向约定：agent 只读表单与填表，发布/提交按钮由用户在网页上亲手点击，
+		// 工具集里不存在任何发布类动作。
+		instruction += "\n\n【浏览器代填工具】当用户明确要求你代填网页表单时，按以下顺序：1) browser_inspect_form 读取当前页规则字段；2) 严格按用户指示与提供的背景生成字段内容，用 browser_fill_form 填入；3) 填完后结束本轮，明确告知用户内容已填入页面，请其在网页上核对并自行点击发布/提交。你没有任何发布/提交工具，也不能请求用户授权代点发布。用户点击发布后发来新消息时，可用 browser_inspect_form 只读确认发布结果（如 URL 变为 /comments/ 即已发布）。禁止代填密码/验证码/2FA/支付信息，禁止批量发布或绕过平台风控。普通阅读问题不要调用这些工具。"
+	}
+
 	opts := []llmagent.Option{
 		llmagent.WithModel(m),
 		llmagent.WithDescription("帮助用户理解选中句子/段落的阅读助手"),
-		llmagent.WithInstruction(ps.SystemInstruction()),
+		llmagent.WithInstruction(instruction),
 		llmagent.WithGenerationConfig(genConfig),
 		// 摘要消费开关：SDK 默认 false，不打开则 ContentRequestProcessor 既不注入
 		// scope 摘要、也不应用摘要 cutoff，摘要只有生产没有消费。无摘要时该开关为
@@ -119,13 +140,7 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 		// system+工具前缀缓存。User 模式并入最老 user 消息（system 之后），触发时
 		// 只重建历史部分，system 段从此逐字节稳定。
 		llmagent.WithSessionSummaryInjectionMode(llmagent.SessionSummaryInjectionUser),
-		llmagent.WithTools([]tool.Tool{
-			readpage.NewReadPageTool(),        // 网页章节读取：目录 + 按节读全文（确定性定位，替代关键词猜词）
-			searchdoc.NewSearchDocumentTool(), // 长文档（PDF）全文证据检索（M1：chunks+FTS5，30k 缓存之外可达）+ 读页模式
-			fetchTool,                         // 需要访问 URL 资源时直接抓取（基于 httpfetch，开主内容提取）
-			recall.NewRecallHistoryTool(),     // 摘要折叠细节按需回溯（index 目录 / fetch 原文切片）
-			askuser.NewAskUserTool(),          // 指代无法消解/Guided 开场时向用户提问（LongRunner pending，提问即终止本轮）
-		}),
+		llmagent.WithTools(allTools),
 	}
 	opts = append(opts, skillsOpts...)
 	agt := llmagent.New(agentName, opts...)

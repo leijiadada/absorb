@@ -75,7 +75,7 @@ func AnswerHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.Session
 			return
 		}
 
-		// 回读 pending：ticket 匹配 + 未重复回答（按形状不按工具名，confirm 类同链路）
+		// 回读 pending：ticket 匹配 + 未重复回答（按形状不按工具名）
 		pending, answered := findPendingByTicket(sess, body.TicketID)
 		if pending == nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"code": 1, "message": "提问不存在或已失效"})
@@ -113,12 +113,13 @@ func AnswerHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.Session
 
 		// 工具运行态注入（与 resume.go 同口径）：续答轮可能继续调 read_page /
 		// search_document / recall_history，缺注入会让工具状态为空。
-		// 恢复轮无 documentId 上下文，docScope=nil = 租户内全部已索引文档。
+		// tabId 传 0，由 injectToolState 回读首轮记忆（Manager 会话记忆）。
+		// 无 documentId 上下文，docScope=nil = 租户内全部已索引文档。
 		pageText, perr := sessionSvc.LoadPageText(ctx, app, user, body.SessionID, filterKey)
 		if perr != nil {
 			log.Warnf("[Absorb] answer load page cache failed (session=%s): %v", body.SessionID, perr)
 		}
-		runCtx := injectToolState(ctx, sessionSvc, app, user, body.SessionID, filterKey, pageText, nil)
+		runCtx := injectToolState(ctx, sessionSvc, app, user, body.SessionID, filterKey, pageText, nil, 0, scopeURL)
 
 		update := askuser.BuildAnswerUpdate(body.TicketID, answers)
 		eventChan, err := r.Run(runCtx, user, body.SessionID, model.NewUserMessage(update),
@@ -152,6 +153,7 @@ func AnswerHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.Session
 				norm := emitModelErr(w, flusher, span, evt.Error, appCtx)
 				log.Errorf("[Absorb] answer model error | provider=%s code=%s session=%s",
 					appCtx.Provider, norm.Code, body.SessionID)
+				expireRunCommands(r, requestID)
 				return
 			}
 			if evt.Response != nil && len(evt.Response.Choices) > 0 {

@@ -5,7 +5,10 @@ import {
   currentSession, newSession, consumePendingQuotes, composerImages, clearComposerImages,
   hasVisionModel, markImageUnsupported
 } from './state.js';
-import { callAgent, callAgentAnswer, cancelRun, classifyNetError } from './net.js';
+import {
+  callAgent, callAgentAnswer, cancelRun, classifyNetError,
+  startBrowserCommandPoller, stopBrowserCommandPoller
+} from './net.js';
 import { uploadMirror } from './sync.js';
 import { keepContextFrom, attachKnowledgeEntry, attachAssociations } from './knowledge.js';
 import { t } from './i18n.js';
@@ -88,7 +91,7 @@ async function getActivePage() {
         documentId: await readyDocumentId(tab.url)
       };
     }
-    const page = { url: tab.url, title: tab.title || '', pageMd: '', contentStatus: '' };
+    const page = { url: tab.url, title: tab.title || '', pageMd: '', contentStatus: '', tabId: tab.id };
     try {
       const results = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -199,6 +202,9 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   els.emptyTip.style.display = 'none';
 
   _currentAbort = new AbortController();
+  // 首轮会话还没有服务端 sessionId；先本地生成，保证命令队列与 callAgent 用同一个 ID。
+  if (!s.sessionId) s.sessionId = `s-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  startBrowserCommandPoller(s.sessionId, _currentAbort.signal);
   setStreaming(true);
   updateAskBtn();
 
@@ -472,6 +478,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   }, 50);
   // 软提示：达到 50 轮后非阻塞提醒用户新建会话
   maybeWarnRounds(s);
+  stopBrowserCommandPoller();
 }
 
 // 用户主动停止:
@@ -482,6 +489,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
 export function stopStreaming() {
   if (!getStreaming() || !_currentAbort) return;
   _currentAbort.abort();
+  stopBrowserCommandPoller();
   const s = currentSession();
   cancelRun(s && s.sessionId);
 }

@@ -8,9 +8,9 @@
 
 **EN:**
 
-> Absorb is a reading assistant: select text or interpret the full page you are reading, ask follow-up questions, and get AI answers grounded in that page. It does nothing else.
+> Absorb is a reading assistant: select text or interpret the full page you are reading, ask follow-up questions, and get AI answers grounded in that page. On your explicit request, it can also help fill forms and post on supported websites in your current browser. It does nothing else.
 
-**中文：** 划词提问与整页解读的阅读助手：针对你正在阅读的网页进行划词提问、多轮追问与 AI 解读，无其他用途。
+**中文：** 划词提问与整页解读的阅读助手：针对你正在阅读的网页进行划词提问、多轮追问与 AI 解读；在你明确要求时，也可在当前浏览器协助填写表单并在支持的网站发布内容。无其他用途。
 
 ---
 
@@ -71,6 +71,14 @@
 > Maintains a periodic heartbeat (every 30 seconds) to detect whether the local desktop companion app is reachable, and retries delivering selections queued while the desktop app was closed. No data is transmitted externally.
 
 **中文：** 每 30 秒心跳检测本地桌面应用可达性，并对桌面端未在线期间排队的划词进行重试投递；不向外传输数据。
+
+### debugger
+
+**EN:**
+
+> When you explicitly ask the assistant to fill a form or publish a post, the extension attaches the Chrome DevTools protocol to the current tab to send real keyboard and mouse input. This is required so modern web apps (React/Vue editors, rich-text contenteditable fields) receive the same events as a human. Attaching happens only for the target tab during an action you requested; the debugger detaches after 30 seconds of inactivity. The extension never bypasses login, CAPTCHA, 2FA, or platform rate limits, and never fills credential or payment fields. Each publish requires your explicit confirmation. No page data is read through the debugger except the accessibility snapshot and field state needed for the requested form action.
+
+**中文：** 仅当你明确要求 agent 代填表单或发布内容时，扩展才对目标标签页 attach Chrome DevTools 协议，发送真实键盘/鼠标事件；这样 React/Vue 受控组件与富文本 `contenteditable` 编辑器才能像人工输入一样收到事件。attach 仅限你发起动作时的目标标签页，30 秒无操作自动 detach。不绕过登录、验证码、2FA 或平台风控，不填写密码/支付信息；每次发布都需你明确确认。除本次表单操作所需的可访问性快照与字段状态外，不通过 debugger 读取其他页面数据。
 
 ### nativeMessaging
 

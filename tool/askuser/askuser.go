@@ -28,10 +28,13 @@ const (
 	StatusSkipped  = "skipped"
 )
 
-// pending 语义标签：ask_user 恒为 clarify。confirm_publish 等复用同一挂起协议的工具
-// 写入各自的 kind，drain 拦截、续答端点与前端卡片按形状复用（不校验工具名），
-// 审计与前端渲染据此区分语义；缺省或非法值一律按 clarify 处理。
-const KindClarify = "clarify"
+// pending 语义标签：ask_user 恒为 clarify。kind=confirm 是挂起协议的保留语义
+// （发布确认工具已随"用户在网页亲手点击发布"的方向调整删除，工具名不复存在）；
+// drain 拦截、续答端点与前端卡片按形状复用（不校验工具名），缺省或非法值一律按 clarify 处理。
+const (
+	KindClarify = "clarify"
+	KindConfirm = "confirm"
+)
 
 // 单次提问的规模上限：问题数超限裁剪、候选项滤空后截断，防模型一次灌入过多内容。
 const (
@@ -165,9 +168,9 @@ func normalizeOptions(in []string) []string {
 	return out
 }
 
-// ParsePending 从工具结果 content 解析 pending 提问（按形状不按工具名——
-// confirm_publish 等同形状工具的结果同样命中）。非 pending、缺 ticket 或无有效
-// 问题返回 nil（/api/ask drain 拦截与 /api/ask/answer 回读共用）。
+// ParsePending 从工具结果 content 解析 pending 提问（按形状不按工具名）。
+// 非 pending、缺 ticket 或无有效问题返回 nil（/api/ask drain 拦截与
+// /api/ask/answer 回读共用）。
 func ParsePending(content string) *PendingOutput {
 	var out PendingOutput
 	if err := json.Unmarshal([]byte(content), &out); err != nil {

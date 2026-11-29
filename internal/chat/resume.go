@@ -21,6 +21,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/runner"
 
+	browserctl "absorb-agent/internal/browser"
 	"absorb-agent/internal/errs"
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/log"
@@ -141,8 +142,10 @@ func resumePhase(
 	if perr != nil {
 		log.Warnf("[Absorb] resume load page cache failed (session=%s): %v", sessionID, perr)
 	}
-	// 恢复轮无 documentId 上下文，docScope=nil = 租户内全部已索引文档
-	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, nil)
+	// tabId 传 0，由 injectToolState 回读首轮记忆；无 documentId 上下文，
+	// docScope=nil = 租户内全部已索引文档
+	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, nil, 0, scopeURL)
+	runCtx = browserctl.WithReplayGuard(runCtx, true) // 恢复轮禁止自动重放写操作
 
 	requestID := uuid.NewString()
 	reg.set(sessionID, requestID)

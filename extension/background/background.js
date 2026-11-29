@@ -3,6 +3,11 @@ console.log('[Absorb] Service Worker 启动');
 
 import { NativeBridge } from './native-connection.js';
 import { registerMenu, handleMenuClick } from './quote-collector.js';
+import { handleBrowserCommand } from './command-router.js';
+
+// 站点操作配方（form-tools 通过 self.siteRecipes 查找）
+import '../sites/test-local.js';
+import '../sites/reddit.js';
 
 const bridge = new NativeBridge();
 bridge.connect(); // SW 每次被唤醒立即连接
@@ -31,6 +36,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // skipPanelOpen：E2E 自开面板页，禁开原生 side panel（多面板实例会竞争消费划词队列）
   handleMenuClick(msg.info, msg.tab, !!msg.skipPanelOpen).then(() => sendResponse({ ok: true }));
   return true; // 异步 sendResponse
+});
+
+// 浏览器代填/发布命令：侧栏轮询拿到桌面端命令后转交 CDP 执行器。
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.type !== 'absorb_browser_action') return;
+  handleBrowserCommand(msg.command)
+    .then(sendResponse)
+    .catch((e) => sendResponse({ ok: false, error: { code: 'EXEC_FAILED', message: e.message } }));
+  return true;
 });
 
 // 管道保活心跳（对齐 Trae browser-bridge 心跳模式）

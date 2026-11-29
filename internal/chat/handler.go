@@ -20,6 +20,7 @@ import (
 
 	askuser "absorb-agent/tool/askuser"
 
+	browserctl "absorb-agent/internal/browser"
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/errs"
 	"absorb-agent/internal/kind"
@@ -255,6 +256,7 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 				}
 				log.Errorf("[Absorb] model error | provider=%s code=%s session=%s raw_code=%v raw_msg=%q",
 					appCtx.Provider, norm.Code, sessionID, rawCode, evt.Error.Message)
+				expireRunCommands(r, requestID)
 				break
 			}
 			if evt.Response != nil && len(evt.Response.Choices) > 0 {
@@ -466,6 +468,15 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
+}
+
+// expireRunCommands 在模型异常/显式取消时同步中断浏览器命令队列。
+// manager 未装配时为 no-op，不影响既有问答链路。
+func expireRunCommands(r runner.Runner, requestID string) {
+	if managed, ok := r.(runner.ManagedRunner); ok && requestID != "" {
+		_ = managed.Cancel(requestID)
+	}
+	browserctl.Default().ExpireByRequest(requestID, "run 已结束")
 }
 
 // CancelHandler 处理 /api/cancel：按 sessionId 定位当前 run 并中断。

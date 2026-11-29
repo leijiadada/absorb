@@ -121,6 +121,76 @@ export async function fetchCapabilities() {
   }
 }
 
+// ---------- 浏览器代填/发布命令通道 ----------
+// 侧栏轮询桌面桥取命令 → 交后台 SW 执行 CDP → 回写结果。
+let _browserPollStop = null;
+
+export function startBrowserCommandPoller(sessionId, signal) {
+  stopBrowserCommandPoller();
+  if (!sessionId || !signal) return;
+  let stopped = false;
+  let heartbeat = null;
+  const stop = () => {
+    stopped = true;
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = null;
+  };
+  _browserPollStop = stop;
+  signal.addEventListener('abort', stop, { once: true });
+
+  (async () => {
+    const base = await desktopBase();
+    if (!base || stopped) return;
+    const report = () => fetch(base + '/api/ext/browser/capabilities', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ available: true, tools: ['inspect', 'fill', 'click', 'wait', 'readResult'], recipes: ['test-local', 'reddit-text-post'] })
+    }).catch(() => {});
+    // 能力心跳：工具调用可能发生在长时间思考之后，30s TTL 需要持续续约。
+    report();
+    heartbeat = setInterval(() => {
+      if (!stopped && !signal.aborted) report();
+    }, 10000);
+
+    while (!stopped && !signal.aborted) {
+      try {
+        const resp = await fetch(`${base}/api/browser/command?sessionId=${encodeURIComponent(sessionId)}`);
+        if (resp.status === 200) {
+          const command = await resp.json();
+          await executeBrowserCommand(base, command);
+        }
+      } catch (e) {
+        console.warn('[Absorb] browser command poll failed:', e);
+      }
+      if (!stopped && !signal.aborted) await new Promise((r) => setTimeout(r, 1000));
+    }
+  })();
+}
+
+export function stopBrowserCommandPoller() {
+  if (_browserPollStop) _browserPollStop();
+  _browserPollStop = null;
+}
+
+async function executeBrowserCommand(base, command) {
+  let result;
+  try {
+    result = await chrome.runtime.sendMessage({ type: 'absorb_browser_action', command });
+  } catch (e) {
+    result = { ok: false, error: { code: 'EXEC_FAILED', message: e.message } };
+  }
+  if (!result) result = { ok: false, error: { code: 'EXEC_FAILED', message: '后台未响应' } };
+  try {
+    await fetch(base + '/api/browser/result', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: command.id, ...result })
+    });
+  } catch (e) {
+    console.warn('[Absorb] browser result post failed:', e);
+  }
+}
+
 // 调用 Go 服务 /api/ask，解析 SSE 流，逐 token 回调
 // 返回 { sessionId, broken }：
 //   broken=true 表示 SSE 流中途断开(未收到 done 事件)，由调用方提供手动重试入口

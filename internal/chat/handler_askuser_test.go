@@ -407,7 +407,7 @@ func TestAskUser_ChainedPending(t *testing.T) {
 }
 
 func TestAskUser_ConfirmKindShape(t *testing.T) {
-	// confirm_publish 等复用同一 pending 协议的工具：同形状 JSON 透传 kind，
+	// 同形状 pending（kind=confirm）协议保留验证：JSON 透传 kind，
 	// ParsePending 按形状识别（不校验工具名），卡片帧透传 kind 与 questions
 	content := `{"status":"pending","ticket_id":"t-confirm","kind":"confirm","questions":[{"id":"q1","question":"确认发布到 r/programming？","options":["发布","取消"]}]}`
 	p := askuser.ParsePending(content)

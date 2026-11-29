@@ -35,6 +35,7 @@ type Config struct {
 	Upgrade    UpgradeConfig    `yaml:"upgrade"`
 	Proxy      ProxyConfig      `yaml:"proxy"`
 	Fetch      FetchConfig      `yaml:"fetch"`
+	Browser    BrowserConfig    `yaml:"browser"`
 	Embedding  EmbeddingConfig  `yaml:"embedding"`
 	Log        LogConfig        `yaml:"logs"`
 	Telemetry  TelemetryConfig  `yaml:"telemetry"`
@@ -165,6 +166,13 @@ type FetchConfig struct {
 	MaxContentMB   int `yaml:"max_content_mb"`  // 单 URL 内容上限 MB，0=默认 10
 }
 
+// BrowserConfig 浏览器代填工具配置（不写 browser 段即不启用）。
+type BrowserConfig struct {
+	Enabled         bool     `yaml:"enabled"`           // 显式开启才注册浏览器工具
+	AllowedHosts    []string `yaml:"allowed_hosts"`     // 扩展侧白名单（由站点配方校验，Go 侧仅透传提示）
+	ActionTimeoutMs int      `yaml:"action_timeout_ms"` // 单动作超时，0=默认 30000
+}
+
 // SkillsConfig Agent Skills 技能系统配置（不写 skills 段即不启用）。
 type SkillsConfig struct {
 	Root string `yaml:"root"` // 技能仓库根目录；空=不启用
@@ -266,6 +274,9 @@ func LoadConfig(path string) Config {
 	}
 	if cfg.Fetch.MaxContentMB == 0 {
 		cfg.Fetch.MaxContentMB = 10
+	}
+	if cfg.Browser.ActionTimeoutMs == 0 {
+		cfg.Browser.ActionTimeoutMs = 30000
 	}
 	if cfg.Upgrade.Channel == "" {
 		cfg.Upgrade.Channel = "stable"
