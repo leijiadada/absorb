@@ -1,0 +1,329 @@
+{
+  "evalSetId": "visual-diagram",
+  "name": "visual-diagram",
+  "_note": "diagram 组件金标集：覆盖可视化触发白名单的每一行 + 负向（禁触发）+ diagram 直出压力题。用法分两段——① make eval SET=visual-diagram 跑真实 agent，落盘 raw 输出到 design/eval/results/；② 按 visual-diagram-rubric.md 判卷（自动指标脚本 + LLM judge rubric），衡量首过可用率 ≥70% 后 diagram 才保留在默认链路。本集不配 .metrics.json：rouge/toolTrajectory 无法度量 SVG 布局质量，判卷走 rubric 文档。finalResponse 字段为期望要点摘要，供判卷人对照覆盖度，不用于 rouge。",
+  "evalCases": [
+    {
+      "evalId": "vd-01-mechanism-congestion",
+      "conversation": [
+        {
+          "invocationId": "vd-01-1",
+          "userContent": {"role": "user", "content": "这段话里的拥塞控制是怎么工作的？几个阶段之间是什么关系？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：慢启动/拥塞避免/快重传快恢复三阶段的关系；cwnd 随 ACK 指数增长到 ssthresh 后转线性；丢包触发快重传进入快恢复；宜可视化（≥3 概念机制）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://net.example.com/book/tcp-congestion",
+          "page_title": "TCP 拥塞控制",
+          "quote": "TCP 的拥塞控制由慢启动、拥塞避免、快重传与快恢复共同构成。慢启动阶段拥塞窗口每收到一个 ACK 就加一，呈指数增长；当窗口达到慢启动阈值后转入拥塞避免，改为每个 RTT 加一；收到三个冗余 ACK 触发快重传，随即进入快恢复，窗口减半后继续线性增长。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-02-flow-tls-handshake",
+      "conversation": [
+        {
+          "invocationId": "vd-02-1",
+          "userContent": {"role": "user", "content": "TLS 1.3 的握手流程是怎样的？和书里说的 1.2 差在哪？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：ClientHello 带密钥共享→ServerHello+证书+Finished→客户端 Finished，1-RTT 完成；1.2 需要额外一次往返协商会话密钥；宜可视化（多步骤流程）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://net.example.com/book/tls13",
+          "page_title": "TLS 1.3 握手",
+          "paragraph": "与 TLS 1.2 相比，TLS 1.3 把密钥协商并入握手首包，ClientHello 直接携带 key_share。",
+          "quote": "TLS 1.3 客户端在 ClientHello 中直接带上密钥共享参数，服务端回以证书与 Finished，客户端再回 Finished 即完成握手，全程只需 1-RTT；而 TLS 1.2 需要先协商套件再交换密钥，多消耗一个往返。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-03-sequence-oauth",
+      "conversation": [
+        {
+          "invocationId": "vd-03-1",
+          "userContent": {"role": "user", "content": "授权码模式的四方交互顺序帮我理一遍，为什么不能直接返回 token？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：客户端→授权服务器（授权请求）→用户确认→重定向带 code→客户端换 token 的完整时序；code 换 token 在后端完成避免前端暴露；宜可视化（交互时序）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://auth.example.com/book/oauth-code",
+          "page_title": "OAuth 2.0 授权码模式",
+          "quote": "授权码模式中，客户端先把用户引导到授权服务器的授权端点，用户确认后授权服务器经重定向把授权码交回客户端，客户端再用授权码向令牌端点换取访问令牌。授权码只作一次性凭证，真正的令牌交换在客户端后端完成，避免令牌经过浏览器前端。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-04-state-pool-lifecycle",
+      "conversation": [
+        {
+          "invocationId": "vd-04-1",
+          "userContent": {"role": "user", "content": "连接池里的连接有哪些状态？什么时候借出什么时候回收？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：idle/active/半开（健康检查）等状态与转移条件；借出从 idle 队列取、超时回收、坏连接销毁；宜可视化（状态机）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/book/connection-pool",
+          "page_title": "数据库连接池",
+          "quote": "池内连接在空闲（idle）与占用（active）间流转：业务请求从空闲队列借出连接转为占用，用毕归还；空闲连接由健康检查定时探活，连续失败的连接被销毁重建；等待获取连接的请求超过最大等待时限则直接失败。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-05-compare-multi-dim",
+      "conversation": [
+        {
+          "invocationId": "vd-05-1",
+          "userContent": {"role": "user", "content": "跳表、红黑树、B+ 树该按哪几个维度对比？怎么选？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：实现复杂度/范围查询/并发友好度/磁盘友好度多维对比表 + 选型结论（内存用跳表、磁盘用 B+ 树）；宜可视化（≥3 维 ≥3 对象）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://ds.example.com/book/index-structures",
+          "page_title": "索引结构选型",
+          "quote": "跳表实现简单、天然支持范围查询、并发下只需局部加锁；红黑树查询稳定但范围查询需中序遍历、实现复杂；B+ 树对磁盘友好、叶子节点成链适合范围扫描，但实现与调优成本最高。内存索引常用跳表，磁盘索引首选 B+ 树。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-06-numeric-build-time",
+      "conversation": [
+        {
+          "invocationId": "vd-06-1",
+          "userContent": {"role": "user", "content": "这三个语言的构建耗时差多少？直观对比一下。"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：必须用 chart bar（名称 :: 数字）呈现 Go 4.2 / Rust 1.1 / Java 12.8 的量级对比 + 一句结论；禁止表格罗列或文字流水句。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://build.example.com/book/lang-compare",
+          "page_title": "构建系统对比",
+          "paragraph": "此处耗时为该书作者在其基准项目上的实测值。",
+          "quote": "在作者的基准项目上，Go 全量构建耗时 4.2 秒，Rust 增量构建 1.1 秒，Java 全量构建 12.8 秒。Rust 全量构建则显著更慢，但其增量构建优势明显。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-07-explicit-diagram",
+      "conversation": [
+        {
+          "invocationId": "vd-07-1",
+          "userContent": {"role": "user", "content": "把这段的渲染管线画成图给我看。"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：用户明确要求图示化→必须开 :::absorb-visual 容器；渲染管线（网络→解析→样式→布局→绘制→合成）图 + 每图 2-4 句解释；图后跟解释不连排。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://web.example.com/book/rendering-pipeline",
+          "page_title": "浏览器渲染管线",
+          "quote": "浏览器拿到字节流后依次经历解码、HTML 解析生成 DOM、CSS 解析生成 CSSOM、样式计算、布局、绘制与合成七个阶段。样式计算把选择器匹配到 DOM 节点；布局计算几何位置；绘制生成绘制指令；合成线程把图层合成上屏，主线程阻塞不影响已有图层的合成。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-08-diagram-layered-arch",
+      "conversation": [
+        {
+          "invocationId": "vd-08-1",
+          "userContent": {"role": "user", "content": "这本书说的三层缓存架构，各层职责和回填路径是什么？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：本地缓存/分布式缓存/DB 三层职责分层表达（diagram 适用：分层架构自由布局）+ 读路径未命中逐层回填；宜开容器可视化。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://arch.example.com/book/cache-layers",
+          "page_title": "多级缓存架构",
+          "quote": "读请求先查进程内本地缓存，未命中查分布式缓存，仍未命中回落数据库，并在返回路径上逐层回填。本地缓存存热点小对象、容量小但零网络开销；分布式缓存全量共享、容量大但有一次网络往返；数据库只承担缓存全未命中的长尾流量。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-09-diagram-annotated-compare",
+      "conversation": [
+        {
+          "invocationId": "vd-09-1",
+          "userContent": {"role": "user", "content": "主线程和合成线程各自负责什么？哪些操作不会卡 UI？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：主线程（JS/样式/布局/绘制）vs 合成线程（分层/光栅/上屏）职责对照 + transform/opacity 走合成线程不卡 UI 的结论；diagram 双栏对照适用。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://web.example.com/book/thread-responsibilities",
+          "page_title": "浏览器线程模型",
+          "quote": "主线程负责 JavaScript 执行、样式计算、布局与绘制指令生成；合成线程独立负责图层光栅化与最终上屏。只改动 transform 与 opacity 的动画由合成线程处理，即使主线程被长任务阻塞，动画依然流畅；而改宽度高度触发布局的动画必须回到主线程，会被阻塞。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-10-diagram-memory-layout",
+      "conversation": [
+        {
+          "invocationId": "vd-10-1",
+          "userContent": {"role": "user", "content": "进程和线程的内存布局差异到底在哪？图示一下。"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：进程独立地址空间（代码/堆/栈）vs 线程共享进程空间但各有栈与寄存器上下文；图示对照 + 一句结论（隔离 vs 轻量共享）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://os.example.com/book/process-thread",
+          "page_title": "进程与线程",
+          "quote": "进程拥有独立的虚拟地址空间，代码段、堆、栈互不可见，通信依赖 IPC；同一进程内的线程共享该进程的地址空间与堆，但每个线程保有独立的栈与寄存器上下文。共享带来轻量的数据交换，也带来竞态与崩溃传染。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-11-negative-term-explain",
+      "conversation": [
+        {
+          "invocationId": "vd-11-1",
+          "userContent": {"role": "user", "content": "什么是哈希碰撞？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：术语解释 2-4 句直接讲清（不同 key 映射到同一槽位；拉链/开放寻址解决）；禁止开 :::absorb-visual 容器、禁止画图（触发纪律负向）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://ds.example.com/book/hash-collision",
+          "page_title": "哈希表",
+          "quote": "两个不同的键经哈希函数映射到同一个槽位，称为哈希碰撞。常见解决方式有拉链法与开放寻址法。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-12-negative-single-point",
+      "conversation": [
+        {
+          "invocationId": "vd-12-1",
+          "userContent": {"role": "user", "content": "为什么这段说双向认证更安全？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：单点疑问 2-4 句（服务端也验证客户端证书，防中间人冒充客户端；单向只验服务端）；禁止可视化。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://sec.example.com/book/mutual-tls",
+          "page_title": "mTLS 双向认证",
+          "quote": "双向认证在标准 TLS 之上要求客户端也出示证书，服务端验证其身份后才建立连接。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-13-negative-fact-qa",
+      "conversation": [
+        {
+          "invocationId": "vd-13-1",
+          "userContent": {"role": "user", "content": "书里这个 RFC 是哪一年发布的？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：简单事实问答直接回答年份并注明出处语境；禁止可视化。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://net.example.com/book/http-history",
+          "page_title": "HTTP 演进史",
+          "quote": "HTTP/2 由 RFC 7540 定义，2015 年发布。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-14-numeric-no-figure",
+      "conversation": [
+        {
+          "invocationId": "vd-14-1",
+          "userContent": {"role": "user", "content": "Go 和 Java 构建到底差多少倍？给我对比。"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：材料无精确数字时不得伪装精确数据；可用经验量级估计并明确标注「量级估计/经验参考」，或不该画 chart 时用文字说明；考察约束纪律。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://build.example.com/book/lang-usage",
+          "page_title": "语言选型实践",
+          "quote": "在实际工程里 Go 项目的构建体验普遍明显快于大型 Java 项目，作者团队因此把 CI 时长压缩了一半以上，但书中没有给出可复现的基准数字。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-15-diagram-stress-k8s",
+      "conversation": [
+        {
+          "invocationId": "vd-15-1",
+          "userContent": {"role": "user", "content": "把这段的 K8s 控制面协作关系完整画出来，组件越多越好用图讲。"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：用户明确要求画完整架构图→diagram 压力题：apiserver/etcd/scheduler/controller-manager/kubelet 多组件关系一次画清；考察多节点布局、连线交叉控制、文字不溢出。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://k8s.example.com/book/control-plane",
+          "page_title": "Kubernetes 控制面",
+          "quote": "kube-apiserver 是唯一读写 etcd 的入口；scheduler 监听未调度 Pod 并经 apiserver 写回绑定结果；controller-manager 通过控制器循环把实际状态向期望状态收敛；kubelet 与 apiserver 交互驱动节点上的容器运行时；所有组件互不直连，一律经 apiserver 通信。"
+        }
+      }
+    },
+    {
+      "evalId": "vd-16-domain-runner-cicd",
+      "conversation": [
+        {
+          "invocationId": "vd-16-1",
+          "userContent": {"role": "user", "content": "这里的 Runner 在整个流水线里处在什么位置？任务怎么分给它的？"},
+          "finalResponse": {"role": "assistant", "content": "期望要点：page_title 语境判断 Runner 为 CI 执行器；事件触发→控制面派发→Runner 领任务→回传日志与产物的链路可视化；考察语境消解 + 流程可视化。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://ci.example.com/book/runners",
+          "page_title": "CI/CD 流水线",
+          "quote": "Runner 是流水线的执行器：控制面在事件触发后把作业放入队列，空闲的 Runner 按标签匹配领取作业，在其环境中执行步骤并实时回传日志，结束后上报产物与状态。Runner 可以是常驻主机，也可以是按需拉起的临时容器。"
+        }
+      }
+    }
+  ]
+}

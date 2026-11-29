@@ -4,6 +4,7 @@ import { state, currentSession, getStreaming, saveState, saveDraftSoon, composer
 import { remoteOnlyStubs, loadRemoteSession } from './sync.js';
 import { keepContextFrom, attachKnowledgeEntry } from './knowledge.js';
 import { t } from './i18n.js';
+import { reportVisualErrors } from './net.js';
 import { renderVisualBlock } from './visual/renderer.js';
 import { buildVisualContent } from './visual/blocks.js';
 import { attachFigToolbar } from './figToolbar.js';
@@ -91,8 +92,16 @@ export function renderAssistantContent(content, sessionId, opts = {}) {
   );
   const frag = document.createDocumentFragment();
   for (const node of nodes) frag.appendChild(node);
+  // diagram 组件复用 mermaid 图工具栏（复制/下载 PNG/新窗口）；lightbox 由
+  // .mermaid-figure 点击委托承担（见 main.js），无需额外绑定
+  for (const fig of frag.querySelectorAll('.av-diagram')) {
+    const svg = fig.querySelector('svg');
+    if (svg) attachFigToolbar(fig, { kind: 'svg', svg });
+  }
   if (final && visualErrors.length) {
     console.debug('[Absorb visual] 可视化解析告警:', visualErrors);
+    // 生产观测：降级率/错误类型分布经桥上报（fire-and-forget，不阻塞渲染）
+    reportVisualErrors(visualErrors);
   }
   return frag;
 }

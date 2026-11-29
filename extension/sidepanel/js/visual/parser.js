@@ -39,7 +39,7 @@ function bareColonCount(line) {
 }
 
 // 组件白名单：围栏写法的语言名与冒号写法的名称都以此判定（未知组件退化为原文）。
-const COMPONENT_NAMES = new Set(['callout', 'kv', 'timeline', 'tree', 'chart']);
+const COMPONENT_NAMES = new Set(['callout', 'kv', 'timeline', 'tree', 'chart', 'diagram']);
 
 // 外层容器开行：`:::absorb-visual`（≥3 冒号 + 名称，忽略大小写与首尾空白）。
 function matchContainerOpen(line) {
@@ -382,6 +382,16 @@ function buildComponent(open, bodyLines, errors, line) {
         return { kind: 'md', text: body };
       }
       return { kind: 'chart', chartType: 'bar', title: meta.title, unit: meta.unit, items };
+    }
+    case 'diagram': {
+      // `::::diagram`——体内为整段 SVG 源码，原样透传（消毒与降级在渲染器）。
+      // 解析期只做最低门槛校验：缺 <svg> 根元素的块在解析层就退化为原文，
+      // 与 chart 零数据同款纪律——不把明显畸形的内容送进渲染层。
+      if (!/<svg[\s>]/i.test(body)) {
+        if (errors) errors.push({ line, component: 'diagram', message: '缺少 <svg> 根元素，整块退化为原文' });
+        return { kind: 'md', text: body };
+      }
+      return { kind: 'diagram', svg: body };
     }
     default:
       return { kind: 'md', text: body };

@@ -535,6 +535,48 @@ test('隐式容器：多个组件块各自成段，md 顺序保持', () => {
   assert.ok(segs[2].text.includes('中间'));
 });
 
+// ---------- diagram（LLM 直出 SVG） ----------
+
+test('diagram：围栏写法解析为 kind=diagram，SVG 体原样透传', () => {
+  const svgLines = ['<svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg">', '  <rect x="40" y="40" width="160" height="56" rx="8"/>', '</svg>'];
+  const raw = [':::absorb-visual', '## 结构', '', '```diagram', ...svgLines, '```', ':::'].join('\n');
+  const doc = parseVisualDocument(raw);
+  const b = doc.sections[0].blocks.find((x) => x.kind === 'diagram');
+  assert.ok(b, 'diagram 块应存在（前面可能有空 md 块）');
+  assert.ok(b.svg.includes('<svg viewBox="0 0 900 560"'));
+  assert.ok(b.svg.includes('</svg>'));
+});
+
+test('diagram：冒号写法等价', () => {
+  const raw = [':::absorb-visual', '::::diagram', '<svg viewBox="0 0 100 50"></svg>', '::::', ':::'].join('\n');
+  const doc = parseVisualDocument(raw);
+  assert.equal(doc.preamble.blocks[0].kind, 'diagram');
+});
+
+test('diagram：缺 <svg> 根元素 → 解析层退化为原文并记 errors', () => {
+  const errs = [];
+  const raw = [':::absorb-visual', '```diagram', '只有一段文字，不是 SVG', '```', ':::'].join('\n');
+  const doc = parseVisualDocument(raw, errs);
+  assert.equal(doc.preamble.blocks[0].kind, 'md');
+  assert.ok(doc.preamble.blocks[0].text.includes('只有一段文字'));
+  assert.ok(errs.some((e) => e.component === 'diagram' && /缺少 <svg>/.test(e.message)));
+});
+
+test('diagram：<svg 大小写不敏感、body 换行保留', () => {
+  const raw = [':::absorb-visual', '```diagram', '<SVG VIEWBOX="0 0 10 10"></SVG>', '```', ':::'].join('\n');
+  const doc = parseVisualDocument(raw);
+  assert.equal(doc.preamble.blocks[0].kind, 'diagram');
+  assert.ok(doc.preamble.blocks[0].svg.includes('\n') === false);
+});
+
+test('隐式容器：无容器 + ```diagram → 提升为可视化段', () => {
+  const segs = parseVisualSegments(['前言', '', '```diagram', '<svg viewBox="0 0 10 10"></svg>', '```'].join('\n'));
+  assert.deepEqual(segs.map((s) => s.type), ['md', 'visual']);
+  assert.equal(segs[1].implicit, true);
+  const doc = parseVisualDocument(segs[1].raw);
+  assert.equal(doc.preamble.blocks[0].kind, 'diagram');
+});
+
 test('恶意输入批：不抛异常、产物安全', () => {
   const hostile = [
     '', null, undefined, 42, {}, '|||', ':::::', '::::::kv', '\u0000',

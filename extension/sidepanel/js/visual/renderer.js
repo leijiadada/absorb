@@ -35,7 +35,7 @@ export function renderVisualBlock(seg, mdToHtml, errors) {
 
   // 导语区（第一个 ## 之前的内容）
   if (doc.preamble.blocks.length) {
-    root.appendChild(buildBody('div', 'av-lead', doc.preamble.blocks, mdToHtml));
+    root.appendChild(buildBody('div', 'av-lead', doc.preamble.blocks, mdToHtml, errors));
   }
 
   // 分节：sheet = 面板卡片；doc = 连续文档（同一 DOM 结构，布局交给 CSS）
@@ -48,7 +48,7 @@ export function renderVisualBlock(seg, mdToHtml, errors) {
         h.textContent = sec.title;
         panel.appendChild(h);
       }
-      panel.appendChild(buildBody('div', 'av-panel-body', sec.blocks, mdToHtml));
+      panel.appendChild(buildBody('div', 'av-panel-body', sec.blocks, mdToHtml, errors));
       body.appendChild(panel);
     }
     root.appendChild(body);
@@ -58,13 +58,13 @@ export function renderVisualBlock(seg, mdToHtml, errors) {
 
 // ---------- 组件构建 ----------
 
-function buildBody(tag, cls, blocks, mdToHtml) {
+function buildBody(tag, cls, blocks, mdToHtml, errors) {
   const wrap = el(tag, cls);
-  for (const b of blocks) wrap.appendChild(buildBlock(b, mdToHtml));
+  for (const b of blocks) wrap.appendChild(buildBlock(b, mdToHtml, errors));
   return wrap;
 }
 
-function buildBlock(b, mdToHtml) {
+function buildBlock(b, mdToHtml, errors) {
   switch (b.kind) {
     case 'md':
       return mdEl('div', 'av-md', b.text, mdToHtml);
@@ -103,9 +103,65 @@ function buildBlock(b, mdToHtml) {
       return buildTree(b.root);
     case 'chart':
       return buildChart(b);
+    case 'diagram':
+      return buildDiagram(b, mdToHtml, errors);
     default:
       return mdEl('div', 'av-md', b.text || '', mdToHtml);
   }
+}
+
+// ---------- diagram（LLM 直出 SVG） ----------
+
+// SVG 消毒：只保留绘图面。DOMPurify 是浏览器全局（sidepanel.html 以 vendor 脚本加载），
+// 这里经 globalThis 取用，node 单测环境下注入桩或走降级路径。
+// 消毒策略（对 3.4.14 行为实测校准）：
+//  - USE_PROFILES svg + svgFilters：白名单本身就是 SVG 绘图元素，HTML 标签一律不收；
+//    use 不在 profile 内（历史 bypass 面），加白——其 href 由后置规则限片段引用；
+//  - 显式禁 foreignObject / script / image / 媒体与嵌入类元素——foreignObject 可夹带
+//    HTML，image（含 data: URI）不在本组件的表达范围（模型只画形状）；
+//  - 事件属性与 javascript: URI 由 DOMPurify 默认规则剥除；
+//  - 后置两条规则只作用于消毒产物（引号已归一、值已转义）：
+//    ① href/xlink:href 仅放行片段引用（#id）：DOMPurify 默认 URI 规则放行 http(s)，
+//       会给参考材料页留下外链请求面（跟踪像素）；
+//    ② style 与 paint 类属性里的 url() 仅放行片段引用：style 值不做 URI 校验
+//       （背景图外链可被拉取），fill/stroke 等的外链 paint 引用一并剥除。
+export function sanitizeDiagramSvg(svgText) {
+  const dp = globalThis.DOMPurify;
+  if (!dp) return '';
+  const clean = dp.sanitize(String(svgText || ''), {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    ADD_TAGS: ['use'],
+    FORBID_TAGS: ['foreignObject', 'script', 'image', 'iframe', 'embed', 'object', 'audio', 'video'],
+  });
+  return clean
+    .replace(/ (?:xlink:)?href="([^"]*)"/gi, (m, v) => (v.startsWith('#') ? m : ''))
+    .replace(/ (style|fill|stroke|clip-path|mask|filter|marker-end|marker-mid|marker-start)="([^"]*)"/gi, (m, name, val) => {
+      const fixed = val.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (u, q, target) => (target.trim().startsWith('#') ? u : 'none'));
+      return fixed === val ? m : ` ${name}="${fixed}"`;
+    });
+}
+
+// diagram 组件渲染：消毒后的 SVG 落进 figure.av-diagram（复用 mermaid-figure 的
+// lightbox 点击委托）。任何失败都退化为 ```svg 代码块保源码可读，不吞内容。
+function buildDiagram(b, mdToHtml, errors) {
+  const degrade = (reason) => {
+    if (errors) errors.push({ line: 0, component: 'diagram', message: reason });
+    return mdEl('div', 'av-md', '````svg\n' + String(b.svg || '') + '\n````', mdToHtml);
+  };
+  let clean;
+  try {
+    clean = sanitizeDiagramSvg(b.svg);
+  } catch (e) {
+    return degrade('SVG 消毒异常：' + ((e && e.message) || e));
+  }
+  if (!clean || !/<svg[\s>]/i.test(clean)) {
+    return degrade('SVG 无效或被消毒清空，已按代码块展示');
+  }
+  const fig = el('figure', 'av-diagram mermaid-figure');
+  fig.setAttribute('role', 'img');
+  fig.setAttribute('aria-label', '示意图');
+  fig.innerHTML = clean;
+  return fig;
 }
 
 function buildTree(node) {

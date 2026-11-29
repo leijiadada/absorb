@@ -334,6 +334,30 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
   return { requestId, broken: true };
 }
 
+// ---------- 可视化解析告警上报 ----------
+
+// reportVisualErrors 终帧可视化解析告警批量上报（fire-and-forget）：桥不在
+// （桌面端未启动/CLI 模式）或网络失败一律静默——上报永不影响渲染主链路。
+// 服务端对 component/message 做白名单与截断，这里只做最基本的形态收敛。
+export async function reportVisualErrors(errors) {
+  if (!Array.isArray(errors) || !errors.length) return;
+  try {
+    const base = await desktopBase();
+    if (!base) return;
+    const events = errors.slice(0, 50).map((e) => ({
+      line: Number(e && e.line) || 0,
+      component: String((e && e.component) || '').slice(0, 60),
+      message: String((e && e.message) || '').slice(0, 300),
+      repaired: !!(e && e.repaired),
+    }));
+    await fetch(base + '/api/telemetry/visual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events }),
+    });
+  } catch { /* 静默：观测通道不构成功能依赖 */ }
+}
+
 // ---------- 知识保存（M2 吸收闭环） ----------
 
 // 拉取保存面板预填草稿（POST /api/knowledge/draft）。

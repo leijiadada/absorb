@@ -270,6 +270,8 @@ func runDesktop() {
 			// ask_user 提问的用户回答端点（官方 HITL 续答）
 			mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg))
 			mux.HandleFunc("OPTIONS /api/ask/answer", bridge.CorsPreflight)
+			// 面板可视化解析告警上报（降级率/错误类型分布观测；telemetry 关闭时仅结构化日志）
+			obs.NewVisualEventHTTP().Register(mux)
 			if th := obs.TraceHTTP(); th != nil { // 链路查看器（telemetry.sqlite 形态才有值）
 				th.Register(mux)
 			}

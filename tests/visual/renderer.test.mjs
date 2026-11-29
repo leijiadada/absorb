@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseVisualSegments } from '../../extension/sidepanel/js/visual/parser.js';
-import { renderVisualBlock } from '../../extension/sidepanel/js/visual/renderer.js';
+import { renderVisualBlock, sanitizeDiagramSvg } from '../../extension/sidepanel/js/visual/renderer.js';
 
 // ---- 最小 DOM stub ----
 function fakeEl(tag) {
@@ -133,4 +133,77 @@ test('XSS：frontmatter 标题走 textContent，正文经 mdToHtml 转义', () =
 
 test('畸形输入（控制字符/空标题）不抛异常', () => {
   assert.doesNotThrow(() => renderVisualBlock(parseVisualSegments(':::absorb-visual\n\n## \x01\x02\x03 weird\n:::')[0], mdToHtml));
+});
+
+// ---------- diagram（LLM 直出 SVG） ----------
+// DOMPurify 为浏览器全局，node 环境注入桩：透传桩验结构与片段引用放行，
+// 清空桩/缺失桩验降级路径；真实消毒行为由 vitest + vendor purify 的对抗样例覆盖。
+
+test('diagram：消毒后落进 figure.av-diagram，复用 mermaid-figure lightbox 类', () => {
+  globalThis.DOMPurify = { sanitize: (s) => s };
+  try {
+    const root = render([
+      ':::absorb-visual', '## 结构', '',
+      '```diagram',
+      '<svg viewBox="0 0 900 560"><rect x="40" y="40" width="160" height="56" rx="8"/><text x="50" y="70">节点</text></svg>',
+      '```', ':::',
+    ]);
+    const figs = classes(root, 'av-diagram');
+    assert.equal(figs.length, 1);
+    assert.ok(figs[0].attrs.class.includes('mermaid-figure'), '带 mermaid-figure 类以复用 lightbox 点击委托');
+    assert.equal(figs[0].attrs.role, 'img');
+    assert.ok(figs[0]._html.includes('<svg viewBox="0 0 900 560">'));
+    assert.ok(figs[0]._html.includes('<text'));
+  } finally {
+    delete globalThis.DOMPurify;
+  }
+});
+
+test('diagram：片段引用 href="#id" 放行，外链 href 拒绝（消毒后处理逻辑）', () => {
+  const keep = '<svg viewBox="0 0 10 10"><use href="#arrow"/><a href="#node"><rect/></a></svg>';
+  globalThis.DOMPurify = { sanitize: (s) => s };
+  try {
+    const out = sanitizeDiagramSvg(keep);
+    assert.ok(out.includes('href="#arrow"'));
+    assert.ok(out.includes('href="#node"'));
+    const stripped = sanitizeDiagramSvg('<svg viewBox="0 0 10 10"><image href="https://evil.example/t.png"/><a href="https://evil.example">x</a></svg>');
+    assert.ok(!stripped.includes('evil.example'));
+  } finally {
+    delete globalThis.DOMPurify;
+  }
+});
+
+test('diagram：消毒清空 → 降级为 svg 代码块并记 errors，不吞内容', () => {
+  globalThis.DOMPurify = { sanitize: () => '' };
+  const errs = [];
+  try {
+    const root = renderVisualBlock(parseVisualSegments([':::absorb-visual', '```diagram', '<svg viewBox="0 0 10 10"></svg>', '```', ':::'].join('\n'), errs)[0], mdToHtml, errs);
+    assert.equal(classes(root, 'av-diagram').length, 0);
+    // mdToHtml 桩转义 <，断言属性文本存活即可（源码保留在降级块中）
+    assert.ok(JSON.stringify(root).includes('viewBox='));
+    assert.ok(errs.some((e) => e.component === 'diagram' && /消毒/.test(e.message)));
+  } finally {
+    delete globalThis.DOMPurify;
+  }
+});
+
+test('diagram：无 DOMPurify（node 环境）→ 走降级路径不抛异常', () => {
+  const errs = [];
+  const root = renderVisualBlock(parseVisualSegments([':::absorb-visual', '```diagram', '<svg viewBox="0 0 10 10"></svg>', '```', ':::'].join('\n'), errs)[0], mdToHtml, errs);
+  assert.equal(classes(root, 'av-diagram').length, 0);
+  assert.ok(JSON.stringify(root).includes('viewBox='));
+  assert.ok(errs.some((e) => e.component === 'diagram'));
+});
+
+test('diagram：消毒抛异常 → 降级为代码块，不阻塞整页渲染', () => {
+  globalThis.DOMPurify = { sanitize: () => { throw new Error('boom'); } };
+  const errs = [];
+  try {
+    const root = renderVisualBlock(parseVisualSegments([':::absorb-visual', '```diagram', '<svg viewBox="0 0 10 10"></svg>', '```', ':::'].join('\n'), errs)[0], mdToHtml, errs);
+    assert.equal(classes(root, 'av-diagram').length, 0);
+    assert.ok(JSON.stringify(root).includes('viewBox='));
+    assert.ok(errs.some((e) => /消毒异常/.test(e.message)));
+  } finally {
+    delete globalThis.DOMPurify;
+  }
 });

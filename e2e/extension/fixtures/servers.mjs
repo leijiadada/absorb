@@ -47,6 +47,8 @@ let askScript = null;
 // 文档卡（PDF 解读 PR3）：最近一次 /api/page/prepare 请求 + 可定制响应
 let lastPrepare = null;
 let prepareScript = null;
+// 面板可视化告警上报：最近一次 /api/telemetry/visual payload（layout spec 断言用）
+let lastVisualEvents = null;
 
 // 事件项可为裸事件对象，或 { delayMs, data }（写该事件前先等待，供停止/断流场景）
 async function sse(res, events) {
@@ -101,11 +103,17 @@ const mock = http.createServer(async (req, res) => {
         knowledgeFail = false;
         lastPrepare = null;
         prepareScript = null;
+        lastVisualEvents = null;
       }
       askScript = body;
       return json(res, { ok: true });
     case '/__last-prepare':
       return json(res, { lastPrepare });
+    case '/__last-visual':
+      return json(res, { lastVisualEvents });
+    case '/api/telemetry/visual':
+      lastVisualEvents = body;
+      return json(res, { ok: true });
     case '/__prepare-script':
       prepareScript = body;
       return json(res, { ok: true });
