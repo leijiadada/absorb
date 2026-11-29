@@ -25,6 +25,10 @@ let _currentAbort = null;
 // 流式渲染节流间隔：每 token 全量重渲 markdown 是 O(n²)，合帧后渲染频率与 token 速率解耦
 const STREAM_RENDER_INTERVAL_MS = 80;
 
+// ask_user 连环链上限：一条用户消息触发的 pending 轮数（澄清提示词预算 2 轮 +
+// 确认类单题余量），达上限不再弹卡，防模型无限追问
+const MAX_PENDING_CHAIN = 4;
+
 // ---------- 划词消费编排（数据 + UI 互斥单元）----------
 // init / onChanged / 流结束补消费统一走这里：state 层数据消费与 chip 落框（UI）
 // 在同一个互斥单元内完成。submitQuestion 开头等待 _consumeInFlight 清空，
@@ -322,27 +326,36 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     renderStream(true);
     s.sessionId = streamResult.sessionId || s.sessionId;
     if (streamResult.pending && streamResult.askUser) {
-      // ask_user 挂起（官方 HITL）：本轮以模型提问终止。气泡定格提问文本，
-      // 渲染回答卡片；回答经 /api/ask/answer 续答进新气泡，知识入口挂续答轮。
-      // 提问轮无 token，空的"思考中"占位不会经 token 回调清理，此处手动移除
-      if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
-      cur.msg.content = streamResult.askUser.question;
-      renderStream(true);
-      cur.node.classList.remove('streaming');
-      if (cur.caret) cur.caret.remove();
-      const answer = await waitAskAnswer(cur, streamResult.askUser);
-      if (answer === null) {
-        // 卡片等待期主动停止：移除卡片，气泡标记已停止（不续答）
-        cur.msg.stopped = true;
-        const mark = document.createElement('span');
-        mark.className = 'stop-mark';
-        mark.textContent = t('buttons.stopped');
-        cur.bubble.appendChild(mark);
-      } else {
+      // ask_user 挂起（官方 HITL）：本轮以模型提问终止。气泡定格题干（多题编号列表），
+      // 渲染批量回答卡片；回答经 /api/ask/answer 续答进新气泡，续答轮再提问（连环）
+      // 继续弹卡至链上限，知识入口挂最后非 pending 轮的 requestId。
+      // pending 轮无 token（后端静默丢弃收尾输出），思考占位不会经 token 回调收尾，
+      // 用 settleReasoning 手动清理
+      const settleReasoning = () => {
+        if (cur.reasoningDone) return;
+        cur.reasoningDone = true;
+        if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
+        else { cur.reasoningEl.open = false; cur.reasoningSummary.textContent = t('process.thinkingDone'); }
+      };
+      let ask = streamResult.askUser;
+      let chain = 0;
+      let cardStopped = false; // 卡片等待期用户主动停止（不续答，气泡标记已停止）
+      while (ask) {
+        settleReasoning();
+        cur.msg.content = formatPendingQuestions(ask);
+        renderStream(true);
+        cur.node.classList.remove('streaming');
+        if (cur.caret) cur.caret.remove();
+        const answers = await waitAskAnswers(cur, ask);
+        if (answers === null) {
+          cardStopped = true;
+          break;
+        }
+        chain++;
         cur = createBubble();
         let contResult = null;
         try {
-          contResult = await callAgentAnswer(s.sessionId, streamResult.askUser.ticketId, answer,
+          contResult = await callAgentAnswer(s.sessionId, ask.ticketId, answers,
             (token) => {
               if (!cur.reasoningDone) {
                 cur.reasoningDone = true;
@@ -359,10 +372,6 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
             },
             _currentAbort ? _currentAbort.signal : undefined);
           renderStream(true);
-          if (contResult.requestId && userMsg && userMsg.role === 'user') {
-            cur.msg.requestId = contResult.requestId;
-            attachKnowledgeEntry(cur.node, keepContextFrom(s, userMsg, cur.msg));
-          }
         } catch (err) {
           if (_currentAbort && _currentAbort.signal.aborted) {
             cur.msg.stopped = true;
@@ -375,8 +384,33 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
             cur.msg.content = '⚠️ ' + classifyNetError(err);
             cur.bubble.innerHTML = renderMarkdown(cur.msg.content, s.sessionId);
           }
+          break;
         }
         decorateMermaid(cur.bubble);
+        if (contResult.pending && contResult.askUser) {
+          settleReasoning();
+          if (chain >= MAX_PENDING_CHAIN) {
+            // 连环达上限：不再弹卡，气泡追加提示并终止（防模型无限追问）
+            cur.msg.content += (cur.msg.content ? '\n\n' : '') + t('ask.chainLimit');
+            renderStream(true);
+            break;
+          }
+          ask = contResult.askUser; // 该气泡保持空 content，下一轮循环定格为续问题干
+          continue;
+        }
+        // 正常收尾：知识入口挂最后一轮 requestId（M2 幂等锚点）
+        if (contResult.requestId && userMsg && userMsg.role === 'user') {
+          cur.msg.requestId = contResult.requestId;
+          attachKnowledgeEntry(cur.node, keepContextFrom(s, userMsg, cur.msg));
+        }
+        ask = null;
+      }
+      if (cardStopped) {
+        cur.msg.stopped = true;
+        const mark = document.createElement('span');
+        mark.className = 'stop-mark';
+        mark.textContent = t('buttons.stopped');
+        cur.bubble.appendChild(mark);
       }
     } else if (streamResult.requestId && userMsg && userMsg.role === 'user') {
       // M2:done 事件携带 requestId(幂等锚点)→ 写入消息快照并挂"留下来"入口;
@@ -453,24 +487,36 @@ export function stopStreaming() {
 }
 
 // ---------- ask_user 回答卡片 ----------
-// 在提问气泡内渲染交互卡片（选项胶囊 + 自由文本），提交后 resolve 回答文本。
-// 提问正文由调用方写入气泡（cur.msg.content），卡片只承载可交互区——不重复渲染
-// 问题，刷新后气泡文本持久、卡片消失，语义自洽。
+// formatPendingQuestions 提问气泡的正文：单题直出题干，多题编号列表。
+function formatPendingQuestions(ask) {
+  const qs = (ask.questions || []).map((q) => String(q.question || '').trim()).filter(Boolean);
+  if (qs.length <= 1) return qs.join('');
+  return qs.map((q, i) => `${i + 1}. ${q}`).join('\n');
+}
+
+// 在提问气泡内渲染批量交互卡片：confirm 形态带标题，每题"第 N 题"标签 +
+// 选项胶囊（单选，选中高亮，手输自动清除）+ 自由文本输入，全部作答才允许
+// 提交（不允许跳题）；提交后 resolve 答案数组（questionId 对齐卡片帧编号）。
+// 提问题干由调用方写入气泡（cur.msg.content），卡片只承载可交互区——不重复
+// 渲染题干，刷新后气泡文本持久、卡片消失，语义自洽。
+// kind 只影响标题（clarify 澄清 / confirm 发布确认），交互形状同构无特判分支。
 // 卡片等待期监听 _currentAbort：用户点"停止"→ resolve(null)（不续答，气泡标记已停止）。
-function waitAskAnswer(cur, askUser) {
+function waitAskAnswers(cur, askUser) {
   return new Promise((resolve) => {
     const card = document.createElement('div');
     card.className = 'ask-card';
 
+    if (askUser.kind === 'confirm') {
+      const title = document.createElement('div');
+      title.className = 'ask-card-title';
+      title.textContent = t('ask.confirmTitle');
+      card.appendChild(title);
+    }
+
+    const questions = Array.isArray(askUser.questions) ? askUser.questions : [];
+    const values = new Map(); // questionId -> 答案文本（选项点选与手输共用）
+
     let settled = false;
-    const submit = (val) => {
-      const v = String(val || '').trim();
-      if (!v || settled) return;
-      settled = true;
-      if (_currentAbort) _currentAbort.signal.removeEventListener('abort', onAbort);
-      card.remove();
-      resolve(v);
-    };
     const onAbort = () => {
       if (settled) return;
       settled = true;
@@ -479,33 +525,73 @@ function waitAskAnswer(cur, askUser) {
     };
     if (_currentAbort) _currentAbort.signal.addEventListener('abort', onAbort);
 
-    (askUser.options || []).forEach((opt) => {
-      const pill = document.createElement('button');
-      pill.className = 'ask-card-opt';
-      pill.textContent = opt;
-      pill.addEventListener('click', () => submit(opt));
-      card.appendChild(pill);
+    const submitBtn = document.createElement('button');
+    submitBtn.className = 'ask-card-send';
+    submitBtn.textContent = t('ask.submitAll');
+    submitBtn.disabled = true;
+    const refreshSubmit = () => {
+      submitBtn.disabled = settled ||
+        questions.some((q) => !String(values.get(q.id) || '').trim());
+    };
+    const submit = () => {
+      if (settled || submitBtn.disabled) return;
+      const answers = questions.map((q) => ({
+        questionId: q.id,
+        answer: String(values.get(q.id) || '').trim()
+      }));
+      if (answers.some((a) => !a.answer)) return;
+      settled = true;
+      if (_currentAbort) _currentAbort.signal.removeEventListener('abort', onAbort);
+      card.remove();
+      resolve(answers);
+    };
+    submitBtn.addEventListener('click', submit);
+
+    questions.forEach((q, idx) => {
+      const item = document.createElement('div');
+      item.className = 'ask-card-item';
+      const label = document.createElement('div');
+      label.className = 'ask-card-label';
+      label.textContent = t('ask.questionN', { n: idx + 1 });
+      item.appendChild(label);
+
+      (q.options || []).forEach((opt) => {
+        const pill = document.createElement('button');
+        pill.className = 'ask-card-opt';
+        pill.textContent = opt;
+        pill.addEventListener('click', () => {
+          values.set(q.id, opt);
+          item.querySelectorAll('.ask-card-opt').forEach((b) => b.classList.remove('active'));
+          pill.classList.add('active');
+          refreshSubmit();
+        });
+        item.appendChild(pill);
+      });
+
+      const row = document.createElement('div');
+      row.className = 'ask-card-row';
+      const input = document.createElement('input');
+      input.className = 'ask-card-input';
+      input.placeholder = t('ask.placeholder');
+      input.addEventListener('input', () => {
+        values.set(q.id, input.value);
+        // 手输与点选互斥：输入时清除该题已选项高亮
+        item.querySelectorAll('.ask-card-opt.active').forEach((b) => b.classList.remove('active'));
+        refreshSubmit();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') submit();
+      });
+      row.appendChild(input);
+      item.appendChild(row);
+      card.appendChild(item);
     });
 
-    const row = document.createElement('div');
-    row.className = 'ask-card-row';
-    const input = document.createElement('input');
-    input.className = 'ask-card-input';
-    input.placeholder = t('ask.placeholder');
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submit(input.value);
-    });
-    const send = document.createElement('button');
-    send.className = 'ask-card-send';
-    send.textContent = t('ask.send');
-    send.addEventListener('click', () => submit(input.value));
-    row.appendChild(input);
-    row.appendChild(send);
-    card.appendChild(row);
-
+    card.appendChild(submitBtn);
     cur.bubble.appendChild(card);
     if (isNearBottom()) scrollToBottom();
-    input.focus();
+    const first = card.querySelector('.ask-card-input');
+    if (first) first.focus();
   });
 }
 

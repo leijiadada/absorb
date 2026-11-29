@@ -83,10 +83,14 @@ const zh = {
     thinkingDone: '思考过程',
     testing: '测试中…',
   },
-  // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答）
+  // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答；
+  // 批量多题一次作答，kind=confirm 为发布确认形态）
   ask: {
     placeholder: '输入你的回答…',
-    send: '发送',
+    submitAll: '提交全部答案',
+    questionN: '第 {n} 题',
+    confirmTitle: '发布确认',
+    chainLimit: '连环提问已达上限，请直接输入新消息继续',
   },
   // 可视化解释
   visual: {
@@ -305,7 +309,10 @@ const en = {
   },
   ask: {
     placeholder: 'Type your answer…',
-    send: 'Send',
+    submitAll: 'Submit answers',
+    questionN: 'Question {n}',
+    confirmTitle: 'Publish confirmation',
+    chainLimit: 'Too many follow-up questions. Type a new message to continue',
   },
   visual: {
     generating: 'Rendering visual explanation…',

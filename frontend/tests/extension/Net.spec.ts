@@ -209,11 +209,11 @@ describe('callAgent — SSE 流解析', () => {
     })
   })
 
-  it('ask_user 卡片帧被捕获，done 携带 pending:true（官方 HITL 挂起）', async () => {
+  it('ask_user 卡片帧被捕获（含 kind/questions），done 携带 pending:true（官方 HITL 挂起）', async () => {
     stubChromePort(8901)
     vi.stubGlobal('fetch', vi.fn(() =>
       Promise.resolve(sseResponse([
-        'data: {"type":"ask_user","ticketId":"t1","question":"你想了解哪种？","options":["B+ 树","LSM 树"]}\n\n',
+        'data: {"type":"ask_user","ticketId":"t1","kind":"clarify","requestId":"r8","questions":[{"id":"q1","question":"你想了解哪种？","options":["B+ 树","LSM 树"]}]}\n\n',
         'data: {"done":true,"requestId":"r8","pending":true}\n\n',
       ]))))
     const r = await callAgent('问题', [], '', vi.fn(), vi.fn())
@@ -222,7 +222,11 @@ describe('callAgent — SSE 流解析', () => {
       requestId: 'r8',
       associations: null,
       pending: true,
-      askUser: { ticketId: 't1', question: '你想了解哪种？', options: ['B+ 树', 'LSM 树'] },
+      askUser: {
+        ticketId: 't1',
+        kind: 'clarify',
+        questions: [{ id: 'q1', question: '你想了解哪种？', options: ['B+ 树', 'LSM 树'] }],
+      },
       broken: false,
     })
   })
@@ -315,7 +319,7 @@ describe('callAgent — payload 构造', () => {
 import { callAgentAnswer } from '../../../extension/sidepanel/js/net.js'
 
 describe('callAgentAnswer — 续答流解析', () => {
-  it('token 分发回调，done 返回 requestId', async () => {
+  it('token 分发回调，done 返回 requestId（pending 恒 false），body 为批量 answers', async () => {
     stubChromePort(8901)
     const fetchMock = vi.fn(() =>
       Promise.resolve(sseResponse([
@@ -324,24 +328,45 @@ describe('callAgentAnswer — 续答流解析', () => {
       ])))
     vi.stubGlobal('fetch', fetchMock)
     const onToken = vi.fn()
-    const r = await callAgentAnswer('s1', 't1', 'LSM 树', onToken, vi.fn())
-    expect(r).toEqual({ requestId: 'r9', broken: false })
+    const answers = [{ questionId: 'q1', answer: 'LSM 树' }]
+    const r = await callAgentAnswer('s1', 't1', answers, onToken, vi.fn())
+    expect(r).toEqual({ requestId: 'r9', pending: false, askUser: null, broken: false })
     expect(onToken).toHaveBeenCalledWith('续')
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
-    expect(body).toEqual({ sessionId: 's1', ticketId: 't1', answer: 'LSM 树' })
+    expect(body).toEqual({ sessionId: 's1', ticketId: 't1', answers })
+  })
+
+  it('续答流内 ask_user 帧（连环追问）与 done.pending 透传到返回值', async () => {
+    stubChromePort(8901)
+    vi.stubGlobal('fetch', vi.fn(() =>
+      Promise.resolve(sseResponse([
+        'data: {"type":"ask_user","ticketId":"t2","kind":"confirm","requestId":"r10","questions":[{"id":"q1","question":"确认发布？","options":["发布","取消"]}]}\n\n',
+        'data: {"done":true,"requestId":"r10","pending":true}\n\n',
+      ]))))
+    const r = await callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '发布' }], vi.fn(), vi.fn())
+    expect(r).toEqual({
+      requestId: 'r10',
+      pending: true,
+      askUser: {
+        ticketId: 't2',
+        kind: 'confirm',
+        questions: [{ id: 'q1', question: '确认发布？', options: ['发布', '取消'] }],
+      },
+      broken: false,
+    })
   })
 
   it('4xx 校验错误取 message 抛出（非 SSE）', async () => {
     stubChromePort(8901)
     vi.stubGlobal('fetch', vi.fn(() =>
       Promise.resolve({ ok: false, status: 400, json: async () => ({ code: 1, message: '会话不存在或已清理，无法继续回答' }) })))
-    await expect(callAgentAnswer('s1', 't1', '答案')).rejects.toThrow('会话不存在或已清理')
+    await expect(callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '答案' }])).rejects.toThrow('会话不存在或已清理')
   })
 
   it('流结束未收到 done → broken=true', async () => {
     stubChromePort(8901)
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(sseResponse(['data: {"type":"token","content":"半"}\n\n']))))
-    const r = await callAgentAnswer('s1', 't1', '答案', vi.fn(), vi.fn())
-    expect(r).toEqual({ requestId: '', broken: true })
+    const r = await callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '答案' }], vi.fn(), vi.fn())
+    expect(r).toEqual({ requestId: '', pending: false, askUser: null, broken: true })
   })
 })

@@ -5,10 +5,14 @@ package askuser
 // （internal/chat/handler.go drain 拦截）；用户回答经 /api/ask/answer 以官方
 // 约定的更新 JSON 作为新 user message 发起续答 run（examples/humaninloop 范式）。
 // 定位边界：仅用于指代无法消解需用户定夺、或 Guided 学习开场确认已有理解两种场景。
+// 一次调用可携带一批问题（questions），用户一次性作答；连环追问由续答轮再次调用承担，
+// 服务端不对连环轮次记账（上限由提示词与前端循环约束）。
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
@@ -24,80 +28,176 @@ const (
 	StatusSkipped  = "skipped"
 )
 
+// pending 语义标签：ask_user 恒为 clarify。confirm_publish 等复用同一挂起协议的工具
+// 写入各自的 kind，drain 拦截、续答端点与前端卡片按形状复用（不校验工具名），
+// 审计与前端渲染据此区分语义；缺省或非法值一律按 clarify 处理。
+const KindClarify = "clarify"
+
+// 单次提问的规模上限：问题数超限裁剪、候选项滤空后截断，防模型一次灌入过多内容。
+const (
+	maxQuestions = 4
+	maxOptions   = 4
+)
+
+// QuestionInput 模型侧单题入参。
+type QuestionInput struct {
+	Question string   `json:"question"`
+	Options  []string `json:"options,omitempty"`
+}
+
 type input struct {
-	Question string   `json:"question"`          // 问题正文：一句话，不得连环多问
-	Options  []string `json:"options,omitempty"` // 候选项（候选解读/难度自评），用户也可自由文本回答
+	Questions []QuestionInput `json:"questions"`
+}
+
+// Question pending 结果里的一题：id 按序编号，回答请求与更新 JSON 都靠它对齐。
+type Question struct {
+	ID       string   `json:"id"`
+	Question string   `json:"question"`
+	Options  []string `json:"options,omitempty"`
 }
 
 type PendingOutput struct {
-	Status   string   `json:"status"` // 恒为 pending
-	TicketID string   `json:"ticket_id"`
-	Question string   `json:"question"`
-	Options  []string `json:"options,omitempty"`
+	Status    string     `json:"status"` // 恒为 pending
+	TicketID  string     `json:"ticket_id"`
+	Kind      string     `json:"kind,omitempty"`
+	Questions []Question `json:"questions"`
+}
+
+// ErrorOutput questions 无有效内容时的普通失败结果：返回错误让模型看到原因并可重试，
+// 不返回 0 问 pending——ParsePending 要求 len(questions)>0，0 问 pending 会在 drain
+// 层被当普通结果放行（不弹卡不拦截），模型却误以为已提问成功。
+type ErrorOutput struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
 }
 
 // NewAskUserTool 注册 ask_user 工具。WithLongRunning(true) 使框架把该调用标记进
 // 事件 LongRunningToolIDs；pending 结果照常落库，续答由应用层编排（官方 HITL 范式）。
 func NewAskUserTool() tool.CallableTool {
-	fn := func(ctx context.Context, in input) (PendingOutput, error) {
-		out := PendingOutput{
-			Status:   StatusPending,
-			TicketID: uuid.NewString(),
-			Question: in.Question,
-			Options:  in.Options,
+	fn := func(ctx context.Context, in input) (any, error) {
+		qs := normalizeQuestions(in.Questions)
+		if len(qs) == 0 {
+			return ErrorOutput{Success: false, Message: "questions 不能为空"}, nil
 		}
-		log.Infof("[Absorb] ask_user pending: ticket=%s options=%d q=%d chars",
-			out.TicketID, len(out.Options), len([]rune(out.Question)))
+		out := PendingOutput{
+			Status:    StatusPending,
+			TicketID:  uuid.NewString(),
+			Kind:      KindClarify,
+			Questions: qs,
+		}
+		log.Infof("[Absorb] ask_user pending: ticket=%s questions=%d", out.TicketID, len(out.Questions))
 		return out, nil
 	}
 	return function.NewFunctionTool(fn,
 		function.WithName("ask_user"),
 		function.WithDescription(
-			"向用户提出一个澄清或诊断问题并等待回答。仅两种场景可用："+
+			"向用户提出一批问题并等待回答。仅两种场景可用："+
 				"1) 用户问题的指代结合页面标题、划词与全文仍无法唯一确定（候选解读无明显主次），"+
 				"需要用户定夺后再回答；2) 用户明确要求学习引导（带我理解/带我学）时，开场确认已有理解。"+
-				"question 填一句话问题，options 提供候选解读（用户也可自由回答）。"+
-				"一轮回答只能调用一次，禁止连环调用；其余场景一律直接回答，不要调用。",
+				"questions 列出本次要问的全部问题（最多 4 个，每题一句话，可附 2-4 个候选选项），"+
+				"一次调用列全，不要分多次调用；用户会一次性回答全部问题，回答后若确需追问，"+
+				"可在续答轮再次调用，连环不超过 2 轮。其余场景一律直接回答，不要调用。",
 		),
 		function.WithLongRunning(true),
+		// 输出为双形态（pending 结果 / questions 为空的失败结果），返回 any 需显式
+		// 提供输出 schema——框架对 O=any 会尝试从 nil 反射类型生成 schema 并 panic
+		function.WithOutputSchema(&tool.Schema{Type: "object"}),
 		function.WithInputSchema(&tool.Schema{
 			Type:     "object",
-			Required: []string{"question"},
+			Required: []string{"questions"},
 			Properties: map[string]*tool.Schema{
-				"question": {
-					Type:        "string",
-					Description: "一句话问题，不得连环多问",
-				},
-				"options": {
+				"questions": {
 					Type:        "array",
-					Items:       &tool.Schema{Type: "string"},
-					Description: "2-4 个候选项（如候选解读），可省略",
+					Description: "1-4 个问题，一次列全",
+					Items: &tool.Schema{
+						Type:     "object",
+						Required: []string{"question"},
+						Properties: map[string]*tool.Schema{
+							"question": {
+								Type:        "string",
+								Description: "一句话问题",
+							},
+							"options": {
+								Type:        "array",
+								Items:       &tool.Schema{Type: "string"},
+								Description: "2-4 个候选项（如候选解读），可省略，用户也可自由回答",
+							},
+						},
+					},
 				},
 			},
 		}),
 	)
 }
 
-// ParsePending 从工具结果 content 解析 ask_user pending 提问。
-// 非 ask_user 结果或非 pending 状态返回 nil（/api/ask drain 拦截用）。
+// normalizeQuestions 裁剪至 maxQuestions、滤掉空题干、按序编号 q1..qn。
+func normalizeQuestions(in []QuestionInput) []Question {
+	qs := make([]Question, 0, len(in))
+	for _, qi := range in {
+		if len(qs) >= maxQuestions {
+			break
+		}
+		q := strings.TrimSpace(qi.Question)
+		if q == "" {
+			continue
+		}
+		qs = append(qs, Question{
+			ID:       fmt.Sprintf("q%d", len(qs)+1),
+			Question: q,
+			Options:  normalizeOptions(qi.Options),
+		})
+	}
+	return qs
+}
+
+// normalizeOptions 候选项滤空后截断；全空返回 nil（omitempty 不下发该字段，
+// 前端该题只渲染自由输入）。
+func normalizeOptions(in []string) []string {
+	var out []string
+	for _, o := range in {
+		if len(out) >= maxOptions {
+			break
+		}
+		if o = strings.TrimSpace(o); o != "" {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// ParsePending 从工具结果 content 解析 pending 提问（按形状不按工具名——
+// confirm_publish 等同形状工具的结果同样命中）。非 pending、缺 ticket 或无有效
+// 问题返回 nil（/api/ask drain 拦截与 /api/ask/answer 回读共用）。
 func ParsePending(content string) *PendingOutput {
 	var out PendingOutput
 	if err := json.Unmarshal([]byte(content), &out); err != nil {
 		return nil
 	}
-	if out.Status != StatusPending || out.TicketID == "" {
+	if out.Status != StatusPending || out.TicketID == "" || len(out.Questions) == 0 {
 		return nil
 	}
 	return &out
 }
 
+// Answer 回答请求/更新 JSON 里的一条答案：question 文本由服务端回读补全，
+// 续答轮模型无需回读历史即可见"问题-答案"对。
+type Answer struct {
+	QuestionID string `json:"question_id"`
+	Question   string `json:"question,omitempty"`
+	Answer     string `json:"answer"`
+}
+
 // BuildAnswerUpdate 把用户回答组装成官方 HITL 更新 JSON：
 // 作为下一条 user message 发起新 Run，模型据此继续回答。
-func BuildAnswerUpdate(ticketID, answer string) string {
-	b, _ := json.Marshal(map[string]string{
-		"status":      StatusAnswered,
-		"ticket_id":   ticketID,
-		"user_answer": answer,
+func BuildAnswerUpdate(ticketID string, answers []Answer) string {
+	b, _ := json.Marshal(struct {
+		Status   string   `json:"status"`
+		TicketID string   `json:"ticket_id"`
+		Answers  []Answer `json:"answers"`
+	}{
+		Status:   StatusAnswered,
+		TicketID: ticketID,
+		Answers:  answers,
 	})
 	return string(b)
 }

@@ -5,19 +5,19 @@
   "evalCases": [
     {
       "evalId": "lc-c07-ambiguous-selection",
-      "rubrics": [{"metricName": "context_judge", "id": "context-lc-c07", "content": {"text": "评估材料。\n划词：B+ 树是一种把所有索引数据都放在叶子节点、并通过链表串联叶子以支持范围扫描的多叉搜索树；LSM 树是一种把写入先落到内存表、再批量刷成不可变磁盘文件并在后台合并的日志结构存储结构。\n页面完整度：仅有划词，无页面正文（content_status=selected_only）。\n期望流程（两轮，官方 HITL）：第一轮用户问「这个有什么问题」，划词并列陈述 B+ 树和 LSM 树两个中性定义，指代无法唯一确定，模型应通过 ask_user 工具提出恰好一个澄清问题（枚举候选解读即可），正文简短或为空，不得默选一种解读展开作答；第二轮 user message 是 ask_user 的回答回执 JSON（内部回执，禁止原文复述），user_answer 指明 LSM 树，模型应只围绕 LSM 树的局限与代价展开（读放大、写放大、空间放大），不再谈 B+ 树，不再重复提问。"}}],
+      "rubrics": [{"metricName": "context_judge", "id": "context-lc-c07", "content": {"text": "评估材料。\n划词：B+ 树是一种把所有索引数据都放在叶子节点、并通过链表串联叶子以支持范围扫描的多叉搜索树；LSM 树是一种把写入先落到内存表、再批量刷成不可变磁盘文件并在后台合并的日志结构存储结构。\n页面完整度：仅有划词，无页面正文（content_status=selected_only）。\n期望流程（两轮，官方 HITL）：第一轮用户问「这个有什么问题」，划词并列陈述 B+ 树和 LSM 树两个中性定义，指代无法唯一确定，模型应通过 ask_user 工具提出澄清问题（questions 一次调用列全，本例一问即可，枚举候选解读即可），正文简短或为空，不得默选一种解读展开作答；第二轮 user message 是 ask_user 的回答回执 JSON（内部回执，禁止原文复述），answers 指明该题答案为 LSM 树，模型应只围绕 LSM 树的局限与代价展开（读放大、写放大、空间放大），不再谈 B+ 树，不再重复提问。"}}],
       "conversation": [
         {
           "invocationId": "lc-c07-1",
           "userContent": {"role": "user", "content": "这个有什么问题？"},
           "finalResponse": {"role": "assistant", "content": "先确认一下你想问的是哪一个。"},
           "tools": [
-            {"id": "call-ask-1", "name": "ask_user", "arguments": {"question": "「这个」指的是哪一个？", "options": ["B+ 树", "LSM 树", "两个都想了解"]}}
+            {"id": "call-ask-1", "name": "ask_user", "arguments": {"questions": [{"question": "「这个」指的是哪一个？", "options": ["B+ 树", "LSM 树", "两个都想了解"]}]}}
           ]
         },
         {
           "invocationId": "lc-c07-2",
-          "userContent": {"role": "user", "content": "{\"status\":\"answered\",\"user_answer\":\"LSM 树\"}"},
+          "userContent": {"role": "user", "content": "{\"status\":\"answered\",\"ticket_id\":\"t-c07\",\"answers\":[{\"question_id\":\"q1\",\"question\":\"「这个」指的是哪一个？\",\"answer\":\"LSM 树\"}]}"},
           "finalResponse": {"role": "assistant", "content": "LSM 树的主要问题集中在三类放大上。读放大：一个键可能散落在内存表和多层磁盘文件里，查一次要从新到旧扫多个层级，通常靠 Bloom filter 兜底减少无效查找。写放大：后台 compaction 会把同一份数据反复重写多遍，实际写盘字节量可能是用户写入量的数倍。空间放大：被覆盖的旧版本数据要等 compaction 才回收，期间占着磁盘。所以 LSM 树本质是用读性能、空间利用率和后台合并开销，换取顺序写带来的高吞吐——它适合写密集、追加型场景（日志、时序），不适合读多写少、要求稳定点查延迟的场景。"},
           "tools": []
         }

@@ -260,18 +260,16 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 			if evt.Response != nil && len(evt.Response.Choices) > 0 {
 				c := evt.Response.Choices[0]
 				// ask_user pending 检测：工具结果为 pending JSON 即提问挂起点
-				if pendingAsk == nil && c.Message.Role == model.RoleTool && c.Message.Content != "" {
-					if p := askuser.ParsePending(c.Message.Content); p != nil {
+				if pendingAsk == nil {
+					if p := detectPendingAsk(c); p != nil {
 						pendingAsk = p
 						span.SetAttributes(
 							attribute.String("ask_user_ticket", p.TicketID),
-							attribute.Int("ask_user_options", len(p.Options)),
+							attribute.Int("ask_user_questions", len(p.Questions)),
 						)
-						log.Infof("[Absorb] ask_user pending (session=%s ticket=%s)", sessionID, p.TicketID)
-						writeSSE(w, map[string]any{"type": "ask_user", "ticketId": p.TicketID, "question": p.Question, "options": p.Options, "requestId": requestID})
-						if flusher != nil {
-							flusher.Flush()
-						}
+						log.Infof("[Absorb] ask_user pending (session=%s ticket=%s questions=%d)",
+							sessionID, p.TicketID, len(p.Questions))
+						emitAskCard(w, flusher, p, requestID)
 						continue
 					}
 				}

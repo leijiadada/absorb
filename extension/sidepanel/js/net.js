@@ -233,11 +233,12 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
         // 调用方据此切换到新消息气泡，恢复续答与问题回答分两条消息渲染。
         onPhase && onPhase();
       } else if (evt.type === 'ask_user') {
-        // ask_user 挂起（官方 HITL）：模型提问卡片，done 带 pending:true
+        // ask_user 挂起（官方 HITL）：批量提问卡片帧，done 带 pending:true。
+        // kind 区分语义（clarify 澄清 / confirm 发布确认），交互形状同构不特判
         askUser = {
           ticketId: evt.ticketId || '',
-          question: evt.question || '',
-          options: Array.isArray(evt.options) ? evt.options : []
+          kind: evt.kind || 'clarify',
+          questions: Array.isArray(evt.questions) ? evt.questions : []
         };
       } else if (evt.type === 'associations') {
         associations = {
@@ -275,10 +276,11 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   return { sessionId: gotSessionId, broken: true };
 }
 
-// ask_user 续答（官方 HITL）：POST /api/ask/answer，用户回答由后端组装成
+// ask_user 续答（官方 HITL）：POST /api/ask/answer，批量回答由后端组装成
 // 更新 JSON 发起续答 Run，SSE 流式返回（token/reasoning/done）。
-// 返回 { requestId, broken }；错误语义与 callAgent 相同。
-export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onReasoning, externalSignal) {
+// 续答轮模型再次提问（连环追问）时捕获 ask_user 卡片帧，done 带 pending:true。
+// 返回 { requestId, pending, askUser, broken }；错误语义与 callAgent 相同。
+export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal) {
   const probe = await queryBridge();
   if (!probe.port) {
     throw new Error(probe.hostStatus === 'not-installed'
@@ -289,7 +291,7 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
   const resp = await fetchWithRetry(base + '/api/ask/answer', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId, ticketId, answer })
+    body: JSON.stringify({ sessionId, ticketId, answers })
   }, { externalSignal });
   // 4xx 为校验类错误（JSON body），非 SSE：直接取 message 抛出
   if (resp.status >= 400 && resp.status < 500) {
@@ -304,6 +306,7 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
   const decoder = new TextDecoder();
   let buf = '';
   let requestId = '';
+  let askUser = null; // 续答轮内再次提问（连环）：卡片数据（ticketId/kind/questions）
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -320,9 +323,16 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
         onReasoning && onReasoning(evt.content || '');
       } else if (evt.type === 'token') {
         onToken(evt.content || '');
+      } else if (evt.type === 'ask_user') {
+        askUser = {
+          ticketId: evt.ticketId || '',
+          kind: evt.kind || 'clarify',
+          questions: Array.isArray(evt.questions) ? evt.questions : []
+        };
       } else if (evt.done) {
         requestId = evt.requestId || '';
-        return { requestId, broken: false };
+        // pending:true 表示续答轮以再次提问终止（连环追问），前端据此继续弹卡
+        return { requestId, pending: !!evt.pending, askUser, broken: false };
       } else if (evt.type === 'error') {
         console.error('[Absorb] 续答错误事件:', evt);
         const err = new Error(evt.code ? (errorByCode(evt.code) || t('errors.agentError')) : (evt.message || t('errors.agentError')));
@@ -331,7 +341,7 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
       }
     }
   }
-  return { requestId, broken: true };
+  return { requestId, pending: false, askUser: null, broken: true };
 }
 
 // ---------- 可视化解析告警上报 ----------

@@ -2046,6 +2046,7 @@ button {
 }
 /* ---------- ask_user 提问卡片（官方 HITL：回答经 /api/ask/answer 续答） ---------- */
 /* 提问正文在气泡里；卡片是独立的可交互面板：底色 + 描边 + 左侧强调条与普通正文区分 */
+/* 批量形态：confirm 标题 + 每题标签/选项/输入区，全部作答才放开提交按钮 */
 .ask-card {
   margin-top: 8px;
   padding: 10px 12px;
@@ -2056,6 +2057,23 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.ask-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ask-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ask-card-label {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .ask-card-opt {
@@ -2071,6 +2089,12 @@ button {
   border-radius: var(--radius-pill);
   cursor: pointer;
   transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.ask-card-opt.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--white);
 }
 
 .ask-card-opt:hover {
