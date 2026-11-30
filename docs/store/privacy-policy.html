@@ -43,7 +43,6 @@
     <tr><td>网页上下文</td><td>当前页面的 URL、标题、正文主内容文本（用于让回答贴合页面）</td><td>划词提问 / 整页解读</td></tr>
     <tr><td>截图与图片</td><td>区域 / 元素 / 视口截图，或你主动上传、粘贴的图片</td><td>使用图片提问功能</td></tr>
     <tr><td>对话内容</td><td>你的提问与 AI 回答、会话列表、未发送的草稿</td><td>使用对话功能</td></tr>
-    <tr><td>表单字段内容</td><td>仅在你明确要求时代填的字段值（如标题、正文、版块），以及发布前确认摘要</td><td>明确要求 agent 代填表单或发布内容</td></tr>
     <tr><td>扩展设置</td><td>界面偏好等本地设置项</td><td>使用扩展时</td></tr>
   </table>
 
@@ -74,7 +73,6 @@
     <tr><td>tabs</td><td>读取活动标签页的 URL 与标题以构建提问上下文、识别 PDF 页面</td></tr>
     <tr><td>clipboardWrite</td><td>一键复制回答</td></tr>
     <tr><td>alarms</td><td>与桌面应用的连接心跳保活、待发送划词重试</td></tr>
-    <tr><td>debugger</td><td>仅在你明确要求代填表单或发布内容时，对目标标签页发送真实键鼠输入；30 秒空闲自动 detach；不绕过登录/验证码/2FA，不填写密码或支付信息</td></tr>
     <tr><td>nativeMessaging</td><td>与本机 Absorb 桌面应用通信（回答生成由桌面端完成）</td></tr>
     <tr><td>http://localhost/* 与 http://127.0.0.1/*（主机权限）</td><td>与本地桌面应用桥接服务通信</td></tr>
   </table>
@@ -112,7 +110,6 @@
       <tr><td>Page context</td><td>URL, title, and main-content text of the page you are reading</td><td>Question / full-page interpret</td></tr>
       <tr><td>Screenshots &amp; images</td><td>Region / element / viewport screenshots, or images you upload or paste</td><td>Image-based questions</td></tr>
       <tr><td>Conversation</td><td>Your questions, AI answers, session list, unsent drafts</td><td>Chat usage</td></tr>
-      <tr><td>Form field values</td><td>Only the values you explicitly ask the assistant to fill (e.g. title, body, subreddit) and the pre-publish confirmation summary</td><td>You explicitly ask the assistant to fill a form or publish a post</td></tr>
       <tr><td>Settings</td><td>Local UI preferences</td><td>Extension usage</td></tr>
     </table>
 
@@ -142,7 +139,6 @@
       <li><b>tabs</b> — reads the active tab's URL/title to build question context and detect PDF pages.</li>
       <li><b>clipboardWrite</b> — one-click copy of answers.</li>
       <li><b>alarms</b> — connection heartbeat with the desktop app and retry of pending selections.</li>
-      <li><b>debugger</b> — attaches to the target tab only when you explicitly ask the assistant to fill a form or publish a post, so web apps receive real keyboard and mouse input. Detaches after 30 seconds idle. Never bypasses login, CAPTCHA, 2FA, or platform rate limits and never fills credential or payment fields.</li>
       <li><b>nativeMessaging</b> — communicates with the local Absorb desktop native host (answer generation is done locally).</li>
       <li><b>Host permissions http://localhost/*, http://127.0.0.1/*</b> — communicate with the local bridge service of the desktop app.</li>
     </ul>

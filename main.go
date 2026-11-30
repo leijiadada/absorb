@@ -15,7 +15,6 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/runner"
 
 	"absorb-agent/internal/bridge"
-	browserctl "absorb-agent/internal/browser"
 	"absorb-agent/internal/chat"
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/docadapter"
@@ -243,10 +242,6 @@ func runDesktop() {
 	// M3 语义检索装配（同 CLI 分支）：云 API，无需子进程生命周期管理
 	setupEmbedding(cfg, func() string { return cfg.Proxy.URL })
 
-	// 浏览器代填/发布命令队列：进程级单例，桥端点与工具共用。
-	browserMgr := browserctl.NewManager()
-	browserctl.SetDefault(browserMgr)
-
 	// 配置运行时句柄：设置页保存后经句柄更新，请求侧实时读取（热切换）
 	cfgH := conf.NewHandle(cfg)
 	r, sessionSvc, strategy, memGate, dm := startCore(cfg, cfgPath, func() string { return cfgH.Get().Proxy.URL })
@@ -275,12 +270,6 @@ func runDesktop() {
 			// ask_user 提问的用户回答端点（官方 HITL 续答）
 			mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg))
 			mux.HandleFunc("OPTIONS /api/ask/answer", bridge.CorsPreflight)
-			// 浏览器代填/发布命令通道
-			mux.HandleFunc("GET /api/browser/command", browserctl.CommandHandler(browserMgr))
-			mux.HandleFunc("POST /api/browser/result", browserctl.ResultHandler(browserMgr))
-			mux.HandleFunc("OPTIONS /api/browser/result", bridge.CorsPreflight)
-			mux.HandleFunc("POST /api/ext/browser/capabilities", browserctl.CapabilitiesHandler(browserMgr))
-			mux.HandleFunc("OPTIONS /api/ext/browser/capabilities", bridge.CorsPreflight)
 			// 面板可视化解析告警上报（降级率/错误类型分布观测；telemetry 关闭时仅结构化日志）
 			obs.NewVisualEventHTTP().Register(mux)
 			if th := obs.TraceHTTP(); th != nil { // 链路查看器（telemetry.sqlite 形态才有值）
@@ -295,11 +284,6 @@ func runDesktop() {
 		[]byte(strconv.Itoa(br.Port())), 0o644); werr != nil {
 		log.Warnf("write bridge port file failed (extension cannot discover port automatically): %v", werr)
 	}
-	// 正常退出清理端口文件与在途浏览器命令；强杀残留由下次启动覆盖。
-	defer func() {
-		_ = os.Remove(filepath.Join(dataRoot, "bridge.port"))
-		browserMgr.ExpireAll("desktop exit")
-	}()
 
 	app := NewApp(cfgH, cfgPath, dataRoot, r, strategy, sessionSvc, reg, br, memGate, nil)
 

@@ -17,7 +17,6 @@ import (
 	recall "absorb-agent/tool/recall_history"
 	searchdoc "absorb-agent/tool/search_document"
 
-	browserctl "absorb-agent/internal/browser"
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/log"
@@ -53,7 +52,6 @@ type PageInput struct {
 	URL        string `json:"url"`
 	Title      string `json:"title"`
 	DocumentID string `json:"documentId"`
-	TabID      int    `json:"tabId"` // 浏览器代填/发布的目标标签页（扩展上报）
 }
 
 // InvocationInput 一次问答的请求输入：/api/ask 请求体与评估用例共用同一形状，
@@ -266,11 +264,7 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 	}
 	// 工具运行态注入（read_page / search_document / recall_history 三件套），
 	// 与恢复轮 resumePhase 共用同一实现，保证两轮工具看到同一状态口径。
-	browserTabID, browserURL := 0, ""
-	if in.Page != nil {
-		browserTabID, browserURL = in.Page.TabID, in.Page.URL
-	}
-	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, docScope, browserTabID, browserURL)
+	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, docScope)
 	// DetachedCancel:取消信号不随 SSE 连接关闭传播,保证正常收尾落库不被断连打断;
 	// 主动停止改由 /api/cancel -> managed.Cancel(requestID) 触发(见 cancelHandler)。
 	requestID := uuid.NewString()
@@ -337,26 +331,13 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 //   - recall_history：会话定位 + 当前 scope + 各摘要 boundary CutoffAt（目录
 //     "摘要已覆盖"列判定用）。首轮会话尚未落库时 cutoffs 为空，全部标记未覆盖
 //     （降级安全）。
-func injectToolState(ctx context.Context, sessionSvc *store.SessionService, app, user, sessionID, filterKey, pageText string, docScope []string, tabID int, pageURL string) context.Context {
+func injectToolState(ctx context.Context, sessionSvc *store.SessionService, app, user, sessionID, filterKey, pageText string, docScope []string) context.Context {
 	runCtx := readpage.WithPageSectionState(ctx, pageText)
 	runCtx = searchdoc.WithDocumentQueryState(runCtx, sessionSvc.Storage(),
 		retrieval.SharedEmbedder(), sessionSvc.Storage(), sessionSvc.Storage(), app, user, docScope)
 	recallKey := session.Key{AppName: app, UserID: user, SessionID: sessionID}
-	runCtx = recall.WithRecallState(runCtx, sessionSvc, recallKey, filterKey,
+	return recall.WithRecallState(runCtx, sessionSvc, recallKey, filterKey,
 		sessionSvc.SummaryCutoffs(ctx, recallKey))
-	// tabId 会话记忆：首轮（tabID>0，扩展经 page 上报）记入 Manager；续答/恢复轮
-	// 传 0，回读首轮记忆。重启后记忆为空 → TabID=0 → 扩展 NO_TAB 拦截（安全默认）。
-	if tabID > 0 {
-		browserctl.Default().RememberTabID(sessionID, tabID)
-	} else {
-		tabID = browserctl.Default().TabIDOf(sessionID)
-	}
-	return browserctl.WithState(runCtx, browserctl.State{
-		SessionID: sessionID,
-		TabID:     tabID,
-		URL:       pageURL,
-		Manager:   browserctl.Default(),
-	})
 }
 
 // isViewerURL 报告 u 是否为浏览器内置查看器的扩展页地址（Chrome/Edge 内置 PDF
