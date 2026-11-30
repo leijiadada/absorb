@@ -2046,7 +2046,8 @@ button {
 }
 /* ---------- ask_user 提问卡片（官方 HITL：回答经 /api/ask/answer 续答） ---------- */
 /* 提问正文在气泡里；卡片是独立的可交互面板：底色 + 描边 + 左侧强调条与普通正文区分 */
-/* 批量形态：confirm 标题 + 每题标签/选项/输入区，全部作答才放开提交按钮 */
+/* 逐题向导形态：标题行 + 分段进度条 + 单题交互区（标签/必答徽标/题干/选项/输入）
+   + 上/下一题导航，末题按钮切提交；答案常驻卡片，回退即回填 */
 .ask-card {
   margin-top: 8px;
   padding: 10px 12px;
@@ -2062,6 +2063,78 @@ button {
 .ask-card-title {
   font-size: 12px;
   font-weight: 600;
+  color: var(--muted);
+}
+
+/* 向导头部：标题 + 右侧"可随时返回修改"提示 */
+.ask-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ask-card-modify-hint {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 分段进度条：已完成/当前段填充主色，未到段用描边色 */
+.ask-card-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ask-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ask-progress-bar {
+  display: flex;
+  gap: 4px;
+}
+
+.ask-progress-seg {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+.ask-progress-seg.done {
+  background: var(--primary);
+}
+
+/* 单题交互区 */
+.ask-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ask-card-required {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-pill);
+}
+
+.ask-card-qtext {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ask-card-skiphint {
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -2132,28 +2205,53 @@ button {
   box-shadow: 0 0 0 2px var(--ring);
 }
 
-.ask-card-send {
-  padding: 6px 14px;
-  font-size: 13px;
-  color: var(--white);
-  background: var(--primary);
-  border: none;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: transform .16s var(--ease), background .16s var(--ease);
+/* 导航区：上一题/下一题分列两端，末题按钮切"提交回答"主按钮 */
+.ask-card-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.ask-card-send:hover {
+.ask-card-navbtn {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: transform .16s var(--ease), background .16s var(--ease), opacity .16s var(--ease);
+}
+
+.ask-card-navbtn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.ask-card-navbtn.primary {
+  color: var(--white);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.ask-card-navbtn.primary:hover:not(:disabled) {
   background: var(--primary-hover);
 }
 
-.ask-card-send:active {
+.ask-card-navbtn:not(:disabled):active {
   transform: scale(.97);
 }
 
-.ask-card-send:focus-visible {
+.ask-card-navbtn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ring);
+}
+
+.ask-card-foot {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
 }
 
 /* ---------- 文档工具栏（PDF 解读 PR4：dock 区块内的白底卡片 + 展开面板） ---------- */

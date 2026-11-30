@@ -494,104 +494,233 @@ function formatPendingQuestions(ask) {
   return qs.map((q, i) => `${i + 1}. ${q}`).join('\n');
 }
 
-// 在提问气泡内渲染批量交互卡片：confirm 形态带标题，每题"第 N 题"标签 +
-// 选项胶囊（单选，选中高亮，手输自动清除）+ 自由文本输入，全部作答才允许
-// 提交（不允许跳题）；提交后 resolve 答案数组（questionId 对齐卡片帧编号）。
-// 提问题干由调用方写入气泡（cur.msg.content），卡片只承载可交互区——不重复
-// 渲染题干，刷新后气泡文本持久、卡片消失，语义自洽。
+// 在提问气泡内渲染逐题向导卡片：一轮只呈现一道题，前进/后退由用户控制，
+// 走到末题统一提交（答案数组按 questionId 对齐卡片帧编号）。答案常驻卡片
+// 生命周期，返回上一题即回填；非必答题（required=false）可留空，提交时以
+// （未回答）占位——服务端"答案恰好覆盖全部问题且非空"的校验因此原样通过。
+// 提问全量题干仍由调用方写入气泡（cur.msg.content，刷新后气泡文本持久、
+// 卡片消失的既有语义不变），卡片内重复展示当前题干供逐题交互定位。
 // kind 只影响标题（clarify 澄清 / confirm 发布确认），交互形状同构无特判分支。
-// 卡片等待期监听 _currentAbort：用户点"停止"→ resolve(null)（不续答，气泡标记已停止）。
+// 卡片等待期监听 _currentAbort：用户点"停止"→ resolve(null)（不提交部分答案，
+// 气泡标记已停止）。
 function waitAskAnswers(cur, askUser) {
   return new Promise((resolve) => {
-    const card = document.createElement('div');
-    card.className = 'ask-card';
-
-    if (askUser.kind === 'confirm') {
-      const title = document.createElement('div');
-      title.className = 'ask-card-title';
-      title.textContent = t('ask.confirmTitle');
-      card.appendChild(title);
-    }
-
     const questions = Array.isArray(askUser.questions) ? askUser.questions : [];
-    const values = new Map(); // questionId -> 答案文本（选项点选与手输共用）
+    // 每题答案容器：单选/文本存字符串，多选存选项集合；回退重渲染据此回填
+    const values = new Map();    // questionId -> 文本或单选值
+    const multiSets = new Map(); // questionId -> Set(已选选项)
+    const isMulti = (q) => !!q.multi;
+    // required 缺省视为必答（模型显式 required=false 才可跳过）
+    const isRequired = (q) => q.required !== false;
+    const answerOf = (q) => isMulti(q)
+      ? [...(multiSets.get(q.id) || [])].join('、')
+      : String(values.get(q.id) || '');
+    const answered = (q) => answerOf(q).trim() !== '';
 
+    let step = 0;
     let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      card.remove();
-      resolve(null);
-    };
-    if (_currentAbort) _currentAbort.signal.addEventListener('abort', onAbort);
 
-    const submitBtn = document.createElement('button');
-    submitBtn.className = 'ask-card-send';
-    submitBtn.textContent = t('ask.submitAll');
-    submitBtn.disabled = true;
-    const refreshSubmit = () => {
-      submitBtn.disabled = settled ||
-        questions.some((q) => !String(values.get(q.id) || '').trim());
-    };
-    const submit = () => {
-      if (settled || submitBtn.disabled) return;
-      const answers = questions.map((q) => ({
-        questionId: q.id,
-        answer: String(values.get(q.id) || '').trim()
-      }));
-      if (answers.some((a) => !a.answer)) return;
+    const card = document.createElement('div');
+    card.className = 'ask-card ask-card-wizard';
+
+    const finish = (result) => {
+      if (settled) return;
       settled = true;
       if (_currentAbort) _currentAbort.signal.removeEventListener('abort', onAbort);
       card.remove();
-      resolve(answers);
+      resolve(result);
     };
-    submitBtn.addEventListener('click', submit);
+    const onAbort = () => finish(null);
+    if (_currentAbort) _currentAbort.signal.addEventListener('abort', onAbort);
 
-    questions.forEach((q, idx) => {
+    // 头部标题与进度区一次构建；题目区随步进整块重渲染
+    const head = document.createElement('div');
+    head.className = 'ask-card-head';
+    const title = document.createElement('div');
+    title.className = 'ask-card-title';
+    title.textContent = askUser.kind === 'confirm' ? t('ask.confirmTitle') : t('ask.cardTitle');
+    const hint = document.createElement('div');
+    hint.className = 'ask-card-modify-hint';
+    hint.textContent = t('ask.modifyHint');
+    head.appendChild(title);
+    head.appendChild(hint);
+    card.appendChild(head);
+
+    let segs = [];
+    let progressCount = null;
+    if (questions.length > 1) {
+      const prog = document.createElement('div');
+      prog.className = 'ask-card-progress';
+      const progHead = document.createElement('div');
+      progHead.className = 'ask-progress-head';
+      const progLabel = document.createElement('span');
+      progLabel.textContent = t('ask.progressLabel');
+      progressCount = document.createElement('span');
+      progHead.appendChild(progLabel);
+      progHead.appendChild(progressCount);
+      const bar = document.createElement('div');
+      bar.className = 'ask-progress-bar';
+      segs = questions.map(() => {
+        const seg = document.createElement('span');
+        seg.className = 'ask-progress-seg';
+        bar.appendChild(seg);
+        return seg;
+      });
+      prog.appendChild(progHead);
+      prog.appendChild(bar);
+      card.appendChild(prog);
+    }
+
+    function refreshNav(nextBtn, q) {
+      // 必答题未答禁用前进；非必答留空可走，提交时占位
+      nextBtn.disabled = settled || (isRequired(q) && !answered(q));
+    }
+
+    function advance(nextBtn) {
+      if (settled || nextBtn.disabled) return;
+      if (step < questions.length - 1) {
+        step++;
+        renderStep();
+        return;
+      }
+      // 末题提交：非必答未答题以（未回答）占位，保证答案仍全覆盖
+      settled = true;
+      const answers = questions.map((q) => ({
+        questionId: q.id,
+        answer: answered(q) ? answerOf(q) : '（未回答）',
+      }));
+      if (_currentAbort) _currentAbort.signal.removeEventListener('abort', onAbort);
+      card.remove();
+      resolve(answers);
+    }
+
+    function renderStep() {
+      // 题目区/导航/脚注随步进重建（头部与进度条常驻）
+      card.querySelectorAll('.ask-card-item, .ask-card-nav, .ask-card-foot')
+        .forEach((el) => el.remove());
+      const q = questions[step];
+      const total = questions.length;
+      const last = step === total - 1;
+
+      segs.forEach((seg, i) => {
+        seg.className = 'ask-progress-seg' + (i <= step ? ' done' : '');
+      });
+      if (progressCount) progressCount.textContent = `${step + 1} / ${total}`;
+
       const item = document.createElement('div');
       item.className = 'ask-card-item';
-      const label = document.createElement('div');
+
+      const meta = document.createElement('div');
+      meta.className = 'ask-card-meta';
+      const label = document.createElement('span');
       label.className = 'ask-card-label';
-      label.textContent = t('ask.questionN', { n: idx + 1 });
-      item.appendChild(label);
+      label.textContent = t('ask.questionN', { n: step + 1 });
+      meta.appendChild(label);
+      if (isRequired(q)) {
+        const badge = document.createElement('span');
+        badge.className = 'ask-card-required';
+        badge.textContent = t('ask.requiredBadge');
+        meta.appendChild(badge);
+      }
+      item.appendChild(meta);
+
+      const qtext = document.createElement('div');
+      qtext.className = 'ask-card-qtext';
+      qtext.textContent = String(q.question || '').trim();
+      item.appendChild(qtext);
 
       (q.options || []).forEach((opt) => {
         const pill = document.createElement('button');
-        pill.className = 'ask-card-opt';
+        pill.className = 'ask-card-opt' + (isMulti(q) ? ' multi' : '');
         pill.textContent = opt;
+        // 回填已选态：单选查 values，多选查集合
+        const selected = isMulti(q)
+          ? (multiSets.get(q.id) || new Set()).has(opt)
+          : values.get(q.id) === opt;
+        if (selected) pill.classList.add('active');
         pill.addEventListener('click', () => {
-          values.set(q.id, opt);
-          item.querySelectorAll('.ask-card-opt').forEach((b) => b.classList.remove('active'));
-          pill.classList.add('active');
-          refreshSubmit();
+          if (isMulti(q)) {
+            const set = multiSets.get(q.id) || new Set();
+            if (set.has(opt)) set.delete(opt); else set.add(opt);
+            multiSets.set(q.id, set);
+            pill.classList.toggle('active', set.has(opt));
+          } else {
+            // 单选点选即定答案；不自动跳题，前进由用户点击
+            values.set(q.id, opt);
+            item.querySelectorAll('.ask-card-opt').forEach((b) => b.classList.remove('active'));
+            pill.classList.add('active');
+          }
+          refreshNav(nextBtn, q);
         });
         item.appendChild(pill);
       });
 
-      const row = document.createElement('div');
-      row.className = 'ask-card-row';
-      const input = document.createElement('input');
-      input.className = 'ask-card-input';
-      input.placeholder = t('ask.placeholder');
-      input.addEventListener('input', () => {
-        values.set(q.id, input.value);
-        // 手输与点选互斥：输入时清除该题已选项高亮
-        item.querySelectorAll('.ask-card-opt.active').forEach((b) => b.classList.remove('active'));
-        refreshSubmit();
-      });
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') submit();
-      });
-      row.appendChild(input);
-      item.appendChild(row);
-      card.appendChild(item);
-    });
+      let input = null;
+      if (!isMulti(q)) {
+        // 单选与文本共用输入框（手输覆盖点选答案）；多选题答案只来自选项集合
+        const row = document.createElement('div');
+        row.className = 'ask-card-row';
+        input = document.createElement('input');
+        input.className = 'ask-card-input';
+        input.placeholder = t('ask.placeholder');
+        input.value = values.get(q.id) || '';
+        input.addEventListener('input', () => {
+          values.set(q.id, input.value);
+          // 手输与点选互斥：输入时清除该题已选项高亮
+          item.querySelectorAll('.ask-card-opt.active').forEach((b) => b.classList.remove('active'));
+          refreshNav(nextBtn, q);
+        });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            advance(nextBtn);
+          }
+        });
+        row.appendChild(input);
+        item.appendChild(row);
+      }
 
-    card.appendChild(submitBtn);
+      if (!isRequired(q)) {
+        const skipHint = document.createElement('div');
+        skipHint.className = 'ask-card-skiphint';
+        skipHint.textContent = t('ask.skipHint');
+        item.appendChild(skipHint);
+      }
+      card.appendChild(item);
+
+      const nav = document.createElement('div');
+      nav.className = 'ask-card-nav';
+      if (total > 1) {
+        const prevBtn = document.createElement('button');
+        prevBtn.className = 'ask-card-navbtn';
+        prevBtn.textContent = t('ask.prev');
+        prevBtn.disabled = step === 0;
+        prevBtn.addEventListener('click', () => {
+          if (settled || step === 0) return;
+          step--;
+          renderStep();
+        });
+        nav.appendChild(prevBtn);
+      }
+      const nextBtn = document.createElement('button');
+      nextBtn.className = 'ask-card-navbtn primary';
+      nextBtn.textContent = last ? t('ask.submitAnswer') : t('ask.next');
+      refreshNav(nextBtn, q);
+      nextBtn.addEventListener('click', () => advance(nextBtn));
+      nav.appendChild(nextBtn);
+      card.appendChild(nav);
+
+      const foot = document.createElement('div');
+      foot.className = 'ask-card-foot';
+      foot.textContent = t('ask.retainedHint');
+      card.appendChild(foot);
+
+      if (input) input.focus();
+    }
+
+    renderStep();
     cur.bubble.appendChild(card);
     if (isNearBottom()) scrollToBottom();
-    const first = card.querySelector('.ask-card-input');
-    if (first) first.focus();
   });
 }
 

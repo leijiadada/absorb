@@ -84,12 +84,20 @@ const zh = {
     testing: '测试中…',
   },
   // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答；
-  // 批量多题一次作答，kind=confirm 为发布确认形态）
+  // 逐题向导：单题呈现、前进/回退、末题统一提交，kind=confirm 为发布确认形态）
   ask: {
     placeholder: '输入你的回答…',
-    submitAll: '提交全部答案',
     questionN: '第 {n} 题',
     confirmTitle: '发布确认',
+    cardTitle: 'Absorb 想确认一些信息',
+    modifyHint: '可随时返回修改',
+    progressLabel: '问题进度',
+    requiredBadge: '必答',
+    prev: '上一题',
+    next: '下一题',
+    submitAnswer: '提交回答',
+    skipHint: '可留空跳过，提交时记为未回答',
+    retainedHint: '你的回答会保留，返回上一题也不会丢失',
     chainLimit: '连环提问已达上限，请直接输入新消息继续',
   },
   // 可视化解释
@@ -309,9 +317,17 @@ const en = {
   },
   ask: {
     placeholder: 'Type your answer…',
-    submitAll: 'Submit answers',
     questionN: 'Question {n}',
     confirmTitle: 'Publish confirmation',
+    cardTitle: 'Absorb needs a few confirmations',
+    modifyHint: 'Go back anytime to edit',
+    progressLabel: 'Progress',
+    requiredBadge: 'Required',
+    prev: 'Previous',
+    next: 'Next',
+    submitAnswer: 'Submit answer',
+    skipHint: 'Leave blank to skip — recorded as unanswered',
+    retainedHint: 'Your answers are kept when you go back',
     chainLimit: 'Too many follow-up questions. Type a new message to continue',
   },
   visual: {
