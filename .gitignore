@@ -3,6 +3,7 @@ config/config.yaml
 .codebuddy
 .idea
 .trae
+.vscode
 # 运行时数据（会话库 / 记忆库 / 用户画像）
 data/
 # 日志（与 data/ 平级）
