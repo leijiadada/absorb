@@ -39,10 +39,14 @@ const (
 	maxOptions   = 4
 )
 
-// QuestionInput 模型侧单题入参。
+// QuestionInput 模型侧单题入参。required 缺省视为必答（指针区分"未声明"与
+// 显式 false）；multi 声明多选题（选项可多选，答案拼接）。两者由前端逐题
+// 向导卡片消费：必答题未答禁用前进，非必答可留空跳过。
 type QuestionInput struct {
 	Question string   `json:"question"`
 	Options  []string `json:"options,omitempty"`
+	Required *bool    `json:"required,omitempty"`
+	Multi    bool     `json:"multi,omitempty"`
 }
 
 type input struct {
@@ -54,6 +58,8 @@ type Question struct {
 	ID       string   `json:"id"`
 	Question string   `json:"question"`
 	Options  []string `json:"options,omitempty"`
+	Required *bool    `json:"required,omitempty"`
+	Multi    bool     `json:"multi,omitempty"`
 }
 
 type PendingOutput struct {
@@ -96,7 +102,9 @@ func NewAskUserTool() tool.CallableTool {
 				"需要用户定夺后再回答；2) 用户明确要求学习引导（带我理解/带我学）时，开场确认已有理解。"+
 				"questions 列出本次要问的全部问题（最多 4 个，每题一句话，可附 2-4 个候选选项），"+
 				"一次调用列全，不要分多次调用；用户会一次性回答全部问题，回答后若确需追问，"+
-				"可在续答轮再次调用，连环不超过 2 轮。其余场景一律直接回答，不要调用。",
+				"可在续答轮再次调用，连环不超过 2 轮。其余场景一律直接回答，不要调用。"+
+				"每题可用 required（缺省必答；false 表示可跳过，未回答的题会以（未回答）记录）"+
+				"与 multi（true 表示该题选项可多选）修饰。",
 		),
 		function.WithLongRunning(true),
 		// 输出为双形态（pending 结果 / questions 为空的失败结果），返回 any 需显式
@@ -122,6 +130,14 @@ func NewAskUserTool() tool.CallableTool {
 								Items:       &tool.Schema{Type: "string"},
 								Description: "2-4 个候选项（如候选解读），可省略，用户也可自由回答",
 							},
+							"required": {
+								Type:        "boolean",
+								Description: "缺省必答；false 表示该题可跳过",
+							},
+							"multi": {
+								Type:        "boolean",
+								Description: "true 表示该题选项可多选",
+							},
 						},
 					},
 				},
@@ -145,6 +161,8 @@ func normalizeQuestions(in []QuestionInput) []Question {
 			ID:       fmt.Sprintf("q%d", len(qs)+1),
 			Question: q,
 			Options:  normalizeOptions(qi.Options),
+			Required: qi.Required,
+			Multi:    qi.Multi,
 		})
 	}
 	return qs
