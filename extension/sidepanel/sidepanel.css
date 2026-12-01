@@ -348,7 +348,7 @@ button {
   /* 顶部留白 = header 高度：静止时首条内容恰好位于 header 下缘；滚动后内容穿过遮罩淡出 */
   padding-top: var(--header-h);
   /* 底部呼吸带（ChatGPT 同款）：内容滚到底时与输入框之间留出余白，作"内容结束"信号 */
-  padding-bottom: 115px;
+  padding-bottom: 80px;
 }
 
 .empty-tip {
@@ -2053,7 +2053,8 @@ button {
 .ask-card {
   max-height: 55vh;
   overflow-y: auto;
-  margin-top: 8px;
+  /* 上下都留缝：白底卡片与白底 composer 直接相接会视觉贴死（对齐 docbar 的间距） */
+  margin: 8px 0 var(--sp-2);
   padding: 14px 16px 12px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
