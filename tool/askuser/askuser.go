@@ -42,22 +42,50 @@ const (
 // QuestionInput 模型侧单题入参。required 缺省视为必答（指针区分"未声明"与
 // 显式 false）；multi 声明多选题（选项可多选，答案拼接）。两者由前端逐题
 // 向导卡片消费：必答题未答禁用前进，非必答可留空跳过。
+// Options 收原始 JSON（json.RawMessage）：选项兼容纯字符串数组与
+// {label, description} 对象数组两种形态，由 normalizeOptions 归一。
 type QuestionInput struct {
-	Question string   `json:"question"`
-	Options  []string `json:"options,omitempty"`
-	Required *bool    `json:"required,omitempty"`
-	Multi    bool     `json:"multi,omitempty"`
+	Question string          `json:"question"`
+	Options  json.RawMessage `json:"options,omitempty"`
+	Required *bool           `json:"required,omitempty"`
+	Multi    bool            `json:"multi,omitempty"`
 }
 
 type input struct {
 	Questions []QuestionInput `json:"questions"`
 }
 
+// Option 单选项：label 必填；description 可选副标题，前端渲染为选项行的灰色说明。
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// UnmarshalJSON 兼容两种选项形态：纯字符串（等价 {label}）与对象 {label, description}。
+// confirm_publish 等同形状工具与历史 pending 帧仍可能下发字符串数组，解析不能因此断。
+func (o *Option) UnmarshalJSON(data []byte) error {
+	var label string
+	if err := json.Unmarshal(data, &label); err == nil {
+		o.Label = strings.TrimSpace(label)
+		return nil
+	}
+	var raw struct {
+		Label       string `json:"label"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	o.Label = strings.TrimSpace(raw.Label)
+	o.Description = strings.TrimSpace(raw.Description)
+	return nil
+}
+
 // Question pending 结果里的一题：id 按序编号，回答请求与更新 JSON 都靠它对齐。
 type Question struct {
 	ID       string   `json:"id"`
 	Question string   `json:"question"`
-	Options  []string `json:"options,omitempty"`
+	Options  []Option `json:"options,omitempty"`
 	Required *bool    `json:"required,omitempty"`
 	Multi    bool     `json:"multi,omitempty"`
 }
@@ -104,7 +132,8 @@ func NewAskUserTool() tool.CallableTool {
 				"一次调用列全，不要分多次调用；用户会一次性回答全部问题，回答后若确需追问，"+
 				"可在续答轮再次调用，连环不超过 2 轮。其余场景一律直接回答，不要调用。"+
 				"每题可用 required（缺省必答；false 表示可跳过，未回答的题会以（未回答）记录）"+
-				"与 multi（true 表示该题选项可多选）修饰。",
+				"与 multi（true 表示该题选项可多选）修饰；选项可带 description 副标题"+
+					"（一句话说明该选项的含义/代价），帮助用户理解差异。",
 		),
 		function.WithLongRunning(true),
 		// 输出为双形态（pending 结果 / questions 为空的失败结果），返回 any 需显式
@@ -126,8 +155,15 @@ func NewAskUserTool() tool.CallableTool {
 								Description: "一句话问题",
 							},
 							"options": {
-								Type:        "array",
-								Items:       &tool.Schema{Type: "string"},
+								Type: "array",
+								Items: &tool.Schema{
+									Type:     "object",
+									Required: []string{"label"},
+									Properties: map[string]*tool.Schema{
+										"label":       {Type: "string", Description: "选项标题，一句话"},
+										"description": {Type: "string", Description: "选项副标题（说明该选项的含义/代价），可省略"},
+									},
+								},
 								Description: "2-4 个候选项（如候选解读），可省略，用户也可自由回答",
 							},
 							"required": {
@@ -168,19 +204,28 @@ func normalizeQuestions(in []QuestionInput) []Question {
 	return qs
 }
 
-// normalizeOptions 候选项滤空后截断；全空返回 nil（omitempty 不下发该字段，
-// 前端该题只渲染自由输入）。
-func normalizeOptions(in []string) []string {
-	var out []string
-	for _, o := range in {
-		if len(out) >= maxOptions {
+// normalizeOptions 解析选项原始 JSON：字符串数组与对象数组均可（Option 的
+// UnmarshalJSON 归一）；label 滤空截断至 maxOptions。形态非法按无选项处理
+// （该题退化为纯文本题，前端只渲染自由输入）。
+func normalizeOptions(raw json.RawMessage) []Option {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []Option
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	trimmed := make([]Option, 0, len(out))
+	for _, o := range out {
+		if len(trimmed) >= maxOptions {
 			break
 		}
-		if o = strings.TrimSpace(o); o != "" {
-			out = append(out, o)
+		if o.Label == "" {
+			continue
 		}
+		trimmed = append(trimmed, o)
 	}
-	return out
+	return trimmed
 }
 
 // ParsePending 从工具结果 content 解析 pending 提问（按形状不按工具名——
