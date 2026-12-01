@@ -33,21 +33,40 @@ import (
 
 // ImageInput 侧栏发来的单张图片。DataURL 为截图类 base64；URL 为网页图公网链接。
 // 二者互斥，由 imageSource 解析；校验见 validateImage。
+// ID/Source/Alt 为多模态输入改造新增：ID 供正文 marker [[absorb-image:id]] 关联
+// 内联位置，Source 标记来源（clipboard/page/screenshot/upload），Alt 供历史轮
+// marker 还原为文字提及。旧扩展不传这些字段，零值语义 = 尾部追加（行为不变）。
 type ImageInput struct {
+	ID      string `json:"id"`
 	DataURL string `json:"dataUrl"`
 	URL     string `json:"url"`
 	Mime    string `json:"mime"`
+	Source  string `json:"source"`
+	Alt     string `json:"alt"`
+	W       int    `json:"w"`
+	H       int    `json:"h"`
+}
+
+// PageImageInput 当前页自动预选图片的元数据（design/multimodal-input-tasks.md G5）：
+// 与 in.Images 中 source=page 的资源按 ID 对应，供 prompt 侧 <page_images> 块
+// （W7）声明"实际发送了哪些视觉材料"。仅当轮消费：不进 page_texts 缓存，
+// 追问轮不回放（原图只活当轮的既定策略）。
+type PageImageInput struct {
+	ID    string `json:"id"`
+	Alt   string `json:"alt"`
+	Order int    `json:"order"`
 }
 
 // ContextInput 划词上下文（扩展端采集）。
 type ContextInput struct {
-	Text          string   `json:"text"`
-	QuoteTexts    []string `json:"quoteTexts"` // 多引用全部文本（含第一条，序号=chip 顺序；空=旧扩展单引用）
-	Paragraph     string   `json:"paragraph"`
-	PageContext   string   `json:"pageContext"`
-	URL           string   `json:"url"`
-	PageMd        string   `json:"pageMd"`        // 整页结构化文本（扩展端已转换，直读入缓存，上限 100K 字符）
-	ContentStatus string   `json:"contentStatus"` // 页面正文完整度：full/partial/selected_only/unavailable（空=不上报，提示词不渲染）
+	Text          string           `json:"text"`
+	QuoteTexts    []string         `json:"quoteTexts"` // 多引用全部文本（含第一条，序号=chip 顺序；空=旧扩展单引用）
+	Paragraph     string           `json:"paragraph"`
+	PageContext   string           `json:"pageContext"`
+	URL           string           `json:"url"`
+	PageMd        string           `json:"pageMd"`        // 整页结构化文本（扩展端已转换，直读入缓存，上限 100K 字符）
+	ContentStatus string           `json:"contentStatus"` // 页面正文完整度：full/partial/selected_only/unavailable（空=不上报，提示词不渲染）
+	PageImages    []PageImageInput `json:"pageImages"`    // 当前页预选图片元数据（仅当轮，不落缓存）
 }
 
 // PageInput 当前浏览页：无划词提问时供 agent fetch_page 获取正文。
@@ -151,6 +170,7 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		askCtx.URL = in.Context.URL
 		askCtx.PageMd = in.Context.PageMd
 		askCtx.ContentStatus = in.Context.ContentStatus
+		askCtx.PageImages = in.Context.PageImages
 	}
 	// 页面级上下文：无划词提问时兜底取当前浏览页；划词来源 URL 优先，不覆盖。
 	// PageTitle 独立判空：划词已带 URL 时页面标题仍需补齐，供来源渲染与
@@ -204,7 +224,9 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		if rm, err := sessionSvc.RecentReferenceMaterial(ctx, app, user, sessionID, filterKey); err != nil {
 			log.Errorf("[Absorb] query historical reference material failed: %v", err)
 		} else if rm != "" {
-			askCtx.ReferenceMaterial = rm
+			// 历史文本中的图片标记在重申时还原为文字提及：图片不随重申回流，
+			// 保留原样会成为模型无法解析的噪声（restoreImageMarkers，multimodal.go）
+			askCtx.ReferenceMaterial = restoreImageMarkers(rm)
 			log.Infof("[Absorb] restated reference material for follow-up (%d chars)", len(rm))
 		}
 	}
@@ -281,10 +303,9 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 
 	prompt := ps.BuildUserMessage(askCtx)
 	log.Debugf("[Absorb] [%s] prompt:\n%s\n---", ps.ID(), prompt)
-	msg := model.NewUserMessage(prompt)
-	for _, im := range in.Images { // 文本 prompt 不变（前端已带“请解读图片内容”），仅追加图片 part
-		msg.AddImageURL(imageSource(im), "auto") // src 为 base64 或 http(s) 链接均兼容
-	}
+	// 交过多模态构建器统一组装：无 marker 时与旧形态一致（全文 + 尾部图片 part），
+	// 有 marker 时按 [[absorb-image:id]] 位置产出交错 ContentParts（见 multimodal.go）。
+	msg := buildMultimodalMessage(prompt, in.Images)
 	// 文档检索域（M3 hybrid）：当前文档锚定注入（不接受模型指定 document_id，
 	// 范围与归属校验都在服务端）；无文档轮为空 = 租户内全部已索引文档。
 	var docScope []string

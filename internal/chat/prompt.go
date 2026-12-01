@@ -30,18 +30,19 @@ type PriorKnowledge struct {
 
 // AskContext 划词提问上下文（由 askReq 转换而来，不含会话状态）
 type AskContext struct {
-	SelectedText      string       // 用户划选的句子（首轮非空，追问为空）
-	QuoteTexts        []string     // 多引用全部文本（含第一条，序号=chip 输入顺序；空=旧扩展单引用）
-	Paragraph         string       // 所在段落上下文（可空）
-	PageContext       string       // 页面级上下文：标题/标题路径/meta 描述（可空），锚定术语所属领域
-	URL               string       // 来源 URL
-	PageTitle         string       // 当前浏览页标题（无划词提问时随 URL 注入，可空）
-	PageMd            string       // 当前页整页结构化文本（无划词提问时扩展端采集，非空则注入 <page_content> 并免 fetch_page）
-	DocumentID        string       // /api/page/prepare 产物（PDF 解读）：= documents.id UUID（M0 前为 URL），非空表示 PageMd 为文档正文（划词提问也注入 <page_content>）
-	DocType           kind.DocType // 材料形态（DocTypeWeb/PDF，空=未判定）：PDF 时来源行标注"（PDF 文档）"且工具引导指向 search_document（文档轮 read_page 无页面缓存，必失败）
-	ContentStatus     string       // 页面正文完整度（full/partial/selected_only/unavailable，空=不上报不渲染）
-	Question          string       // 用户提问
-	ReferenceMaterial string       // 会话参考材料：首轮=SelectedText，追问=从历史查得（追问重申机制）
+	SelectedText      string           // 用户划选的句子（首轮非空，追问为空）
+	QuoteTexts        []string         // 多引用全部文本（含第一条，序号=chip 输入顺序；空=旧扩展单引用）
+	Paragraph         string           // 所在段落上下文（可空）
+	PageContext       string           // 页面级上下文：标题/标题路径/meta 描述（可空），锚定术语所属领域
+	URL               string           // 来源 URL
+	PageTitle         string           // 当前浏览页标题（无划词提问时随 URL 注入，可空）
+	PageMd            string           // 当前页整页结构化文本（无划词提问时扩展端采集，非空则注入 <page_content> 并免 fetch_page）
+	DocumentID        string           // /api/page/prepare 产物（PDF 解读）：= documents.id UUID（M0 前为 URL），非空表示 PageMd 为文档正文（划词提问也注入 <page_content>）
+	DocType           kind.DocType     // 材料形态（DocTypeWeb/PDF，空=未判定）：PDF 时来源行标注"（PDF 文档）"且工具引导指向 search_document（文档轮 read_page 无页面缓存，必失败）
+	ContentStatus     string           // 页面正文完整度（full/partial/selected_only/unavailable，空=不上报不渲染）
+	PageImages        []PageImageInput // 当前页自动预选图片元数据（仅当轮，prompt 侧 <page_images> 消费；不进页面缓存）
+	Question          string           // 用户提问
+	ReferenceMaterial string           // 会话参考材料：首轮=SelectedText，追问=从历史查得（追问重申机制）
 	PriorKnowledge    []PriorKnowledge // 生成前召回的个人知识（组装轮填充；空=无召回或不启用，不渲染块）
 }
 

@@ -59,6 +59,37 @@ func TestPageCacheWritesPageMd(t *testing.T) {
 	}
 }
 
+// PageImages 仅当轮消费（G5）：请求携带 pageImages 时缓存仍只落 pageMd 原文，
+// 图片元数据不得泄漏进页面缓存（追问轮不回放）。
+func TestPageImagesStayOutOfCache(t *testing.T) {
+	h, _, svc := setup(t, "openai", true, false, defaultOKStream)
+	const sid = "s-page-img"
+	const url = "https://md-test.com/img"
+	body, _ := json.Marshal(map[string]any{
+		"question":  "图里画的是什么？",
+		"sessionId": sid,
+		"context": map[string]any{
+			"text":   "架构图",
+			"url":    url,
+			"pageMd": "MD内容乙",
+			"pageImages": []map[string]any{
+				{"id": "page-img-001", "alt": "系统架构图", "order": 1},
+			},
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/ask", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	if strings.Contains(rec.Body.String(), `"type":"error"`) {
+		t.Fatalf("请求不应报错，SSE: %s", rec.Body.String())
+	}
+	got := loadPageCache(t, svc, sid, url)
+	if got != "MD内容乙" {
+		t.Fatalf("缓存应只含 pageMd 原文，got %q", got)
+	}
+}
+
 // 无划词提问 + 仅页面内容（context.text 为空）：写缓存 + prompt 注入 <page_content>，
 // 不再注入 <page_url>/fetch_page 提示（页面内容已直接在场，省 LLM 工具轮次）。
 func TestNoQuotePageMdInjectsPageContent(t *testing.T) {

@@ -103,6 +103,28 @@ func validateImage(im ImageInput) error {
 	return nil
 }
 
+// maxImagesPayloadBytes 请求图片总预算（base64 计入；URL 形态远端大小无法预检，
+// 只按其地址长度近似计入）。32MiB 为设计定案（design/multimodal-input-tasks.md G4）：
+// 视觉端点普遍限制请求体大小，客户端绕过前端限制时由后端硬拒。
+const maxImagesPayloadBytes = 32 * 1024 * 1024
+
+// validateImageBudget 校验图片总预算：数量上限沿用既有 9 张，总量按本轮请求
+// 全部图片实际字节计（base64 的 DataURL 长度 + URL 地址长度）。超限返回明确的
+// 总量语义文案，与单图校验文案区分，便于前端提示用户删图而非整体失败困惑。
+func validateImageBudget(images []ImageInput) error {
+	if len(images) > 9 {
+		return fmt.Errorf("图片数量过多（最多 9 张）")
+	}
+	total := 0
+	for _, im := range images {
+		total += len(im.DataURL) + len(im.URL)
+	}
+	if total > maxImagesPayloadBytes {
+		return fmt.Errorf("图片总大小超限（≤ 32MB），请删除部分图片后重试")
+	}
+	return nil
+}
+
 // AskHandler 处理 /api/ask：调 runner 跑 agent，把流式 chunk 包成 SSE 推给扩展；
 // sessionSvc 用于追问时查询历史参考材料重申；app/user 是会话定位维度。
 // ks 是 M3.2 个人知识服务（nil = 关闭）：组装阶段（PrepareInvocation）生成前
@@ -144,9 +166,9 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 		// 多模态前置校验（仅携带图片时）：数量 / 格式 / 大小 / 模型视觉能力。
 		// 不在此预检 GLM——GLM 端点会返回 1210，由下方模型调用错误统一提示。
 		if len(body.Images) > 0 {
-			if len(body.Images) > 9 {
-				span.SetStatus(codes.Error, "too many images")
-				writeSSE(w, map[string]any{"type": "error", "message": "图片数量过多（最多 9 张）"})
+			if err := validateImageBudget(body.Images); err != nil {
+				span.SetStatus(codes.Error, err.Error())
+				writeSSE(w, map[string]any{"type": "error", "message": err.Error()})
 				return
 			}
 			for _, im := range body.Images {
