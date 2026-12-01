@@ -35,8 +35,8 @@ const KindClarify = "clarify"
 
 // 单次提问的规模上限：问题数超限裁剪、候选项滤空后截断，防模型一次灌入过多内容。
 const (
-	maxQuestions = 3
-	maxOptions   = 4
+	maxQuestions = 4
+	maxOptions   = 3
 )
 
 // QuestionInput 模型侧单题入参。required 缺省视为必答（指针区分"未声明"与
@@ -128,7 +128,7 @@ func NewAskUserTool() tool.CallableTool {
 			"向用户提出一批问题并等待回答。仅两种场景可用："+
 				"1) 用户问题的指代结合页面标题、划词与全文仍无法唯一确定（候选解读无明显主次），"+
 				"需要用户定夺后再回答；2) 用户明确要求学习引导（带我理解/带我学）时，开场确认已有理解。"+
-				"questions 列出本次要问的全部问题（最多 3 个，每题一句话，可附 2-4 个候选选项），"+
+				"questions 列出本次要问的全部问题（最多 4 个，每题一句话，可附 2-3 个候选选项），"+
 				"一次调用列全，不要分多次调用；用户会一次性回答全部问题，回答后若确需追问，"+
 				"可在续答轮再次调用，连环不超过 2 轮。其余场景一律直接回答，不要调用。"+
 				"每题可用 required（缺省必答；false 表示可跳过，未回答的题会以（未回答）记录）"+
@@ -145,7 +145,7 @@ func NewAskUserTool() tool.CallableTool {
 			Properties: map[string]*tool.Schema{
 				"questions": {
 					Type:        "array",
-					Description: "1-3 个问题，一次列全",
+					Description: "1-4 个问题，一次列全",
 					Items: &tool.Schema{
 						Type:     "object",
 						Required: []string{"question"},
@@ -164,7 +164,7 @@ func NewAskUserTool() tool.CallableTool {
 										"description": {Type: "string", Description: "选项副标题（说明该选项的含义/代价），可省略"},
 									},
 								},
-								Description: "2-4 个候选项（如候选解读），可省略，用户也可自由回答",
+								Description: "2-3 个候选项（如候选解读），可省略，用户也可自由回答",
 							},
 							"required": {
 								Type:        "boolean",
