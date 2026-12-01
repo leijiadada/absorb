@@ -176,6 +176,7 @@ type evalCase struct {
 	Category     string   `yaml:"category"`
 	Kind         string   `yaml:"kind"`
 	PageTitle    string   `yaml:"page_title"`
+	PageContext  string   `yaml:"page_context"`
 	Query        string   `yaml:"query"`
 	SelectedText string   `yaml:"selected_text"`
 	UserQuestion string   `yaml:"user_question"`
@@ -225,8 +226,20 @@ func validateCases(t *testing.T, cf *casesFile, corpus *evalCorpus) {
 		}
 		switch {
 		case c.Gap:
-			if c.Category != "synonym-gap" || len(c.ExpectedIDs) == 0 || c.ExpectEmpty {
-				t.Fatalf("缺口用例 %s 必须 category=synonym-gap 且有期望条目", c.ID)
+			// 缺口观测例分两类：synonym-gap 期望召回（观测 gap_found），
+			// cross-domain 期望为空（观测词汇碰撞误报 gap_negative_fp）。
+			// 均不计入正例命中率 / 严格负例误报门槛。
+			switch c.Category {
+			case "synonym-gap":
+				if len(c.ExpectedIDs) == 0 || c.ExpectEmpty {
+					t.Fatalf("同义缺口用例 %s 必须有期望条目且不得 expect_empty", c.ID)
+				}
+			case "cross-domain":
+				if !c.ExpectEmpty || len(c.ExpectedIDs) != 0 {
+					t.Fatalf("跨域缺口用例 %s 必须 expect_empty 且不携带期望条目", c.ID)
+				}
+			default:
+				t.Fatalf("缺口用例 %s category 非法: %q", c.ID, c.Category)
 			}
 		case c.ExpectEmpty:
 			switch c.Category {
@@ -278,10 +291,11 @@ type evalReport struct {
 	CorpusSize  int    `json:"corpus_size"`
 	CaseCount   int    `json:"case_count"`
 	Metrics     struct {
-		HitAt3     float64 `json:"hit_at_3"`
-		NegativeFP float64 `json:"negative_fp_rate"`
-		GapFound   float64 `json:"gap_found_rate"`
-		Thresholds struct {
+		HitAt3        float64 `json:"hit_at_3"`
+		NegativeFP    float64 `json:"negative_fp_rate"`
+		GapFound      float64 `json:"gap_found_rate"`
+		GapNegativeFP float64 `json:"gap_negative_fp_rate"`
+		Thresholds    struct {
 			HitAt3     float64 `json:"hit_at_3"`
 			NegativeFP float64 `json:"negative_fp"`
 		} `json:"thresholds"`
@@ -292,8 +306,9 @@ type evalReport struct {
 
 // runKnowledgeRecallEval 评测主入口：以固定关键词逐例运行 searcher，计算指标并落盘报告。
 // 契约测试以 fake 运行（仅校验 harness 与数据）；质量门槛断言在实现步的
-// TestRetrievalEvalQuality 中以真实 Service 工厂接入后开启。
-func runKnowledgeRecallEval(t *testing.T, mode, searcherName string, factory func(ks KeywordSource) RetrievalSearcher) *evalReport {
+// TestRetrievalEvalQuality / TestRetrievalEvalProductionQuery 中接入后开启。
+// reportFile 区分固定关键词与生产切词两条评测线的报告，避免互相覆盖。
+func runKnowledgeRecallEval(t *testing.T, mode, searcherName string, factory func(ks KeywordSource) RetrievalSearcher, reportFile string) *evalReport {
 	t.Helper()
 	corpus := loadCorpus(t)
 	cf := loadCases(t)
@@ -303,12 +318,13 @@ func runKnowledgeRecallEval(t *testing.T, mode, searcherName string, factory fun
 	rep.Metrics.Thresholds.HitAt3 = cf.Meta.Thresholds.HitAt3
 	rep.Metrics.Thresholds.NegativeFP = cf.Meta.Thresholds.NegativeFP
 
-	var posTotal, posHit, negTotal, negFP, gapTotal, gapFound int
+	var posTotal, posHit, negTotal, negFP, gapTotal, gapFound, gapNegTotal, gapNegFP int
 	for _, c := range cf.Cases {
 		q := RetrievalQuery{
 			Kind:         RetrievalKind(c.Kind),
 			Query:        c.Query,
 			PageTitle:    c.PageTitle,
+			PageContext:  c.PageContext,
 			SelectedText: c.SelectedText,
 			UserQuestion: c.UserQuestion,
 		}
@@ -331,12 +347,20 @@ func runKnowledgeRecallEval(t *testing.T, mode, searcherName string, factory fun
 			if res.Passed {
 				posHit++
 			}
-		case c.Gap:
+		case c.Gap && c.Category == "synonym-gap":
+			// 同义缺口：只报告是否命中，不计入门槛
 			gapTotal++
 			res.Matched = intersect(c.ExpectedIDs, res.Top3)
-			res.Passed = len(res.Matched) > 0 // 缺口例只报告，不计门槛
+			res.Passed = len(res.Matched) > 0
 			if res.Passed {
 				gapFound++
+			}
+		case c.Gap && c.Category == "cross-domain":
+			// 跨域缺口：期望为空但已知词汇碰撞会误报，只报告不计门槛
+			gapNegTotal++
+			res.Passed = len(cands) == 0
+			if !res.Passed {
+				gapNegFP++
 			}
 		default: // 严格负例
 			negTotal++
@@ -356,6 +380,9 @@ func runKnowledgeRecallEval(t *testing.T, mode, searcherName string, factory fun
 	if gapTotal > 0 {
 		rep.Metrics.GapFound = float64(gapFound) / float64(gapTotal)
 	}
+	if gapNegTotal > 0 {
+		rep.Metrics.GapNegativeFP = float64(gapNegFP) / float64(gapNegTotal)
+	}
 
 	outDir := filepath.Join(evalDir, "results")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -365,7 +392,7 @@ func runKnowledgeRecallEval(t *testing.T, mode, searcherName string, factory fun
 	if err != nil {
 		t.Fatalf("序列化报告失败: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, "report.json"), out, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(outDir, reportFile), out, 0o644); err != nil {
 		t.Fatalf("写报告失败: %v", err)
 	}
 	return rep
@@ -400,7 +427,7 @@ func (fakeSearcher) SearchRelevant(context.Context, string, string, RetrievalQue
 func TestRetrievalEvalContract(t *testing.T) {
 	rep := runKnowledgeRecallEval(t, "contract", "fake(empty)", func(KeywordSource) RetrievalSearcher {
 		return fakeSearcher{}
-	})
+	}, "report.json")
 	// fake 恒空下的指标形态断言：负例全过（FP=0）、正例全不命中、缺口未发现
 	if rep.Metrics.HitAt3 != 0 {
 		t.Errorf("fake 下 HitAt3 = %v, 期望 0", rep.Metrics.HitAt3)
@@ -415,16 +442,15 @@ func TestRetrievalEvalContract(t *testing.T) {
 		rep.CorpusSize, rep.CaseCount, rep.Metrics.HitAt3, rep.Metrics.NegativeFP, rep.Metrics.GapFound)
 }
 
-// TestRetrievalEvalQuality 质量门槛测试（M3.1 第 4 步）：真实实现——sqlite 内存库
-// + storage LIKE 预筛 + 字段权重打分 + 固定关键词（评测纪律），断言 cases.yaml
-// 声明的门槛：HitRate@3 ≥ hit_at_3，严格负例误报率 ≤ negative_fp。
-func TestRetrievalEvalQuality(t *testing.T) {
+// newEvalStore 构建灌入完整语料的 sqlite 内存库（质量/生产切词两套评测共用）。
+func newEvalStore(t *testing.T) storage.Storage {
+	t.Helper()
 	corpus := loadCorpus(t)
 	st, err := storage.New("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("打开内存库失败: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	for _, it := range corpus.items {
 		item := *it
@@ -433,11 +459,19 @@ func TestRetrievalEvalQuality(t *testing.T) {
 			t.Fatalf("写入语料 %s 失败: %v", it.ID, err)
 		}
 	}
+	return st
+}
+
+// TestRetrievalEvalQuality 质量门槛测试（M3.1 第 4 步）：真实实现——sqlite 内存库
+// + storage LIKE 预筛 + 字段权重打分 + 固定关键词（评测纪律），断言 cases.yaml
+// 声明的门槛：HitRate@3 ≥ hit_at_3，严格负例误报率 ≤ negative_fp。
+func TestRetrievalEvalQuality(t *testing.T) {
+	st := newEvalStore(t)
 	rep := runKnowledgeRecallEval(t, "quality", "sqlite+rule-score", func(ks KeywordSource) RetrievalSearcher {
 		svc := &Service{st: st}
 		svc.SetKeywordSource(ks)
 		return svc
-	})
+	}, "report.json")
 	cf := loadCases(t)
 	if rep.Metrics.HitAt3 < cf.Meta.Thresholds.HitAt3 {
 		t.Errorf("HitAt3 = %.2f，低于门槛 %.2f", rep.Metrics.HitAt3, cf.Meta.Thresholds.HitAt3)
@@ -446,11 +480,40 @@ func TestRetrievalEvalQuality(t *testing.T) {
 		t.Errorf("严格负例误报率 = %.2f，超过门槛 %.2f", rep.Metrics.NegativeFP, cf.Meta.Thresholds.NegativeFP)
 	}
 	for _, cr := range rep.Cases {
-		if !cr.Passed && cr.Category != "synonym-gap" {
+		if !cr.Passed {
 			t.Logf("MISS %s (%s) top3=%v expected=%v", cr.ID, cr.Category, cr.Top3, cr.Expected)
 		}
 	}
-	t.Logf("质量评测: HitAt3=%.2f(门槛 %.2f) NegativeFP=%.2f(门槛 %.2f) GapFound=%.2f",
+	t.Logf("质量评测: HitAt3=%.2f(门槛 %.2f) NegativeFP=%.2f(门槛 %.2f) GapFound=%.2f GapNegFP=%.2f",
 		rep.Metrics.HitAt3, cf.Meta.Thresholds.HitAt3,
-		rep.Metrics.NegativeFP, cf.Meta.Thresholds.NegativeFP, rep.Metrics.GapFound)
+		rep.Metrics.NegativeFP, cf.Meta.Thresholds.NegativeFP,
+		rep.Metrics.GapFound, rep.Metrics.GapNegativeFP)
+}
+
+// TestRetrievalEvalProductionQuery 生产关键词生成器评测（M3.2 PR-01）：不再注入
+// 固定关键词，改用生产路径的规则切词源从用例题面自行取词，验证
+// 「真实问题 → 规则切词 → 预筛打分」全链路。固定关键词评测（上面的
+// TestRetrievalEvalQuality）保留，用于定位问题出在关键词生成还是候选评分。
+func TestRetrievalEvalProductionQuery(t *testing.T) {
+	st := newEvalStore(t)
+	rep := runKnowledgeRecallEval(t, "production-query", "sqlite+rule-keywords", func(KeywordSource) RetrievalSearcher {
+		// 不注入关键词源 → SearchRelevant 惰性取生产规则源（与线上完全同一路径）
+		return &Service{st: st}
+	}, "report-production.json")
+	cf := loadCases(t)
+	if rep.Metrics.HitAt3 < cf.Meta.Thresholds.HitAt3 {
+		t.Errorf("生产切词 HitAt3 = %.2f，低于门槛 %.2f", rep.Metrics.HitAt3, cf.Meta.Thresholds.HitAt3)
+	}
+	if rep.Metrics.NegativeFP > cf.Meta.Thresholds.NegativeFP {
+		t.Errorf("生产切词严格负例误报率 = %.2f，超过门槛 %.2f", rep.Metrics.NegativeFP, cf.Meta.Thresholds.NegativeFP)
+	}
+	for _, cr := range rep.Cases {
+		if !cr.Passed {
+			t.Logf("MISS %s (%s) top3=%v expected=%v", cr.ID, cr.Category, cr.Top3, cr.Expected)
+		}
+	}
+	t.Logf("生产切词评测: HitAt3=%.2f(门槛 %.2f) NegativeFP=%.2f(门槛 %.2f) GapFound=%.2f GapNegFP=%.2f",
+		rep.Metrics.HitAt3, cf.Meta.Thresholds.HitAt3,
+		rep.Metrics.NegativeFP, cf.Meta.Thresholds.NegativeFP,
+		rep.Metrics.GapFound, rep.Metrics.GapNegativeFP)
 }

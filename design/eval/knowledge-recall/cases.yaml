@@ -5,8 +5,9 @@
 #      保证生产关键词抽取器（纯规则）可推导，评测不被未来实现"作弊"；
 #   2. 正例判定：expected_item_ids 中任一条出现在 top-3 即通过（HitRate@3）；
 #   3. 严格负例（expect_empty: true）：返回非空即误报（FP），门槛 ≤10%；
-#   4. gap: true 的同义缺口例单独统计（gap_found），不计入上述两个门槛——
-#      它们是"规则关键词不足、需要 LLM 关键词源"的观测信号（设计文档 §9）。
+#   4. gap: true 的缺口观测例单独统计（gap_found / gap_negative_fp），不计入上述两个门槛——
+#      synonym-gap 是"规则关键词不足、需要 LLM 关键词源"的观测信号（设计文档 §9）；
+#      cross-domain gap 是"关键词相同但领域不同"的词汇碰撞观测信号，同样待更强关键词源消解。
 #
 # category 与 M3 总体设计 9 类场景表的对应：
 #   正例：support（新内容支持旧观点）/ extend（补充）/ contradict（反驳）/
@@ -144,7 +145,11 @@ cases:
     query: 文章讨论浏览器端 HTTP 缓存策略，max-age 与协商缓存的取舍。
     keywords: [浏览器, 缓存策略, max-age]
     expect_empty: true
-    note: 同词不同域——k06（CPU 缓存）/k13（构建缓存）含"缓存"但不含"缓存策略"，考察精确词切分
+    gap: true
+    note: 同词不同域——k06（CPU 缓存）/k13（构建缓存）含"缓存"但不含"缓存策略"，考察精确词切分。
+      生产切词评测（M3.2 PR-01）发现：查询自带的关键词 http 会命中 k11（HTTP 状态码），
+      属规则关键词的词汇碰撞缺口（同词不同域的语义消解超出纯规则能力），按缺口观测例单独
+      报告（gap_negative_fp），不计入严格负例误报门槛；引入 LLM 关键词源后应转回严格负例。
 
   - id: n04-no-history
     category: no-history

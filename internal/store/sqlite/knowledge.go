@@ -211,7 +211,9 @@ func (ss *sqliteStore) DeleteKnowledge(ctx context.Context, app, user, id string
 }
 
 // searchPrefilterCap 候选召回硬上限：打分在服务层，预筛只决定进入打分池的规模。
-const searchPrefilterCap = 50
+// 200 保证旧但高度相关的知识不被新近记录挤出打分池（updated_at 降序预筛的
+// 副作用）；数据量扩大后再考虑 FTS5/SQL 相关性排序。
+const searchPrefilterCap = 200
 
 // likePattern 生成含转义的 LIKE 模式（ESCAPE '\'）：关键词中的 %、_、\ 按字面匹配。
 func likePattern(kw string) string {

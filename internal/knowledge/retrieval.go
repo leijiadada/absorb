@@ -23,13 +23,15 @@ import (
 //   - 关键词生成：M3.1 纯规则，不接 LLM；KeywordSource 是替换 seam，
 //     观测（关键词、命中归因日志）作为引入 LLM 关键词源的决策依据。
 
-// RetrievalKind 触发场景（与 M3.1 设计 §3/§6 对应）：
-//   - summary：用户要求总结全文；摘要仍是第一交付物，检索在摘要生成后进行
+// RetrievalKind 触发场景（与 M3.1 设计 §3/§6 对应，M3.2 增补 question）：
+//   - question：普通问答（无划词），生成前检索（M3.2）
+//   - summary：明确的整篇总结场景（保留类型；回答驱动的补充召回后续按评测决定启用）
 //   - selection：划词追问；SelectedText + UserQuestion 最精确
 //   - compare：用户明确要求比较；检索是本轮任务的一部分，直接执行
 type RetrievalKind string
 
 const (
+	RetrievalKindQuestion  RetrievalKind = "question"
 	RetrievalKindSummary   RetrievalKind = "summary"
 	RetrievalKindSelection RetrievalKind = "selection"
 	RetrievalKindCompare   RetrievalKind = "compare"
@@ -38,19 +40,21 @@ const (
 // Valid 判断 kind 是否为受支持的触发场景。
 func (k RetrievalKind) Valid() bool {
 	switch k {
-	case RetrievalKindSummary, RetrievalKindSelection, RetrievalKindCompare:
+	case RetrievalKindQuestion, RetrievalKindSummary, RetrievalKindSelection, RetrievalKindCompare:
 		return true
 	}
 	return false
 }
 
 // RetrievalQuery 当前阅读上下文。字段按场景部分填写：
-// selection 必有 SelectedText/UserQuestion；summary 的 Query 为摘要核心论点；
-// compare 的 Query 为用户的比较请求。均不要求携带整篇原文。
+// selection 必有 SelectedText/UserQuestion；question 的 Query 为用户问题；
+// summary 的 Query 为摘要核心论点；compare 的 Query 为用户的比较请求。
+// 均不要求携带整篇原文。
 type RetrievalQuery struct {
 	Kind         RetrievalKind
-	Query        string // 主检索文本（摘要核心论点 / 比较请求）
+	Query        string // 主检索文本（用户问题 / 摘要核心论点 / 比较请求）
 	PageTitle    string
+	PageContext  string // 页面章节标题等上下文补充（无划词时辅助判断知识领域）
 	SelectedText string // selection 场景：用户划选的原文
 	UserQuestion string // selection 场景：用户对划选内容的追问
 }
@@ -71,9 +75,11 @@ type RetrievalCandidate struct {
 }
 
 // RetrievalOptions 检索参数。零值字段由实现取默认值（Limit=5, MinScore=2）。
+// MinCoverage 零值 = 不过滤：仅在显式设置时生效，保证既有 M3.1 关联提示行为不变。
 type RetrievalOptions struct {
-	Limit    int
-	MinScore int
+	Limit       int
+	MinScore    int
+	MinCoverage float64 // 最低关键词覆盖率（命中关键词数 / 关键词总数），防长查询靠单个通用词命中
 }
 
 // KeywordSource 关键词生成源。M3.1 生产路径为纯规则实现；
@@ -161,6 +167,9 @@ func (s *Service) SearchRelevant(ctx context.Context, app, user string, q Retrie
 	for _, h := range hits {
 		c := scoreHit(h, kws)
 		if c == nil || c.Score < opts.MinScore {
+			continue
+		}
+		if opts.MinCoverage > 0 && c.Coverage < opts.MinCoverage {
 			continue
 		}
 		cands = append(cands, c)
@@ -280,7 +289,7 @@ var ruleStopWords = map[string]bool{
 	"什么": true, "怎么": true, "如何": true, "为什么": true, "还是": true,
 	"并且": true, "或者": true, "因为": true, "所以": true, "如果": true,
 	"但是": true, "然后": true, "以及": true, "通过": true, "关于": true,
-	"一个": true, "这个": true, "那个": true, "还": true, "需": true, "已经": true,
+	"一个": true, "这个": true, "那个": true, "还": true, "需": true, "已经": true, "被": true,
 	// 英文虚词
 	"the": true, "a": true, "an": true, "of": true, "and": true,
 	"or": true, "to": true, "is": true, "are": true, "what": true,
@@ -293,7 +302,8 @@ func NewRuleKeywordSource() KeywordSource { return ruleKeywordSource{} }
 type ruleKeywordSource struct{}
 
 // Keywords 规则切分：按 RetrievalKind 决定输入优先级，多级拼接兜底——
-//   - selection：SelectedText → UserQuestion → PageTitle
+//   - selection：SelectedText → UserQuestion → PageContext → PageTitle
+//   - question：Query → PageContext → PageTitle
 //   - summary / compare：Query → PageTitle
 //
 // 切分：标点/空白分词 → 小写化 → 停止词二次切分（中文整句无空格时，
@@ -302,9 +312,12 @@ type ruleKeywordSource struct{}
 // 保证生产路径可由题面推导（与评测纪律一致）。
 func (ruleKeywordSource) Keywords(_ context.Context, q RetrievalQuery) ([]string, error) {
 	var parts []string
-	if q.Kind == RetrievalKindSelection {
-		parts = []string{q.SelectedText, q.UserQuestion, q.PageTitle}
-	} else {
+	switch q.Kind {
+	case RetrievalKindSelection:
+		parts = []string{q.SelectedText, q.UserQuestion, q.PageContext, q.PageTitle}
+	case RetrievalKindQuestion:
+		parts = []string{q.Query, q.PageContext, q.PageTitle}
+	default: // summary / compare
 		parts = []string{q.Query, q.PageTitle}
 	}
 	var b strings.Builder
@@ -319,8 +332,18 @@ func (ruleKeywordSource) Keywords(_ context.Context, q RetrievalQuery) ([]string
 	})
 	var toks []string
 	for _, f := range fields {
-		for _, frag := range splitByStopwords(strings.ToLower(f)) {
-			if len([]rune(frag)) >= 2 {
+		f = strings.ToLower(f)
+		if isASCIIToken(f) {
+			// 纯 ASCII 词不做停止词子串切分：子串切分只会产出噪声碎片
+			// （reranker→rer+ker、max-age→ge），仅在整体为停止词或纯数字时丢弃
+			if len([]rune(f)) >= 2 && !isAllDigits(f) && !ruleStopWords[f] {
+				toks = append(toks, f)
+			}
+			continue
+		}
+		for _, frag := range splitByStopwords(f) {
+			// 纯数字碎片（时间/编号截断产物）作关键词只会制造误报，直接过滤
+			if len([]rune(frag)) >= 2 && !isAllDigits(frag) {
 				toks = append(toks, frag)
 			}
 		}
@@ -328,9 +351,52 @@ func (ruleKeywordSource) Keywords(_ context.Context, q RetrievalQuery) ([]string
 	return normalizeKeywords(toks), nil
 }
 
+// isASCIIToken 报告 s 是否全部由小写字母/数字组成（已 lowercase 域判定）。
+func isASCIIToken(s string) bool {
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// isAllDigits 报告 s 是否全部为数字。
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ruleStopWordList 停止词定序切片：按 rune 长度降序、同长按字典序。
+// 切分必须先命中较长停止词才能得到正确碎片（如「为什么」须先于「什么」），
+// map 遍历序随机会导致重叠停止词场景切分结果漂移，故以固定顺序切片驱动。
+var ruleStopWordList = func() []string {
+	list := make([]string, 0, len(ruleStopWords))
+	for sw := range ruleStopWords {
+		if sw != "" {
+			list = append(list, sw)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if len([]rune(list[i])) != len([]rune(list[j])) {
+			return len([]rune(list[i])) > len([]rune(list[j]))
+		}
+		return list[i] < list[j]
+	})
+	return list
+}()
+
 // splitByStopwords 以停止词为边界反复切分小写片段，返回去空后的干净碎片。
 // 关键词在 normalizeKeywords 统一小写化，故直接在 lowercase 域切分，
 // 避免原串与 lowering 后索引错位；前缀停止词剥掉、独立成片的停止词过滤。
+// 切分按 ruleStopWordList 固定顺序取首个命中的停止词，结果确定可复现。
 func splitByStopwords(field string) []string {
 	frags := []string{field}
 	for changed := true; changed; {
@@ -338,10 +404,7 @@ func splitByStopwords(field string) []string {
 		var next []string
 		for _, f := range frags {
 			cut := false
-			for sw := range ruleStopWords {
-				if sw == "" {
-					continue
-				}
+			for _, sw := range ruleStopWordList {
 				if i := strings.Index(f, sw); i >= 0 {
 					if i > 0 {
 						next = append(next, f[:i])
