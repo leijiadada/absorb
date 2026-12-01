@@ -556,6 +556,7 @@ function waitAskAnswers(cur, askUser) {
       const progLabel = document.createElement('span');
       progLabel.textContent = t('ask.progressLabel');
       progressCount = document.createElement('span');
+      progressCount.className = 'ask-progress-count';
       progHead.appendChild(progLabel);
       progHead.appendChild(progressCount);
       const bar = document.createElement('div');
