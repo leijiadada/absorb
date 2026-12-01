@@ -232,13 +232,16 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   // 三条结束路径（成功/停止/错误）都清掉挂起帧或各自渲染，旧内容帧不会回写覆盖
   let renderTimer = null;
   const renderStream = (final = false) => {
+    // 粘底判定必须在 DOM 变更前采样：本帧渲染会让消息区长高，事后再测会把
+    // "内容一帧长高超阈值"误判成用户上滑，跟随自此断开（高速流式长文的实际路径）
+    const stick = isNearBottom();
     clearTimeout(renderTimer);
     renderTimer = null;
     // 助手正文统一走 renderAssistantContent：可视化块流式期显示占位，终帧解析渲染
     cur.bubble.textContent = '';
     cur.bubble.appendChild(renderAssistantContent(cur.msg.content, s.sessionId, { highlight: final, final }));
     if (cur.caret) cur.bubble.appendChild(cur.caret);
-    if (isNearBottom()) scrollToBottom();
+    if (stick) scrollToBottom();
   };
   const scheduleStreamRender = () => {
     if (renderTimer) return;
@@ -246,11 +249,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   };
   // phase 边界：定格当前气泡（终帧渲染、去光标/streaming 态）并开启新气泡
   const switchPhase = () => {
+    const stick = isNearBottom();
     renderStream(true);
     cur.node.classList.remove('streaming');
     if (cur.caret) cur.caret.remove();
     cur = createBubble();
-    if (isNearBottom()) scrollToBottom();
+    if (stick) scrollToBottom();
   };
   // 智能粘底:每个 token 渲染时实时判断滚动位置——
   // 输出中途上滑超 80px 即停止跟随,滚回底部自动恢复;强制 reflow 每 token 本就发生(读 scrollHeight),无新增开销
@@ -273,9 +277,11 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     }, (reasoningChunk) => {
       // 思考过程流式追加(GLM-4.5+ 思考模式,reasoning 与 token 互斥,不会重复)
       // 同步累积到 msg.reasoning,刷新后可由 buildMsgNode 重建折叠块
+      // 粘底判定同样前置采样（与 renderStream 同因：先长高再判定会误断跟随）
+      const stick = isNearBottom();
       cur.msg.reasoning += reasoningChunk;
       cur.reasoningBody.textContent += reasoningChunk;
-      if (isNearBottom()) scrollToBottom();
+      if (stick) scrollToBottom();
     }, _currentAbort.signal, (sid) => {
       // 实时拿到服务端 sessionId,供停止时定位 /api/cancel 对应的 run
       if (sid) s.sessionId = sid;
@@ -366,9 +372,11 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
               scheduleStreamRender();
             },
             (rc) => {
+              // 粘底判定前置采样（与 renderStream 同因）
+              const stick = isNearBottom();
               cur.msg.reasoning += rc;
               cur.reasoningBody.textContent += rc;
-              if (isNearBottom()) scrollToBottom();
+              if (stick) scrollToBottom();
             },
             _currentAbort ? _currentAbort.signal : undefined);
           renderStream(true);
