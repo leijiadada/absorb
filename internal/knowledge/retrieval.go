@@ -348,7 +348,30 @@ func (ruleKeywordSource) Keywords(_ context.Context, q RetrievalQuery) ([]string
 			}
 		}
 	}
-	return normalizeKeywords(toks), nil
+	return normalizeKeywords(dropShortSubsumed(toks)), nil
+}
+
+// dropShortSubsumed 丢弃被同集更长关键词包含的 ≤2 rune 中文短碎片：
+// 「缓存」被「协商缓存」包含时，裸短词只对泛词字段制造噪声命中，
+// 长词的匹配信息量严格覆盖它。
+func dropShortSubsumed(toks []string) []string {
+	out := make([]string, 0, len(toks))
+	for _, t := range toks {
+		if len([]rune(t)) <= 2 && !isASCIIToken(t) {
+			subsumed := false
+			for _, other := range toks {
+				if other != t && strings.Contains(other, t) {
+					subsumed = true
+					break
+				}
+			}
+			if subsumed {
+				continue
+			}
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // isASCIIToken 报告 s 是否全部由小写字母/数字组成（已 lowercase 域判定）。

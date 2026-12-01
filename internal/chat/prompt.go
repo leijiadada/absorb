@@ -270,7 +270,7 @@ func (s *glmStrategy) priorKnowledgeBlock(c AskContext) string {
 	}
 	var b strings.Builder
 	b.WriteString("<prior_knowledge>\n")
-	b.WriteString("以下是用户过去主动保存的个人知识。它们是历史认识，不一定代表当前事实；仅在与当前问题真正相关时参考使用。\n\n")
+	b.WriteString("以下是用户过去主动保存的个人知识。它们是历史认识，不是本轮提问的参考材料或页面内容，也不一定代表当前事实；仅在与当前问题真正相关时参考使用，与当前问题无关时不要提及。\n\n")
 	budget := priorKnowledgeMaxRunes
 	rendered := 0
 	for i, pk := range c.PriorKnowledge {

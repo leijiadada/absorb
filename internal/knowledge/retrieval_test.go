@@ -65,6 +65,36 @@ func TestRuleKeywordsASCIIAndDigits(t *testing.T) {
 	}
 }
 
+// TestDropShortSubsumed 被更长关键词包含的 ≤2 rune 中文短碎片必须丢弃：
+// 「缓存」⊂「协商缓存」时裸短词只对泛词字段制造跨域噪声命中。
+func TestDropShortSubsumed(t *testing.T) {
+	src := NewRuleKeywordSource()
+	q := RetrievalQuery{
+		Kind: RetrievalKindQuestion,
+		Query: "浏览器 HTTP 缓存的 max-age 和协商缓存怎么取舍",
+	}
+	kws, err := src.Keywords(context.Background(), q)
+	if err != nil {
+		t.Fatalf("Keywords: %v", err)
+	}
+	for _, kw := range kws {
+		if kw == "缓存" {
+			t.Errorf("被「协商缓存」包含的短碎片不应保留: kws=%q", kws)
+		}
+	}
+	for _, want := range []string{"浏览器", "协商缓存", "取舍"} {
+		found := false
+		for _, kw := range kws {
+			if kw == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("独立关键词 %q 应保留，kws=%q", want, kws)
+		}
+	}
+}
+
 // TestSearchRelevantMinCoverage 覆盖率过滤仅在显式设置时生效：
 // 长查询命中单个关键词的候选，显式 MinCoverage 下被过滤，零值下保持原行为。
 func TestSearchRelevantMinCoverage(t *testing.T) {
