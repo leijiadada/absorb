@@ -2046,24 +2046,33 @@ button {
 }
 /* ---------- ask_user 提问卡片（官方 HITL：回答经 /api/ask/answer 续答） ---------- */
 /* 提问正文在气泡里；卡片是独立的可交互面板：底色 + 描边 + 左侧强调条与普通正文区分 */
-/* 逐题向导形态：标题行 + 分段进度条 + 单题交互区（标签/必答徽标/题干/选项/输入）
+/* 逐题向导形态：图标标题行 + 分段进度条 + 单题交互区（标签/必答徽标/题干/选项行/输入）
    + 上/下一题导航，末题按钮切提交；答案常驻卡片，回退即回填 */
 .ask-card {
   margin-top: 8px;
-  padding: 10px 12px;
+  padding: 14px 16px 12px;
   background: var(--bg);
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--primary);
-  border-radius: var(--radius-sm);
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .ask-card-title {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text);
+}
+
+.ask-card-title-icon {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
 }
 
 /* 向导头部：标题 + 右侧"可随时返回修改"提示 */
@@ -2080,11 +2089,13 @@ button {
   color: var(--muted);
 }
 
-/* 分段进度条：已完成/当前段填充主色，未到段用描边色 */
+/* 分段进度条：已完成/当前段填充主色，未到段用描边色；进度区下加分隔线 */
 .ask-card-progress {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .ask-progress-head {
@@ -2097,13 +2108,13 @@ button {
 
 .ask-progress-bar {
   display: flex;
-  gap: 4px;
+  gap: 5px;
 }
 
 .ask-progress-seg {
   flex: 1;
-  height: 4px;
-  border-radius: 2px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--border-strong);
 }
 
@@ -2118,17 +2129,18 @@ button {
   gap: 6px;
 }
 
+/* 必答徽标：软填充红底红字 */
 .ask-card-required {
-  padding: 0 6px;
+  padding: 0 8px;
   font-size: 11px;
-  line-height: 1.6;
+  line-height: 1.7;
   color: var(--danger);
-  border: 1px solid var(--danger);
+  background: var(--danger-soft);
   border-radius: var(--radius-pill);
 }
 
 .ask-card-qtext {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text);
 }
@@ -2141,7 +2153,7 @@ button {
 .ask-card-item {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .ask-card-label {
@@ -2149,38 +2161,99 @@ button {
   color: var(--muted);
 }
 
+/* 选项行：无边框整行按钮，圆圈（单选）/方框（多选）指示器 + 标题 + 可选灰色副标题 */
 .ask-card-opt {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 5px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
   font-size: 13px;
   line-height: 1.4;
   text-align: left;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
   cursor: pointer;
-  transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease);
-}
-
-.ask-card-opt.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--white);
+  transition: background var(--dur) var(--ease);
 }
 
 .ask-card-opt:hover {
-  border-color: var(--primary);
+  background: var(--surface);
 }
 
 .ask-card-opt:active {
-  transform: scale(.97);
+  transform: scale(.99);
 }
 
 .ask-card-opt:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ring);
+}
+
+.ask-card-opt.active {
+  background: var(--surface);
+}
+
+/* 指示器：单选圆圈 / 多选方框；选中态填充主色 */
+.ask-card-opt-mark {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.ask-card-opt.multi .ask-card-opt-mark {
+  border-radius: 4px;
+}
+
+.ask-card-opt.active .ask-card-opt-mark {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+/* 单选选中：圆心白点 */
+.ask-card-opt:not(.multi).active .ask-card-opt-mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--white);
+}
+
+/* 多选选中：白色对勾 */
+.ask-card-opt.multi.active .ask-card-opt-mark::after {
+  content: '';
+  position: absolute;
+  left: 4.5px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--white);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.ask-card-opt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ask-card-opt-label {
+  font-weight: 600;
+}
+
+.ask-card-opt-desc {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .ask-card-row {
@@ -2191,12 +2264,12 @@ button {
 .ask-card-input {
   flex: 1;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 7px 12px;
   font-size: 13px;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  border-radius: 10px;
 }
 
 .ask-card-input:focus {
@@ -2214,7 +2287,10 @@ button {
 }
 
 .ask-card-navbtn {
-  padding: 6px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 16px;
   font-size: 13px;
   color: var(--text);
   background: var(--surface);
@@ -2222,6 +2298,12 @@ button {
   border-radius: var(--radius-pill);
   cursor: pointer;
   transition: transform .16s var(--ease), background .16s var(--ease), opacity .16s var(--ease);
+}
+
+.ask-card-nav-icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
 }
 
 .ask-card-navbtn:disabled {

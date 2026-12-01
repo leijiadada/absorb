@@ -494,6 +494,20 @@ function formatPendingQuestions(ask) {
   return qs.map((q, i) => `${i + 1}. ${q}`).join('\n');
 }
 
+// navChevron 导航按钮的左右箭头图标（SVG）
+function navChevron(dir) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('ask-card-nav-icon');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', dir === 'left'
+    ? 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z'
+    : 'M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z');
+  svg.appendChild(p);
+  return svg;
+}
+
 // 在提问气泡内渲染逐题向导卡片：一轮只呈现一道题，前进/后退由用户控制，
 // 走到末题统一提交（答案数组按 questionId 对齐卡片帧编号）。答案常驻卡片
 // 生命周期，返回上一题即回填；非必答题（required=false）可留空，提交时以
@@ -538,7 +552,18 @@ function waitAskAnswers(cur, askUser) {
     head.className = 'ask-card-head';
     const title = document.createElement('div');
     title.className = 'ask-card-title';
-    title.textContent = askUser.kind === 'confirm' ? t('ask.confirmTitle') : t('ask.cardTitle');
+    const titleIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    titleIcon.setAttribute('viewBox', '0 0 24 24');
+    titleIcon.setAttribute('aria-hidden', 'true');
+    titleIcon.classList.add('ask-card-title-icon');
+    const iconPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    // 问号气泡：圆形对话泡 + 问号笔画
+    iconPath.setAttribute('d', 'M12 2C6.48 2 2 6.02 2 11c0 2.9 1.57 5.48 4 7.14V22l3.6-2.02c.78.13 1.58.2 2.4.2 5.52 0 10-4.02 10-9.18S17.52 2 12 2zm.2 14.1h-2.4v-2.2h2.4v2.2zm2.06-5.28-.98.62c-.6.38-.86.72-.86 1.36h-2.2c0-1.32.62-2.12 1.66-2.76l.94-.58c.5-.3.78-.7.78-1.2 0-.7-.6-1.26-1.6-1.26-1.06 0-1.66.6-1.72 1.6h-2.2c.06-2.26 1.7-3.6 3.98-3.6 2.28 0 3.9 1.4 3.9 3.3 0 1.28-.62 2.16-1.7 2.82z');
+    titleIcon.appendChild(iconPath);
+    title.appendChild(titleIcon);
+    const titleText = document.createElement('span');
+    titleText.textContent = askUser.kind === 'confirm' ? t('ask.confirmTitle') : t('ask.cardTitle');
+    title.appendChild(titleText);
     const hint = document.createElement('div');
     hint.className = 'ask-card-modify-hint';
     hint.textContent = t('ask.modifyHint');
@@ -630,30 +655,50 @@ function waitAskAnswers(cur, askUser) {
       qtext.textContent = String(q.question || '').trim();
       item.appendChild(qtext);
 
+      // 选项行：圆圈（单选）/方框（多选）指示器 + 标题 + 可选灰色副标题。
+      // 选项数据兼容纯字符串与 {label, description} 对象两种形态；答案值统一取 label。
       (q.options || []).forEach((opt) => {
-        const pill = document.createElement('button');
-        pill.className = 'ask-card-opt' + (isMulti(q) ? ' multi' : '');
-        pill.textContent = opt;
+        const optText = typeof opt === 'string' ? opt : String((opt && opt.label) || '');
+        if (!optText) return;
+        const optDesc = typeof opt === 'string' ? '' : String((opt && opt.description) || '');
+        const rowBtn = document.createElement('button');
+        rowBtn.className = 'ask-card-opt' + (isMulti(q) ? ' multi' : '');
+        const mark = document.createElement('span');
+        mark.className = 'ask-card-opt-mark';
+        rowBtn.appendChild(mark);
+        const body = document.createElement('span');
+        body.className = 'ask-card-opt-body';
+        const optTitle = document.createElement('span');
+        optTitle.className = 'ask-card-opt-label';
+        optTitle.textContent = optText;
+        body.appendChild(optTitle);
+        if (optDesc) {
+          const optSub = document.createElement('span');
+          optSub.className = 'ask-card-opt-desc';
+          optSub.textContent = optDesc;
+          body.appendChild(optSub);
+        }
+        rowBtn.appendChild(body);
         // 回填已选态：单选查 values，多选查集合
         const selected = isMulti(q)
-          ? (multiSets.get(q.id) || new Set()).has(opt)
-          : values.get(q.id) === opt;
-        if (selected) pill.classList.add('active');
-        pill.addEventListener('click', () => {
+          ? (multiSets.get(q.id) || new Set()).has(optText)
+          : values.get(q.id) === optText;
+        if (selected) rowBtn.classList.add('active');
+        rowBtn.addEventListener('click', () => {
           if (isMulti(q)) {
             const set = multiSets.get(q.id) || new Set();
-            if (set.has(opt)) set.delete(opt); else set.add(opt);
+            if (set.has(optText)) set.delete(optText); else set.add(optText);
             multiSets.set(q.id, set);
-            pill.classList.toggle('active', set.has(opt));
+            rowBtn.classList.toggle('active', set.has(optText));
           } else {
             // 单选点选即定答案；不自动跳题，前进由用户点击
-            values.set(q.id, opt);
+            values.set(q.id, optText);
             item.querySelectorAll('.ask-card-opt').forEach((b) => b.classList.remove('active'));
-            pill.classList.add('active');
+            rowBtn.classList.add('active');
           }
           refreshNav(nextBtn, q);
         });
-        item.appendChild(pill);
+        item.appendChild(rowBtn);
       });
 
       let input = null;
@@ -694,7 +739,10 @@ function waitAskAnswers(cur, askUser) {
       if (total > 1) {
         const prevBtn = document.createElement('button');
         prevBtn.className = 'ask-card-navbtn';
-        prevBtn.textContent = t('ask.prev');
+        prevBtn.appendChild(navChevron('left'));
+        const prevText = document.createElement('span');
+        prevText.textContent = t('ask.prev');
+        prevBtn.appendChild(prevText);
         prevBtn.disabled = step === 0;
         prevBtn.addEventListener('click', () => {
           if (settled || step === 0) return;
@@ -705,7 +753,10 @@ function waitAskAnswers(cur, askUser) {
       }
       const nextBtn = document.createElement('button');
       nextBtn.className = 'ask-card-navbtn primary';
-      nextBtn.textContent = last ? t('ask.submitAnswer') : t('ask.next');
+      const nextText = document.createElement('span');
+      nextText.textContent = last ? t('ask.submitAnswer') : t('ask.next');
+      nextBtn.appendChild(nextText);
+      if (!last) nextBtn.appendChild(navChevron('right'));
       refreshNav(nextBtn, q);
       nextBtn.addEventListener('click', () => advance(nextBtn));
       nav.appendChild(nextBtn);

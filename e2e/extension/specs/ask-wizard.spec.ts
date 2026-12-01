@@ -43,10 +43,17 @@ async function ask(page: Page, question: string) {
   await askBtn.click();
 }
 
-// 挂起轮脚本：三题覆盖三种交互形状（单选必答 / 多选必答 / 非必答文本）
+// 挂起轮脚本：三题覆盖三种交互形状与两种选项形态
+// （q1 对象形态带副标题 / q2 纯字符串数组多选必答 / q3 非必答文本）
 const QUESTIONS = [
-  { id: 'q1', question: '希望如何处理这篇内容？', options: ['A. 快速总结', 'B. 深入讲解'], required: true },
-  { id: 'q2', question: '需要包含哪些要素？（可多选）', options: ['要点', '例子', '出处'], required: true, multi: true },
+  {
+    id: 'q1', question: '希望如何处理这篇内容？', required: true,
+    options: [
+      { label: 'A. 快速总结', description: '提取核心观点，快速了解内容' },
+      { label: 'B. 深入讲解', description: '梳理逻辑、论点、证据和结论' },
+    ],
+  },
+  { id: 'q2', question: '需要包含哪些要素？（可多选）', required: true, multi: true, options: ['要点', '例子', '出处'] },
   { id: 'q3', question: '还有其他补充要求吗？', required: false },
 ];
 const ASK_SCRIPT = [
@@ -94,10 +101,13 @@ test.describe('ask_user 逐题向导', () => {
       sidepanel.locator('.msg.assistant').first().locator('ol li'),
     ).toHaveCount(3);
 
-    // q1 必答单选：未答禁用前进，点选不自动跳题
+    // q1 必答单选：未答禁用前进，点选不自动跳题；对象形态选项渲染灰色副标题
     const next = card.locator('.ask-card-navbtn.primary');
     await expect(next).toBeDisabled();
     await expect(card.locator('.ask-card-required')).toHaveText('必答');
+    await expect(
+      card.locator('.ask-card-opt', { hasText: 'A. 快速总结' }).locator('.ask-card-opt-desc'),
+    ).toHaveText('提取核心观点，快速了解内容');
     await card.locator('.ask-card-opt', { hasText: 'A. 快速总结' }).click();
     await expect(next).toBeEnabled();
     await next.click();
