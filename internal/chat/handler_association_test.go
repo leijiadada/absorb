@@ -1,14 +1,15 @@
 package chat
 
-// M3.1 关联提示集成测试：/api/ask 全链路（真实 runner + 假模型端点）验证
+// M3.2 关联提示集成测试：/api/ask 全链路（真实 runner + 假模型端点）验证
 // associations SSE 事件的触发条件与载荷形状：
-//  1. summary 轮次：无划词、库中有匹配知识 → done 前下发 associations，kind=summary；
+//  1. question 轮次：无划词、库中有匹配知识 → done 前下发 associations，kind=question
+//     （M3.2 起生成前召回，普通问答不再复用 summary 类型）；
 //  2. selection 轮次：带划词上下文 → kind=selection，检索词取划选文字；
 //  3. 零命中 / 未启用：静默（无 associations 事件），done 正常下发——
 //     "没有可靠关联就正常完成当前任务"，不强行制造联系。
 //
-// 检索为纯规则关键词 + LIKE 召回（M3.1 已过评测门槛），此处断言的是接线行为
-// 而非召回质量（质量回归见 internal/knowledge 的 TestRetrievalEvalQuality）。
+// 检索为纯规则关键词 + LIKE 召回（已过评测门槛），此处断言的是接线行为
+// 而非召回质量（质量回归见 internal/knowledge 的评测测试）。
 import (
 	"context"
 	"encoding/json"
@@ -73,7 +74,7 @@ func extractAssociations(t *testing.T, sse string) map[string]any {
 	return nil
 }
 
-func TestAskAssociations_SummaryHit(t *testing.T) {
+func TestAskAssociations_QuestionKind(t *testing.T) {
 	h, _, svc := setup(t, "openai", true, false, defaultOKStream, withKnowledge())
 	seedKnowledge(t, svc.Storage(), "k1", "检索质量决定 RAG 回答质量", "RAG 回答不佳时应先检查检索结果")
 
@@ -82,8 +83,8 @@ func TestAskAssociations_SummaryHit(t *testing.T) {
 	if evt == nil {
 		t.Fatalf("库中有匹配知识，应下发 associations 事件。SSE: %s", out)
 	}
-	if evt["kind"] != string(knowledge.RetrievalKindSummary) {
-		t.Errorf("无划词轮次 kind 应为 summary，实际 %v", evt["kind"])
+	if evt["kind"] != string(knowledge.RetrievalKindQuestion) {
+		t.Errorf("无划词轮次 kind 应为 question，实际 %v", evt["kind"])
 	}
 	if evt["requestId"] == "" {
 		t.Errorf("associations 应携带 requestId 供前端对位")

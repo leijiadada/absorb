@@ -8,11 +8,25 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"trpc.group/trpc-go/trpc-agent-go/memory"
 )
+
+// PriorKnowledge 生成前召回的用户历史理解（M3.2）：Prompt 层专用视图，
+// 不泄露数据库模型与检索实现细节。三字段语义严格区分：
+// UserUnderstanding=用户自己的过去认识，AISummary=AI 对原文的提炼，
+// QuoteText=当时保存的原始证据；不得把 AI 提炼包装成用户的个人观点。
+type PriorKnowledge struct {
+	ItemID            string
+	Title             string
+	UserUnderstanding string
+	AISummary         string
+	SourceTitle       string
+	QuoteText         string
+}
 
 // AskContext 划词提问上下文（由 askReq 转换而来，不含会话状态）
 type AskContext struct {
@@ -28,6 +42,7 @@ type AskContext struct {
 	ContentStatus     string       // 页面正文完整度（full/partial/selected_only/unavailable，空=不上报不渲染）
 	Question          string       // 用户提问
 	ReferenceMaterial string       // 会话参考材料：首轮=SelectedText，追问=从历史查得（追问重申机制）
+	PriorKnowledge    []PriorKnowledge // 生成前召回的个人知识（组装轮填充；空=无召回或不启用，不渲染块）
 }
 
 // PromptStrategy 按模型族差异化的提示词构建策略。
@@ -167,7 +182,7 @@ func (s *glmStrategy) SystemInstruction() string {
 // + L1 相关记忆块（按当前问题检索，服务端预检索替代框架预加载）。两者都在
 // 当前轮 user 消息 = 前缀缓存安全区，历史中的旧块文本冻结不受影响。
 func (s *glmStrategy) BuildUserMessage(c AskContext) string {
-	return s.userProfileBlock() + s.relatedMemoriesBlock(c) + s.buildUserMessageBase(c)
+	return s.userProfileBlock() + s.relatedMemoriesBlock(c) + s.priorKnowledgeBlock(c) + s.buildUserMessageBase(c)
 }
 
 // relatedMemories 预算常量：条数上限 / 检索超时 / 块内总字符兜底（与画像读取侧截断同思路）。
@@ -222,6 +237,76 @@ func (s *glmStrategy) relatedMemoriesBlock(c AskContext) string {
 		b.WriteString(line)
 	}
 	b.WriteString("</related_memories>\n\n")
+	return b.String()
+}
+
+// priorKnowledge 预算常量：条数上限 / 各字段截断 / 块内总字符兜底。
+// 超预算从排名靠后的知识整体删除，不截断单条核心观点。
+const (
+	priorKnowledgeMaxItems = 3
+
+	priorKnowledgeTitleRunes         = 100
+	priorKnowledgeUnderstandingRunes = 350
+	priorKnowledgeSummaryRunes       = 300
+	priorKnowledgeQuoteRunes         = 200
+	priorKnowledgeMaxRunes           = 1800
+)
+
+// priorKnowledgeTagRe 防伪造标签闭合：知识内容（尤其原文摘录）中出现的
+// </prior_knowledge> 序列一律破坏掉，避免原文构造出块外伪上下文。
+var priorKnowledgeTagRe = regexp.MustCompile(`(?i)</prior_knowledge`)
+
+// sanitizePriorKnowledge 去掉知识文本中可能的标签闭合序列。
+func sanitizePriorKnowledge(text string) string {
+	return priorKnowledgeTagRe.ReplaceAllString(text, "< /prior_knowledge")
+}
+
+// priorKnowledgeBlock 渲染 <prior_knowledge> 块：生成前召回的用户历史理解。
+// 三个来源字段严格分节（用户自己的理解 / AI 提炼 / 历史证据摘录），空字段不渲染；
+// 整块超预算时丢弃排名靠后的知识。零召回时不注入（无空块，不干扰正常回答）。
+func (s *glmStrategy) priorKnowledgeBlock(c AskContext) string {
+	if len(c.PriorKnowledge) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<prior_knowledge>\n")
+	b.WriteString("以下是用户过去主动保存的个人知识。它们是历史认识，不一定代表当前事实；仅在与当前问题真正相关时参考使用。\n\n")
+	budget := priorKnowledgeMaxRunes
+	rendered := 0
+	for i, pk := range c.PriorKnowledge {
+		if rendered >= priorKnowledgeMaxItems {
+			break
+		}
+		var sec strings.Builder
+		fmt.Fprintf(&sec, "[知识 %d]\n主题：%s\n\n", i+1, sanitizePriorKnowledge(truncateRunes(pk.Title, priorKnowledgeTitleRunes)))
+		if s := strings.TrimSpace(pk.UserUnderstanding); s != "" {
+			sec.WriteString("用户自己的理解：\n" + sanitizePriorKnowledge(truncateRunes(s, priorKnowledgeUnderstandingRunes)) + "\n\n")
+		} else {
+			sec.WriteString("用户自己的理解：\n（未填写）\n\n")
+		}
+		if s := strings.TrimSpace(pk.AISummary); s != "" {
+			sec.WriteString("AI 提炼：\n" + sanitizePriorKnowledge(truncateRunes(s, priorKnowledgeSummaryRunes)) + "\n\n")
+		}
+		if q := strings.TrimSpace(pk.QuoteText); q != "" {
+			sec.WriteString("历史证据：\n")
+			if t := strings.TrimSpace(pk.SourceTitle); t != "" {
+				sec.WriteString("来源：" + sanitizePriorKnowledge(truncateRunes(t, priorKnowledgeTitleRunes)) + "\n")
+			}
+			sec.WriteString("摘录：" + sanitizePriorKnowledge(truncateRunes(q, priorKnowledgeQuoteRunes)) + "\n\n")
+		}
+		text := sec.String()
+		r := []rune(text)
+		if len(r) > budget {
+			break
+		}
+		b.WriteString(text)
+		budget -= len(r)
+		rendered++
+	}
+	if rendered == 0 {
+		return ""
+	}
+	b.WriteString("</prior_knowledge>\n\n")
 	return b.String()
 }
 

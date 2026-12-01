@@ -3,10 +3,15 @@ package chat
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"trpc.group/trpc-go/trpc-agent-go/agent"
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/session"
@@ -19,6 +24,7 @@ import (
 
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/kind"
+	"absorb-agent/internal/knowledge"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store"
@@ -69,6 +75,16 @@ type InvocationDeps struct {
 	SessionSvc *store.SessionService
 	PS         PromptStrategy
 	WSFn       func() conf.WorkingSetConfig // 工作集配置读取闭包（nil 视为默认启用）
+
+	Knowledge *knowledge.Service // 个人知识服务（M3.2 生成前召回；nil=不启用，检索整段跳过）
+}
+
+// KnowledgeRetrievalResult 单次生成前检索的完整结果（M3.2）：
+// Prompt 注入与回答后的关联卡片共用同一批候选，不再前后各检索一次。
+type KnowledgeRetrievalResult struct {
+	Kind       knowledge.RetrievalKind
+	Keywords   []string
+	Candidates []*knowledge.RetrievalCandidate
 }
 
 // stableSkillsOverview 技能概览的稳定渲染：仅技能名+描述清单（按名排序）。
@@ -97,6 +113,8 @@ type PreparedInvocation struct {
 	Message   model.Message
 	RunCtx    context.Context
 	RunOpts   []agent.RunOption
+
+	KnowledgeResult KnowledgeRetrievalResult // 生成前召回结果（未启用时零值，关联卡片与 Prompt 同源）
 }
 
 // newRunOpts 每轮 run 的公共选项：请求标识（/api/cancel 按其定位 run）、取消
@@ -134,10 +152,16 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		askCtx.PageMd = in.Context.PageMd
 		askCtx.ContentStatus = in.Context.ContentStatus
 	}
-	// 页面级上下文：无划词提问时兜底取当前浏览页；划词来源 URL 优先，不覆盖
-	if in.Page != nil && strings.TrimSpace(askCtx.URL) == "" {
-		askCtx.URL = in.Page.URL
-		askCtx.PageTitle = in.Page.Title
+	// 页面级上下文：无划词提问时兜底取当前浏览页；划词来源 URL 优先，不覆盖。
+	// PageTitle 独立判空：划词已带 URL 时页面标题仍需补齐，供来源渲染与
+	// 生成前检索判断知识领域。
+	if in.Page != nil {
+		if strings.TrimSpace(askCtx.URL) == "" {
+			askCtx.URL = in.Page.URL
+		}
+		if strings.TrimSpace(askCtx.PageTitle) == "" {
+			askCtx.PageTitle = in.Page.Title
+		}
 	}
 	// 查看器地址安全网：划词 URL 是浏览器内置查看器的扩展页地址（采集侧纠正
 	// 未生效的存量数据）且当前浏览页为正常网页时，改用浏览页 URL——来源行渲染、
@@ -250,6 +274,11 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 			}
 		}
 	}
+	// 生成前个人知识召回（M3.2）：单次检索，Prompt 注入与回答后的关联卡片
+	// 共用 KnowledgeResult；超时/失败/未启用一律降级为空，不影响主问答。
+	knowledgeResult := searchPriorKnowledge(ctx, app, user, askCtx, deps.Knowledge)
+	askCtx.PriorKnowledge = toPriorKnowledge(knowledgeResult.Candidates)
+
 	prompt := ps.BuildUserMessage(askCtx)
 	log.Debugf("[Absorb] [%s] prompt:\n%s\n---", ps.ID(), prompt)
 	msg := model.NewUserMessage(prompt)
@@ -313,13 +342,14 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		}
 	}
 	return &PreparedInvocation{
-		SessionID: sessionID,
-		RequestID: requestID,
-		FilterKey: filterKey,
-		ScopeURL:  scopeReadable(scopeURL),
-		Message:   msg,
-		RunCtx:    runCtx,
-		RunOpts:   runOpts,
+		SessionID:       sessionID,
+		RequestID:       requestID,
+		FilterKey:       filterKey,
+		ScopeURL:        scopeReadable(scopeURL),
+		Message:         msg,
+		RunCtx:          runCtx,
+		RunOpts:         runOpts,
+		KnowledgeResult: knowledgeResult,
 	}, nil
 }
 
@@ -344,6 +374,110 @@ func injectToolState(ctx context.Context, sessionSvc *store.SessionService, app,
 // 查看器内划词时 grab 自报的 location.href），此类地址不参与来源渲染与 scope 归组。
 func isViewerURL(u string) bool {
 	return strings.HasPrefix(u, "chrome-extension://") || strings.HasPrefix(u, "moz-extension://")
+}
+
+// priorKnowledgeRecallTimeout 生成前检索的预算上限：检索是旁路增强，
+// 超时/失败一律降级为空结果，不影响主问答。
+const priorKnowledgeRecallTimeout = 250 * time.Millisecond
+
+// assocPlaceholderRe 引用占位符 [[n]]：问题里的 chip 占位对检索是噪声，剥掉。
+var assocPlaceholderRe = regexp.MustCompile(`\[\[\d+\]\]`)
+
+// searchPriorKnowledge 生成前个人知识召回（M3.2）：问题 + 划词 + 页面语境
+// 检索用户过去保存的理解。带 otel 子 span（挂组装 ctx 之下）记录关键词与
+// 命中规模；未启用（ks=nil）/超时/失败均返回零值结果，绝不阻断组装。
+func searchPriorKnowledge(ctx context.Context, app, user string, askCtx AskContext, ks *knowledge.Service) KnowledgeRetrievalResult {
+	if ks == nil {
+		return KnowledgeRetrievalResult{}
+	}
+	q := buildKnowledgeQuery(askCtx)
+	rctx, rspan := otel.Tracer("absorb/chat").Start(ctx, "retrieval.prior_knowledge")
+	sctx, cancel := context.WithTimeout(rctx, priorKnowledgeRecallTimeout)
+	defer cancel()
+	cands, kws, err := ks.SearchRelevant(sctx, app, user, q, knowledge.RetrievalOptions{})
+	if err != nil {
+		rspan.SetStatus(codes.Error, err.Error())
+		rspan.End()
+		log.Warnf("[Absorb] prior knowledge retrieval failed (kind=%s): %v", q.Kind, err)
+		return KnowledgeRetrievalResult{}
+	}
+	rspan.SetAttributes(
+		attribute.StringSlice("keywords", kws),
+		attribute.String("kind", string(q.Kind)),
+		attribute.Int("candidate_count", len(cands)),
+	)
+	rspan.End()
+	log.Infof("[Absorb] prior knowledge: kind=%s keywords=%d candidates=%d", q.Kind, len(kws), len(cands))
+	return KnowledgeRetrievalResult{Kind: q.Kind, Keywords: kws, Candidates: cands}
+}
+
+// buildKnowledgeQuery 从提问上下文构造生成前检索查询：
+// 划词 → selection（SelectedText + UserQuestion），否则 question（Query=问题）。
+// 页面语境只取标题与章节提示，不携带整篇正文，防止长文稀释实际问题。
+func buildKnowledgeQuery(askCtx AskContext) knowledge.RetrievalQuery {
+	question := strings.TrimSpace(assocPlaceholderRe.ReplaceAllString(askCtx.Question, " "))
+	q := knowledge.RetrievalQuery{
+		Kind:        knowledge.RetrievalKindQuestion,
+		Query:       question,
+		PageTitle:   askCtx.PageTitle,
+		PageContext: retrievalPageContext(askCtx),
+	}
+	if strings.TrimSpace(askCtx.SelectedText) != "" {
+		q.Kind = knowledge.RetrievalKindSelection
+		q.SelectedText = askCtx.SelectedText
+		q.UserQuestion = question
+	}
+	return q
+}
+
+// retrievalPageContext 检索用的页面语境：优先扩展端上报的 PageContext；
+// 缺省时从 PageMd 提取前 5 个 Markdown 标题（只取标题，不提取正文）。
+func retrievalPageContext(askCtx AskContext) string {
+	if s := strings.TrimSpace(askCtx.PageContext); s != "" {
+		return s
+	}
+	if strings.TrimSpace(askCtx.PageMd) == "" {
+		return ""
+	}
+	var heads []string
+	for _, line := range strings.Split(askCtx.PageMd, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimLeft(line, "# ")
+		if line != "" {
+			heads = append(heads, line)
+			if len(heads) >= 5 {
+				break
+			}
+		}
+	}
+	return strings.Join(heads, " / ")
+}
+
+// toPriorKnowledge 取检索候选前 3 条映射为 Prompt 视图（候选已按 Score 降序）。
+// 覆盖率过滤暂不启用：碎片式关键词下覆盖率区分度不足（生产评测中合法命中
+// c02 的覆盖率仅 0.125），MinCoverage 机制保留给后续评测驱动调优。
+func toPriorKnowledge(cands []*knowledge.RetrievalCandidate) []PriorKnowledge {
+	if len(cands) > priorKnowledgeMaxItems {
+		cands = cands[:priorKnowledgeMaxItems]
+	}
+	out := make([]PriorKnowledge, 0, len(cands))
+	for _, c := range cands {
+		pk := PriorKnowledge{
+			ItemID:            c.ItemID,
+			Title:             c.Title,
+			UserUnderstanding: c.UserUnderstanding,
+			AISummary:         c.AISummary,
+		}
+		if c.TopSource != nil {
+			pk.SourceTitle = c.TopSource.SourceTitle
+			pk.QuoteText = c.TopSource.QuoteText
+		}
+		out = append(out, pk)
+	}
+	return out
 }
 
 // isHTTPURL 报告 u 是否为正常网页地址（http/https）。
