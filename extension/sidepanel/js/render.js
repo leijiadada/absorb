@@ -336,6 +336,7 @@ function closeLightbox() {
 export const $ = (id) => document.getElementById(id);
 export const els = {
   messages: $('messages'),
+  dock: $('dock'),
   emptyTip: $('emptyTip'),
   questionInput: $('questionInput'),
   askBtn: $('askBtn'),

@@ -2048,10 +2048,14 @@ button {
 /* 提问正文在气泡里；卡片是独立的可交互面板：底色 + 描边 + 左侧强调条与普通正文区分 */
 /* 逐题向导形态：图标标题行 + 分段进度条 + 单题交互区（标签/必答徽标/题干/选项行/输入）
    + 上/下一题导航，末题按钮切提交；答案常驻卡片，回退即回填 */
+/* 挂载于输入区上方 dock（与文档卡同区，灰底上白底分层）：常驻可见、不随消息流滚动；
+   多题长选项时卡片内部滚动，不把消息区挤没 */
 .ask-card {
+  max-height: 55vh;
+  overflow-y: auto;
   margin-top: 8px;
   padding: 14px 16px 12px;
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--primary);
   border-radius: 14px;

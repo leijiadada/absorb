@@ -771,8 +771,11 @@ function waitAskAnswers(cur, askUser) {
     }
 
     renderStep();
-    cur.bubble.appendChild(card);
-    if (isNearBottom()) scrollToBottom();
+    // 挂载到输入区上方 dock（与文档卡同区）：作答时紧邻输入框、常驻可见，
+    // 不随消息流滚动。等待期流式未结束，历史/新对话入口被 getStreaming 拦截，
+    // 不存在跨会话残留；防御性清理兜底（异常路径残留时先移除旧卡再挂载）
+    els.dock.querySelectorAll('.ask-card').forEach((el) => el.remove());
+    els.dock.appendChild(card);
   });
 }
 
