@@ -2282,12 +2282,17 @@ button {
   box-shadow: 0 0 0 2px var(--ring);
 }
 
-/* 导航区：上一题/下一题分列两端，末题按钮切"提交回答"主按钮 */
+/* 导航区：上一题/下一题分列两端，末题按钮切"提交回答"主按钮；
+   单题无上一题，single 修饰类把唯一的提交按钮右对齐（与多题末题位置一致） */
 .ask-card-nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.ask-card-nav.single {
+  justify-content: flex-end;
 }
 
 .ask-card-navbtn {
@@ -2332,12 +2337,6 @@ button {
 .ask-card-navbtn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ring);
-}
-
-.ask-card-foot {
-  font-size: 11px;
-  color: var(--muted);
-  text-align: center;
 }
 
 /* ---------- 文档工具栏（PDF 解读 PR4：dock 区块内的白底卡片 + 展开面板） ---------- */

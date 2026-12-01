@@ -97,7 +97,6 @@ const zh = {
     next: '下一题',
     submitAnswer: '提交回答',
     skipHint: '可留空跳过，提交时记为未回答',
-    retainedHint: '你的回答会保留，返回上一题也不会丢失',
     chainLimit: '连环提问已达上限，请直接输入新消息继续',
   },
   // 可视化解释
@@ -327,7 +326,6 @@ const en = {
     next: 'Next',
     submitAnswer: 'Submit answer',
     skipHint: 'Leave blank to skip — recorded as unanswered',
-    retainedHint: 'Your answers are kept when you go back',
     chainLimit: 'Too many follow-up questions. Type a new message to continue',
   },
   visual: {

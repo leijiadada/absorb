@@ -743,7 +743,9 @@ function waitAskAnswers(cur, askUser) {
       card.appendChild(item);
 
       const nav = document.createElement('div');
-      nav.className = 'ask-card-nav';
+      // 单题无上一题按钮，space-between 会把唯一子元素推到左侧——加 single 修饰
+      // 类右对齐，使"提交回答"与多题末题的按钮位置一致
+      nav.className = 'ask-card-nav' + (total === 1 ? ' single' : '');
       if (total > 1) {
         const prevBtn = document.createElement('button');
         prevBtn.className = 'ask-card-navbtn';
@@ -769,11 +771,6 @@ function waitAskAnswers(cur, askUser) {
       nextBtn.addEventListener('click', () => advance(nextBtn));
       nav.appendChild(nextBtn);
       card.appendChild(nav);
-
-      const foot = document.createElement('div');
-      foot.className = 'ask-card-foot';
-      foot.textContent = t('ask.retainedHint');
-      card.appendChild(foot);
 
       if (input) input.focus();
     }
