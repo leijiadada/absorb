@@ -69,6 +69,19 @@ describe('sanitizeDiagramSvg — 恶意输入全部剥除', () => {
     expect(out).not.toContain('evil.example')
   })
 
+  it('内嵌 style 元素整体剥除（class 契约守卫：模型 CSS 不得覆盖统一色板）', () => {
+    const out = sanitizeDiagramSvg(svg('<style>rect{fill:#ff0000}</style><rect class="c-neutral" width="10" height="10"/>'))
+    expect(out).not.toContain('<style')
+    expect(out).not.toContain('ff0000')
+    expect(out).toContain('c-neutral')
+  })
+
+  it('class 属性保留（角色语义由面板 CSS 注入，class 不属于危险面）', () => {
+    const out = sanitizeDiagramSvg(svg('<rect class="c-brand" width="10" height="10"/><text class="t">x</text>'))
+    expect(out).toContain('class="c-brand"')
+    expect(out).toContain('class="t"')
+  })
+
   it('外部样式 url() 与 CSS 注入剥除', () => {
     const out = sanitizeDiagramSvg(svg('<rect style="background-image: url(https://evil.example/x.png); behavior: url(evil.htc)"/>'))
     expect(out).not.toContain('evil.example')

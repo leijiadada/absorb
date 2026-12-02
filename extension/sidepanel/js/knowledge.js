@@ -5,7 +5,7 @@
 // 用户衍生的内容一律 textContent/value 赋值注入，不走模板插值。
 
 import { t } from './i18n.js';
-import { fetchKnowledgeDraft, saveKnowledge, saveReadingSummary } from './net.js';
+import { fetchKnowledgeDraft, saveKnowledge } from './net.js';
 import { els, showToast } from './render.js';
 
 // 单开互斥：同一时刻至多一个面板展开（打开新面板先收起旧面板）。
@@ -69,31 +69,21 @@ export function keepContextFrom(session, userMsg, assistantMsg) {
 // ---------- 入口按钮 ----------
 
 // attachKnowledgeEntry 在回答消息节点下方渲染保存入口（仅完成的回答调用：
-// 流式成功结束与历史渲染两条路径）。入口按用户任务分化（M2.5 Entry Rules）：
-//   有划词 → 吸收主入口（胶囊「把这次理解留下来」，编辑提炼+证据后入库）
-//   无划词+有页面 → 摘要主入口（胶囊「保存这次摘要」，回答全文轻存文档锚点）
-//                    + 吸收降为文字链接次入口
-//   兜底（无页面）→ 吸收主入口（知识仍可入，摘要无处挂锚点）
+// 流式成功结束与历史渲染两条路径）。所有场景统一为「把这次理解留下来」
+// 胶囊主入口：无划词时打开面板后划词区留空，用户按需补填。
 export function attachKnowledgeEntry(msgNode, ctx) {
   const row = document.createElement('div');
   row.className = 'msg-actions keep-actions';
-  const canSummarize = !ctx.quotes.length && !!(ctx.page && ctx.page.url);
-  if (canSummarize) {
-    row.appendChild(buildSummaryEntry(ctx));
-    row.appendChild(buildAbsorbEntry(msgNode, ctx, 'keep-entry-text'));
-  } else {
-    row.appendChild(buildAbsorbEntry(msgNode, ctx, 'keep-entry'));
-  }
+  row.appendChild(buildAbsorbEntry(msgNode, ctx));
   msgNode.appendChild(row);
   return row;
 }
 
 // buildAbsorbEntry 吸收入口：点击开面板；已开时再点收起（toggle）。
-// cls 控制形态：主入口胶囊 keep-entry / 次入口文字链接 keep-entry-text。
-function buildAbsorbEntry(msgNode, ctx, cls) {
+function buildAbsorbEntry(msgNode, ctx) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = cls;
+  btn.className = 'keep-entry';
   // 图标为静态常量、文案走 i18n，均非用户内容，可安全 innerHTML
   btn.innerHTML = ICON_BOOK_SM + '<span>' + t('knowledge.entry') + '</span>';
   btn.addEventListener('click', () => {
@@ -102,44 +92,6 @@ function buildAbsorbEntry(msgNode, ctx, cls) {
       return;
     }
     openKeepPanel(ctx, btn, msgNode);
-  });
-  return btn;
-}
-
-// buildSummaryEntry 摘要主入口：轻操作不弹面板，回答全文直接保存到页面文档
-// 锚点（幂等，同回答重复点击无害）。is-loading morph →「✓ 已保存」定格禁用；
-// 失败 toast + 恢复可重试。
-function buildSummaryEntry(ctx) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'keep-entry keep-entry-summary';
-  btn.innerHTML = ICON_BOOK_SM + '<span class="keep-entry-label">' + t('knowledge.entrySummary') + '</span>';
-  let saved = false;
-  btn.addEventListener('click', async () => {
-    if (saved || btn.classList.contains('is-loading')) return;
-    btn.classList.add('is-loading');
-    btn.disabled = true;
-    const labelEl = btn.querySelector('.keep-entry-label');
-    labelEl.textContent = t('knowledge.saving');
-    try {
-      await saveReadingSummary({
-        sessionId: ctx.originSessionId,
-        requestId: ctx.originEventId,
-        url: (ctx.page && ctx.page.url) || '',
-        title: (ctx.page && ctx.page.title) || '',
-        summaryText: ctx.answer
-      });
-      saved = true;
-      btn.classList.remove('is-loading');
-      btn.classList.add('is-done');
-      labelEl.textContent = t('knowledge.saved');
-      showToast({ text: t('knowledge.summarySaved') });
-    } catch (err) {
-      btn.classList.remove('is-loading');
-      btn.disabled = false;
-      labelEl.textContent = t('knowledge.entrySummary');
-      showToast({ text: (err && err.message) || t('knowledge.summarySaveFailed'), variant: 'warn' });
-    }
   });
   return btn;
 }

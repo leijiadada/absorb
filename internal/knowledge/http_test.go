@@ -220,67 +220,6 @@ func TestHTTPCreateRejectsUnknownSession(t *testing.T) {
 	}
 }
 
-// TestHTTPSaveSummary 阅读摘要端点（M2.5 层次A）：新建 201 → 幂等 200 →
-// 未知来源会话 400 → 缺必填 400。保存摘要永不产生知识条目。
-func TestHTTPSaveSummary(t *testing.T) {
-	srv := newTestHTTP(t)
-	base := srv.URL
-	summaryBody := `{"sessionId":"s1","requestId":"r1","url":"https://example.invalid/wal",
-		"title":"SQLite WAL","summaryText":"WAL 把写放大摊平成顺序追加"}`
-
-	resp := postBody(t, base+"/api/reading-summary", summaryBody)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("save summary status = %d, want 201", resp.StatusCode)
-	}
-	m := decode(t, resp)
-	if m["created"] != true {
-		t.Fatalf("created = %v, want true", m["created"])
-	}
-	docID, _ := m["documentId"].(string)
-	if docID == "" {
-		t.Fatal("documentId empty")
-	}
-
-	// 同一回答重复提交：200 + created=false + 同一文档
-	resp = postBody(t, base+"/api/reading-summary", summaryBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("idempotent summary status = %d, want 200", resp.StatusCode)
-	}
-	m = decode(t, resp)
-	if m["created"] != false {
-		t.Fatalf("idempotent created = %v, want false", m["created"])
-	}
-	if dup := m["documentId"]; dup != docID {
-		t.Fatalf("idempotent documentId = %v, want %s", dup, docID)
-	}
-
-	// 未知来源会话 → 400
-	resp = postBody(t, base+"/api/reading-summary",
-		`{"sessionId":"ghost","requestId":"r2","url":"https://example.invalid/x","summaryText":"t"}`)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("unknown session status = %d, want 400", resp.StatusCode)
-	}
-	resp.Body.Close()
-
-	// 缺 url → 400
-	resp = postBody(t, base+"/api/reading-summary",
-		`{"sessionId":"s1","requestId":"r3","summaryText":"t"}`)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("missing url status = %d, want 400", resp.StatusCode)
-	}
-	resp.Body.Close()
-
-	// 确认未产生知识条目（总结与吸收是两类行为）；空列表序列化为 null
-	list, err := http.Get(base + "/api/knowledge?status=active")
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	items, _ := decode(t, list)["items"].([]any)
-	if len(items) != 0 {
-		t.Fatalf("summary must not create knowledge items, got %d", len(items))
-	}
-}
-
 // TestHTTPOPTIONSPreflight 预检放行 PATCH/DELETE 且带正确方法集。
 func TestHTTPOPTIONSPreflight(t *testing.T) {
 	srv := newTestHTTP(t)

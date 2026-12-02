@@ -46,8 +46,18 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
+
+// 索引拉取用例的时钟基建：sync.js 索引缓存按 Date.now() 判 TTL（force 入口已删），
+// 用单调推进的假时钟保证每个用例起步时任何历史缓存都已过期。
+let fakeNow = 2_000_000_000_000
+function beginStaleClock() {
+  vi.useFakeTimers()
+  fakeNow += 3_600_000
+  vi.setSystemTime(fakeNow)
+}
 
 describe('uploadMirror — 镜像上传', () => {
   it('有 sessionId 时 PUT 整会话对象，内存态原图 full 被剥离', async () => {
@@ -87,12 +97,13 @@ describe('uploadMirror — 镜像上传', () => {
 
 describe('refreshRemoteIndex — 索引拉取', () => {
   it('全量拉取并归一化为 stub 结构', async () => {
+    beginStaleClock()
     stubChrome(7788)
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({ items: [indexItem()] }),
     })))
-    const idx = await refreshRemoteIndex(true)
+    const idx = await refreshRemoteIndex()
     expect(idx).toHaveLength(1)
     expect(getRemoteIndex()[0]).toMatchObject({
       sessionId: 'srv-1', title: '第一条提问', msgCount: 2, updatedAt: 1730000100000,
@@ -100,36 +111,40 @@ describe('refreshRemoteIndex — 索引拉取', () => {
   })
 
   it('桌面不可达返回 null，索引清空', async () => {
+    beginStaleClock()
     stubChrome(0)
     vi.stubGlobal('fetch', vi.fn())
-    expect(await refreshRemoteIndex(true)).toBeNull()
+    expect(await refreshRemoteIndex()).toBeNull()
     expect(getRemoteIndex()).toEqual([])
   })
 
-  it('TTL 内重复调用不发请求，force 跳过 TTL', async () => {
+  it('TTL 内重复调用命中缓存，跨过 TTL 重新拉取', async () => {
+    beginStaleClock()
     stubChrome(7788)
     const fetchMock = vi.fn(async () => ({
       ok: true,
       json: async () => ({ items: [indexItem()] }),
     }))
     vi.stubGlobal('fetch', fetchMock)
-    await refreshRemoteIndex(true)
+    await refreshRemoteIndex()
     await refreshRemoteIndex() // TTL 内：命中缓存
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    await refreshRemoteIndex(true) // force：重新拉取
+    vi.setSystemTime(fakeNow + 60_000) // 跨过 TTL
+    await refreshRemoteIndex()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
 
 describe('remoteOnlyStubs — 归并去重', () => {
   it('本地已有的 sessionId 不产生 stub，本地优先', async () => {
+    beginStaleClock()
     stubChrome(7788)
     state.sessions = [localSession({ sessionId: 'srv-1' })]
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({ items: [indexItem(), indexItem({ sessionId: 'srv-2' })] }),
     })))
-    await refreshRemoteIndex(true)
+    await refreshRemoteIndex()
     const stubs = remoteOnlyStubs()
     expect(stubs).toHaveLength(1)
     expect(stubs[0].sessionId).toBe('srv-2')

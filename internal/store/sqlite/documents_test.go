@@ -1,6 +1,6 @@
 package sqlite
 
-// documents 表（M2.5）：URL 文档锚点 upsert 幂等、标题刷新、摘要覆盖写、scope 隔离。
+// documents 表（M2.5）：URL 文档锚点 upsert 幂等、标题刷新、scope 隔离。
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-func TestDocumentsUpsertAndSummary(t *testing.T) {
+func TestDocumentsUpsert(t *testing.T) {
 	st, _ := openStore(t, "documents.db")
 	ctx := context.Background()
 
@@ -35,27 +35,13 @@ func TestDocumentsUpsertAndSummary(t *testing.T) {
 		t.Fatalf("title not refreshed: %q", again.Title)
 	}
 
-	// 摘要覆盖写（M2.5 层次A：同锚点只保留最新总结）
-	if err := st.UpdateDocumentSummary(ctx, "app", "user", doc.ID, "第一版总结", "s1", "r1"); err != nil {
-		t.Fatalf("update summary: %v", err)
-	}
-	if err := st.UpdateDocumentSummary(ctx, "app", "user", doc.ID, "第二版总结", "s1", "r2"); err != nil {
-		t.Fatalf("update summary again: %v", err)
-	}
+	// 同锚点回读 + 时间戳
 	got, err := st.UpsertDocument(ctx, "app", "user", "https://example.invalid/wal", "SQLite WAL 指南")
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if got.SummaryText != "第二版总结" || got.SummarySessionID != "s1" || got.SummaryEventID != "r2" {
-		t.Fatalf("summary mismatch: %+v", got)
-	}
 	if got.CreatedAt.IsZero() || got.UpdatedAt.IsZero() {
 		t.Fatalf("timestamps missing: %+v", got)
-	}
-
-	// 不存在的文档更新摘要：报错（调用方 service 层先 upsert，正常流不会走到）
-	if err := st.UpdateDocumentSummary(ctx, "app", "user", "no-such-doc", "t", "s1", "r1"); err == nil {
-		t.Fatal("update missing document should fail")
 	}
 
 	// scope 隔离：不同 user 同 URL 各自独立锚点

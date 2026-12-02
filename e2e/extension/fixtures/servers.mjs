@@ -171,7 +171,8 @@ const mock = http.createServer(async (req, res) => {
     case '/health':
       return json(res, { ok: true });
     case '/api/capabilities':
-      return json(res, { imageSupport: false });
+      // e2e 需要跑图片链路（粘贴/附件），能力开关放开（前端软闸默认开放同口径）
+      return json(res, { imageSupport: true });
     case '/api/cancel':
       return json(res, { ok: true });
     case '/api/ask': {
@@ -210,6 +211,7 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
 };
 
 const staticSrv = http.createServer(async (req, res) => {

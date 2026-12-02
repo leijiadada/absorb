@@ -13,13 +13,17 @@ export const state = {
 };
 export const settings = {};
 
-// 图片附件（内存态，不持久化）：截图/上传/粘贴的图片在提交时随请求发送，
-// 不写入 chrome.storage（base64 会瞬间撑爆 5MB 配额）。提交后由 conversation.js 清空。
-// 结构：[{ iid, dataUrl, mime, w, h }]
-export const composerImages = [];
+// ComposerAsset 统一图片资产（8.md §2.4，内存态不持久化）：截图/上传/粘贴/网页图
+// 共用同一模型与唯一增删入口（addComposerAsset/removeComposerAsset，image.js）。
+// id 供正文内联引用与 [[absorb-image:id]] 有序协议（后端 G2）关联；
+// source 标记来源，payload 组装（F8）与页面图压缩策略（F6）按 source 分流。
+// 提交时随请求发送，不写入 chrome.storage（base64 会瞬间撑爆 5MB 配额），
+// 提交后由 conversation.js 清空。
+// 结构：[{ id, type:'image', source, dataUrl, mime, w, h, alt, sourceUrl, thumb }]
+export const composerAssets = [];
 
-export function clearComposerImages() {
-  composerImages.length = 0;
+export function clearComposerAssets() {
+  composerAssets.length = 0;
 }
 
 // 视觉模型可用性软闸：imageSupport 经 /api/capabilities 下发（见 refreshCapabilities），

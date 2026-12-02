@@ -131,7 +131,7 @@ export function sanitizeDiagramSvg(svgText) {
   const clean = dp.sanitize(String(svgText || ''), {
     USE_PROFILES: { svg: true, svgFilters: true },
     ADD_TAGS: ['use'],
-    FORBID_TAGS: ['foreignObject', 'script', 'image', 'iframe', 'embed', 'object', 'audio', 'video'],
+    FORBID_TAGS: ['foreignObject', 'script', 'style', 'image', 'iframe', 'embed', 'object', 'audio', 'video'],
   });
   return clean
     .replace(/ (?:xlink:)?href="([^"]*)"/gi, (m, v) => (v.startsWith('#') ? m : ''))

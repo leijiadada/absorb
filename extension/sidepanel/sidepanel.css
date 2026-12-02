@@ -319,6 +319,82 @@ button {
   background: var(--danger-soft);
 }
 
+/* 内联图片引用（F5）：粘贴图文时图片在正文原位置的块状 chip，样式同划词胶囊观感 */
+.composer-image-ref {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 6px;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: text-bottom;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  white-space: nowrap;
+  max-width: 100%;
+  cursor: default;
+  user-select: none;
+}
+
+/* 悬浮操作条（F5b）：单例 fixed 挂 body（questionInput overflow 会裁剪 absolute
+   定位），hover 引用 chip 时由 image.js 定位展示，含"打开链接" */
+.ref-toolbar {
+  position: fixed;
+  z-index: 100000;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px 4px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .15);
+}
+
+.ref-toolbar .ref-open {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.ref-toolbar .ref-open:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.composer-image-ref .ref-text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: smaller;
+  /* ChatGPT 同款：内联图片标签文字用链接蓝 */
+  color: var(--link-blue);
+}
+
+.composer-image-ref .ref-x {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 2px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 50%;
+}
+
+.composer-image-ref .ref-x:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .ghost-btn {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -981,7 +1057,7 @@ button {
   border-radius: 0;
   padding: 8px 10px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.5;
   color: var(--text);
   background: transparent;
@@ -1427,6 +1503,15 @@ button {
   display: block;
 }
 
+/* 行内缩略（F7）：正文 [[absorb-image:id]] 标记原位还原，随文字流排布 */
+.msg-thumb-inline {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 2px 4px;
+  max-height: 72px;
+  max-width: 120px;
+}
+
 /* 无内存原图（重开面板后）：点击不可放大，指针与透明度同步弱化 */
 .msg-thumb.no-full {
   cursor: default;
@@ -1498,43 +1583,6 @@ button {
   border-color: transparent;
   cursor: default;
   transition: none;
-}
-
-/* 次入口=文字链接式：与主胶囊形成主次分层（Emil：不并排两颗同级按钮） */
-.keep-entry-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 2px;
-  font-size: 11px;
-  font-family: inherit;
-  color: var(--text-2);
-  background: none;
-  border: none;
-  cursor: pointer;
-  transition: color var(--dur) var(--ease);
-}
-
-.keep-entry-text svg {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-}
-
-.keep-entry-text:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.keep-entry-text:active {
-  opacity: .8;
-}
-
-/* 次入口已保存态：定格暗文字，不可再点（与主胶囊 is-done 同语义） */
-.keep-entry-text.is-done {
-  cursor: default;
-  text-decoration: none;
 }
 
 /* 面板壳：grid-rows 0fr→1fr 高度展开（Chrome 107+）。

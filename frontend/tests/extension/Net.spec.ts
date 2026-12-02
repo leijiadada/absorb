@@ -312,6 +312,19 @@ describe('callAgent — payload 构造', () => {
     expect(body.context).toEqual({ text: '', paragraph: '', pageContext: '', url: 'http://p', pageMd: '页面正文', contentStatus: 'full' })
     expect(body.page).toEqual(page)
   })
+
+  // F8：payload images 增 id/source/alt——后端 G2 按 [[absorb-image:id]] 关联产出有序 ContentParts
+  it('图片 payload 携带 id/source/alt 与尺寸，占位符原样保留', async () => {
+    stubChromePort(8901)
+    const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const images = [{ id: 'img-1', source: 'clipboard', alt: '架构图', dataUrl: 'data:image/jpeg;base64,X', mime: 'image/jpeg', w: 100, h: 50 }]
+    await callAgent('看[[absorb-image:img-1]]这张图', [], 's2', vi.fn(), vi.fn(), undefined, undefined, null, images)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.images).toEqual([images[0]]) // 全字段透传：id/source/alt/dataUrl/mime/w/h
+    expect(body.question).toContain('[[absorb-image:img-1]]') // 图片占位符不做替换（替换仅针对划词 [[n]]）
+  })
 })
 
 // ---------- callAgentAnswer（ask_user 续答，官方 HITL） ----------

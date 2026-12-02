@@ -57,24 +57,6 @@ func (ss *sqliteStore) UpsertDocument(ctx context.Context, app, user, url, title
 	return scanDocument(row)
 }
 
-// UpdateDocumentSummary 覆盖写阅读摘要三列（设计文档层次A：AI 产物整体替换），
-// 刷新 updated_at。幂等判断（summary_event_id 比对）由服务层在写前完成。
-func (ss *sqliteStore) UpdateDocumentSummary(ctx context.Context, app, user, docID, summaryText, sessionID, eventID string) error {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	res, err := ss.db.ExecContext(ctx,
-		`UPDATE documents SET summary_text=?, summary_session_id=?, summary_event_id=?, updated_at=?
-		 WHERE app_name=? AND user_id=? AND id=?`,
-		summaryText, sessionID, eventID, time.Now().Unix(), app, user, docID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("documents: row not found")
-	}
-	return nil
-}
-
 // SaveDocumentContent 覆盖写文档提取正文（document_contents，PDF 解读 PR2）：
 // 同 (app,user,url) 重新准备即整体刷新。FetchedAt 由调用方传入（获取事实时刻），
 // updated_at 由本层填充。

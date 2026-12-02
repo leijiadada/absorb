@@ -173,9 +173,10 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   };
   // 当前浏览页（getActivePage 已过滤非 http(s)，采集失败为 null 静默降级）
   if (page && page.url) payload.page = page;
-  // 图片附件：随请求发送（后端 v2 接入 images 字段；数据已在侧栏压缩为 dataURL）
+  // 图片附件：随请求发送（后端按 images[].id 关联 question 中的 [[absorb-image:id]]
+  // 占位符产出有序 ContentParts，F8；dataURL 侧栏已压至单张 ≤20MB）
   if (Array.isArray(images) && images.length) {
-    payload.images = images.map((m) => ({ dataUrl: m.dataUrl, mime: m.mime, w: m.w, h: m.h }));
+    payload.images = images.map((m) => ({ id: m.id, source: m.source, alt: m.alt, dataUrl: m.dataUrl, mime: m.mime, w: m.w, h: m.h }));
   }
   // 提交 payload 含用户问题与页面全文，仅 DEBUG 时打印（评估用）
   if (DEBUG) console.log('[Absorb] 提交 agent:', payload);
@@ -451,25 +452,4 @@ export async function prepareDocument(url, title, externalSignal) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-// 保存阅读摘要（POST /api/reading-summary，M2.5 层次A）：回答全文直接落到
-// URL 文档锚点，幂等（同回答重复提交 created=false）。返回 {created, documentId}。
-// 轻操作路径：不弹面板，调用方以按钮 morph + toast 反馈结果。
-export async function saveReadingSummary(payload) {
-  const base = await desktopBase();
-  if (!base) throw new Error(t('errors.desktopNotReady'));
-  const resp = await fetchWithRetry(base + '/api/reading-summary', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  if (!resp.ok) {
-    let msg = '';
-    try { msg = (await resp.json())?.message || ''; } catch { /* body 非 JSON，用通用文案 */ }
-    const err = new Error(msg || t('knowledge.summarySaveFailed'));
-    err.status = resp.status;
-    throw err;
-  }
-  return await resp.json();
 }

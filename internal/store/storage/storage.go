@@ -92,11 +92,9 @@ type Storage interface {
 	SetDefaultModelID(ctx context.Context, app, id string) error
 	ClearDefaultModelID(ctx context.Context, app string) error
 
-	// 文档聚合（M2.5）：按 URL 锚定原始资料，承载来源回链与阅读摘要。
-	// UpsertDocument 同 (app,user,url) 命中即回读既有行（title 变化时刷新）；
-	// UpdateDocumentSummary 覆盖写 summary_* 三列并刷新 updated_at。
+	// 文档聚合（M2.5）：按 URL 锚定原始资料，承载来源回链。
+	// UpsertDocument 同 (app,user,url) 命中即回读既有行（title 变化时刷新）。
 	UpsertDocument(ctx context.Context, app, user, url, title string) (*Document, error)
-	UpdateDocumentSummary(ctx context.Context, app, user, docID, summaryText, sessionID, eventID string) error
 
 	// 文档提取正文缓存（PDF 解读 PR2）：SaveDocumentContent 按 (app,user,url)
 	// 幂等覆盖写（重新读取即刷新）；LoadDocumentContent 查无返回 (nil, nil)。

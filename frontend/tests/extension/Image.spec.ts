@@ -30,3 +30,31 @@ describe('COMPRESS_PRESET — 压缩分流预设（方案 C）', () => {
     expect(COMPRESS_PRESET.upload).toEqual({ maxW: 1600, quality: 0.85 })
   })
 })
+
+// F6（design/multimodal-input-tasks.md）：页面图格式策略——仅 source=page 使用，
+// 截图/粘贴预设不动。processPageImage 依赖 canvas 绘制（jsdom 不可执行），
+// 行为由 e2e/手动验收覆盖，此处锁定格式分流映射防漂移。
+describe('pickPageFormat — 页面图格式分流（F6）', () => {
+  let pickPageFormat: (mime: string) => { mime: string; quality?: number } | null
+  beforeAll(async () => {
+    ;({ pickPageFormat } = await import('../../../extension/sidepanel/js/image.js'))
+  })
+
+  it('PNG/WebP 原格式直传（quality 空，架构图小字不糊）', () => {
+    expect(pickPageFormat('image/png')).toEqual({ mime: 'image/png', quality: undefined })
+    expect(pickPageFormat('image/webp')).toEqual({ mime: 'image/webp', quality: undefined })
+  })
+
+  it('JPEG q0.85 控体积', () => {
+    expect(pickPageFormat('image/jpeg')).toEqual({ mime: 'image/jpeg', quality: 0.85 })
+  })
+
+  it('GIF 取首帧转 PNG', () => {
+    expect(pickPageFormat('image/gif')).toEqual({ mime: 'image/png', quality: undefined })
+  })
+
+  it('SVG 及未知格式不发模型', () => {
+    expect(pickPageFormat('image/svg+xml')).toBeNull()
+    expect(pickPageFormat('image/bmp')).toBeNull()
+  })
+})

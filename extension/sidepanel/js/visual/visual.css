@@ -356,6 +356,89 @@
   font-family: inherit;
 }
 
+/* ---------- diagram class 契约（模型只写角色，不写颜色） ----------
+   节点写 class="c-neutral|c-brand|c-warn"，文字写 class="t|th|ts"，连线写 class="arr"。
+   色板由本文件统一注入：class 写错只会退化成中性灰（安全降级），
+   模型接触不到色值，从根上消灭写死色值与 token 名写错两类事故。
+   fill/stroke 属性形态（var(--av-diagram-*)）仍兼容，作为逃生舱。 */
+.absorb-visual .av-diagram .t {
+  fill: var(--av-diagram-text);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.absorb-visual .av-diagram .th {
+  fill: var(--av-diagram-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.absorb-visual .av-diagram .ts {
+  fill: var(--av-diagram-text-2);
+  font-size: 12px;
+}
+
+.absorb-visual .av-diagram .arr {
+  fill: none;
+  stroke: var(--av-diagram-edge);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 箭头 marker 路径的填充（.arr 是描边语义，marker 需要填充语义） */
+.absorb-visual .av-diagram .arr-head {
+  fill: var(--av-diagram-edge);
+  stroke: none;
+}
+
+.absorb-visual .av-diagram rect.c-neutral,
+.absorb-visual .av-diagram g.c-neutral > rect,
+.absorb-visual .av-diagram ellipse.c-neutral,
+.absorb-visual .av-diagram g.c-neutral > ellipse {
+  fill: var(--av-diagram-node);
+  stroke: var(--av-diagram-node-stroke);
+}
+
+/* 焦点：主路径/选中/推荐——accent 即面板的"brand"角色 */
+.absorb-visual .av-diagram rect.c-brand,
+.absorb-visual .av-diagram g.c-brand > rect,
+.absorb-visual .av-diagram ellipse.c-brand,
+.absorb-visual .av-diagram g.c-brand > ellipse {
+  fill: var(--av-diagram-accent-soft);
+  stroke: var(--av-diagram-accent);
+}
+
+.absorb-visual .av-diagram .c-brand > .th,
+.absorb-visual .av-diagram .c-brand > .t {
+  fill: var(--av-diagram-text);
+}
+
+.absorb-visual .av-diagram .c-brand > .ts {
+  fill: var(--av-diagram-accent);
+}
+
+/* 显式状态/风险才允许 warn；路径与 marker 用 .arr/.arr-head 语义色 */
+.absorb-visual .av-diagram rect.c-warn,
+.absorb-visual .av-diagram g.c-warn > rect {
+  fill: none;
+  stroke: var(--av-diagram-warn);
+}
+
+.absorb-visual .av-diagram .c-warn > .th,
+.absorb-visual .av-diagram .c-warn > .t {
+  fill: var(--av-diagram-text);
+}
+
+.absorb-visual .av-diagram .c-warn > .ts {
+  fill: var(--av-diagram-warn);
+}
+
+.absorb-visual .av-diagram path.c-warn {
+  fill: none;
+  stroke: var(--av-diagram-warn);
+}
+
 /* ---------- 入场动画（状态澄清，非装饰） ----------
    纪律：仅 transform/opacity；时长 ≤220ms；整段包进 prefers-reduced-motion:
    no-preference；面板逐卡 stagger 对齐"一次回答多张卡逐个流入"的叙事节奏。

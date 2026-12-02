@@ -35,8 +35,7 @@ func NewHTTP(svc *Service, app, user string) *HTTP {
 // 方法不符由 ServeMux 自动 405 带 Allow 头，处理器内不再手工校验 req.Method）。
 func (h *HTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/knowledge", h.create)
-	mux.HandleFunc("POST /api/knowledge/draft", h.draft)       // M2：保存面板预填草稿（字面段，不与 {id} 冲突）
-	mux.HandleFunc("POST /api/reading-summary", h.saveSummary) // M2.5：保存阅读摘要（层次A，不建知识）
+	mux.HandleFunc("POST /api/knowledge/draft", h.draft) // M2：保存面板预填草稿（字面段，不与 {id} 冲突）
 	mux.HandleFunc("GET /api/knowledge", h.list)
 	mux.HandleFunc("GET /api/knowledge/events", h.events) // 字面段优先于 {id}，不冲突
 	mux.HandleFunc("GET /api/knowledge/{id}", h.get)
@@ -47,7 +46,6 @@ func (h *HTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /api/knowledge", corsPreflight)
 	mux.HandleFunc("OPTIONS /api/knowledge/draft", corsPreflight)
 	mux.HandleFunc("OPTIONS /api/knowledge/{id}", corsPreflight)
-	mux.HandleFunc("OPTIONS /api/reading-summary", corsPreflight)
 }
 
 // corsPreflight 知识端点跨域预检：方法集覆盖本组全部动词（区别于 bridge.CorsPreflight 的 POST-only）。
@@ -103,41 +101,6 @@ func (h *HTTP) create(w http.ResponseWriter, req *http.Request) {
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, map[string]any{"created": created, "item": item})
-}
-
-// saveSummary POST /api/reading-summary：保存阅读摘要（M2.5 层次A）。
-// 轻操作：不弹编辑面板，前端从回答事件携带全文直接保存；幂等（同一回答
-// 重复提交 created=false）。保存摘要永不创建 Knowledge Item——总结与吸收
-// 是两类行为（设计文档 §一）。
-func (h *HTTP) saveSummary(w http.ResponseWriter, req *http.Request) {
-	setCORS(w)
-	var body struct {
-		SessionID   string `json:"sessionId"`
-		RequestID   string `json:"requestId"`
-		URL         string `json:"url"`
-		Title       string `json:"title"`
-		SummaryText string `json:"summaryText"`
-	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求体解析失败: "+err.Error())
-		return
-	}
-	doc, created, err := h.svc.SaveReadingSummary(req.Context(), h.app, h.user, SaveSummaryInput{
-		SessionID:   body.SessionID,
-		RequestID:   body.RequestID,
-		URL:         body.URL,
-		Title:       body.Title,
-		SummaryText: body.SummaryText,
-	})
-	if err != nil {
-		writeServiceErr(w, err)
-		return
-	}
-	status := http.StatusOK
-	if created {
-		status = http.StatusCreated
-	}
-	writeJSON(w, status, map[string]any{"created": created, "documentId": doc.ID})
 }
 
 // list GET /api/knowledge?status=：知识列表（空=全部，非法值 400）。

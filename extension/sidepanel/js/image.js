@@ -1,9 +1,9 @@
 // Absorb 阅读助手 - 图片交互层
-// 职责：来源菜单、区域/元素/视口截图、上传、粘贴、附件 chip 渲染与序列化。
+// 职责：来源菜单、区域/元素/视口截图、上传与粘贴管线、附件 chip 渲染与序列化。
 // 不涉及后端：图片仅随 /api/ask 的 payload.images 发送，不写入 chrome.storage。
 import { els, placeCaretAtEnd, showToast, updateAskBtn } from './render.js';
 import { t } from './i18n.js';
-import { composerImages, hasVisionModel } from './state.js';
+import { composerAssets, hasVisionModel } from './state.js';
 
 // ---------- 图标（Lucide 风格内联 SVG，跟随 currentColor，禁止 emoji） ----------
 const ICON = {
@@ -208,8 +208,8 @@ export const COMPRESS_PRESET = {
   upload:   { maxW: 1600, quality: 0.85 },
 };
 
-// 等比缩到 maxW 以内，转 JPEG 控制体积
-function compressImage(dataUrl, maxW, quality) {
+// 等比缩到 maxW 以内，按指定格式编码（默认 JPEG 控体积；页面图策略传原格式）
+function compressImage(dataUrl, maxW, quality, outMime = 'image/jpeg') {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -218,11 +218,32 @@ function compressImage(dataUrl, maxW, quality) {
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       c.getContext('2d').drawImage(img, 0, 0, w, h);
-      resolve({ dataUrl: c.toDataURL('image/jpeg', quality), w: c.width, h: c.height, mime: 'image/jpeg' });
+      resolve({ dataUrl: c.toDataURL(outMime, quality), w: c.width, h: c.height, mime: outMime });
     };
     img.onerror = reject;
     img.src = dataUrl;
   });
+}
+
+// ---------- 页面图格式策略（F6，仅 source=page 使用，W 系列网页图预选复用） ----------
+// 截图/粘贴预设不动（COMPRESS_PRESET，Image.spec.ts 基线）。架构图/流程图多为
+// PNG，强转 JPEG 会糊掉小字——原格式优先；JPEG 0.85 控体积；GIF 只取首帧转 PNG；
+// SVG 是矢量描述，视觉模型读不了位图，直接不发。
+export function pickPageFormat(mime) {
+  if (mime === 'image/png' || mime === 'image/webp') return { mime, quality: undefined };
+  if (mime === 'image/jpeg') return { mime: 'image/jpeg', quality: 0.85 };
+  if (mime === 'image/gif') return { mime: 'image/png', quality: undefined };
+  return null;
+}
+
+// 页面图尺寸上限：与 upload 同档（尊重原图，仅超宽缩到 1600），不用截图档
+const PAGE_IMAGE_MAX_W = 1600;
+
+// 页面图处理入口：svg/未知格式返回 null（调用方跳过该图），其余返回压缩结果
+export async function processPageImage(dataUrl, mime) {
+  const fmt = pickPageFormat(mime);
+  if (!fmt) return null;
+  return compressImage(dataUrl, PAGE_IMAGE_MAX_W, fmt.quality, fmt.mime);
 }
 
 function fileToDataUrl(file) {
@@ -235,6 +256,12 @@ function fileToDataUrl(file) {
 }
 
 function genId() { return 'img-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+// 资产 ID 预分配（clipboard/index.js 粘贴管线用）：正文内联引用节点需要先于
+// 资产压缩入库拿到 id，addComposerAsset 以 partial.id 落库保持一致
+export function genAssetId() {
+  return genId();
+}
 
 // ---------- 图片大图预览（点击缩略图弹出，单例，Esc / 点空白 / ✕ 关闭） ----------
 let _imgPreview = null;
@@ -270,12 +297,15 @@ function openImagePreview(dataUrl, w, h) {
 export function renderAttachments() {
   const box = els.attachments;
   box.innerHTML = '';
-  if (composerImages.length === 0) { box.hidden = true; return; }
+  // 内联资产（图文混排时已以 chip 落在正文原位）不在附件区重复展示；
+  // 仅"单独图片"（纯图粘贴/截图/上传）出现在图片栏
+  const chips = composerAssets.filter((a) => !a.inline);
+  if (chips.length === 0) { box.hidden = true; return; }
   box.hidden = false;
-  for (const img of composerImages) {
+  for (const img of chips) {
     const chip = document.createElement('span');
     chip.className = 'image-chip';
-    chip.dataset.iid = img.iid;
+    chip.dataset.iid = img.id;
 
     const thumb = document.createElement('img');
     thumb.className = 'thumb';
@@ -298,16 +328,30 @@ export function renderAttachments() {
   }
 }
 
-async function addImage(img) {
-  // 方案 D：同步生成 192px 缩略（compressImage 小图不放大），随消息持久化供历史
-  // 气泡预览——原图仍不写 storage（发送后即弃），仅缩略 dataURL 进 chrome.storage
+// ComposerAsset 唯一新增入口（8.md §2.4）：截图/上传/粘贴/网页图全部经此入库。
+// partial: { source, dataUrl, mime, w, h, alt?, sourceUrl? }；id 与缩略图在此统一生成。
+// 方案 D：同步生成 192px 缩略（compressImage 小图不放大）随消息持久化供历史气泡预览
+// ——原图不写 storage（发送后即弃），仅缩略 dataURL 进 chrome.storage。
+async function addComposerAsset(partial) {
   let thumb;
   try {
-    thumb = (await compressImage(img.dataUrl, 192, 0.7)).dataUrl;
+    thumb = (await compressImage(partial.dataUrl, 192, 0.7)).dataUrl;
   } catch (e) {
     console.error('[Absorb] 缩略图生成失败（历史预览将降级为图标）:', e);
   }
-  composerImages.push({ iid: genId(), dataUrl: img.dataUrl, mime: img.mime, w: img.w, h: img.h, thumb });
+  composerAssets.push({
+    id: partial.id || genId(),
+    type: 'image',
+    source: partial.source || 'upload',
+    dataUrl: partial.dataUrl,
+    mime: partial.mime,
+    w: partial.w,
+    h: partial.h,
+    alt: partial.alt || '',
+    sourceUrl: partial.sourceUrl || null,
+    inline: partial.inline || false,
+    thumb,
+  });
   renderAttachments();
   updateAskBtn();
   // 截图/上传完成后把焦点归还输入框并置光标到末尾：来源菜单与页面裁切层会夺走焦点，
@@ -315,13 +359,17 @@ async function addImage(img) {
   placeCaretAtEnd(els.questionInput);
 }
 
-function removeImage(iid) {
-  const i = composerImages.findIndex((m) => m.iid === iid);
-  if (i >= 0) {
-    composerImages.splice(i, 1);
-    renderAttachments();
-    updateAskBtn();
-  }
+// ComposerAsset 唯一移除入口：附件删除与正文内联引用删除都走这里。
+// 双向同步（F5）：预览区删图 → 正文内联引用一并移除，杜绝"引用在请求无"
+export function removeComposerAsset(id) {
+  const i = composerAssets.findIndex((m) => m.id === id);
+  if (i < 0) return;
+  composerAssets.splice(i, 1);
+  els.questionInput
+    .querySelectorAll(`.composer-image-ref[data-image-id="${id}"]`)
+    .forEach((n) => n.remove());
+  renderAttachments();
+  updateAskBtn();
 }
 
 function setImageBtnBusy(busy) {
@@ -368,7 +416,7 @@ async function regionCapture(mode) {
       setImageBtnBusy(true);
       const { maxW, quality } = COMPRESS_PRESET.viewport;
       const comp = await compressImage(url, maxW, quality);
-      await addImage(comp);
+      await addComposerAsset({ ...comp, source: 'screenshot' });
       return;
     }
     // 区域/元素：标记进行中（供后续互斥取消），再整屏截图（裁切层尚未注入，不会出现在截图中），最后注入裁切层取 rect
@@ -387,7 +435,7 @@ async function regionCapture(mode) {
     const cropped = await cropImage(full, rect);
     const { maxW, quality } = COMPRESS_PRESET.crop;
     const comp = await compressImage(cropped, maxW, quality);
-    await addImage(comp);
+    await addComposerAsset({ ...comp, source: 'screenshot' });
   } catch (e) {
     console.error('[Absorb] 截图失败:', e);
     const unsupported = e && (e.message || '').toLowerCase().includes('platform');
@@ -408,12 +456,51 @@ async function handleUpload(file) {
     const dataUrl = await fileToDataUrl(file);
     const { maxW, quality } = COMPRESS_PRESET.upload;
     const comp = await compressImage(dataUrl, maxW, quality);
-    await addImage(comp);
+    await addComposerAsset({ ...comp, source: 'upload' });
   } catch (e) {
     console.error('[Absorb] 上传图片失败:', e);
     showToast({ text: t('errors.screenshotFailed'), variant: 'warn' });
   } finally {
     setImageBtnBusy(false);
+  }
+}
+
+// 远程图片下载：扩展页 fetch 受 host_permissions <all_urls> 豁免 CORS，
+// 网页选区复制（图片是 URL 引用无 File）由此获得图片字节
+function fetchAsDataUrl(url) {
+  return fetch(url).then(async (resp) => {
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
+  });
+}
+
+// 粘贴图片入口（clipboard/index.js 统一分发）：先取消进行中的截图再逐张走压缩管线。
+// items: [{ id?, dataUrl?, url?, file?, alt? }]——id 为正文引用节点已预分配的资产 ID；
+// data: 直接解码、url 远程下载、File 走 FileReader，alt 来自 HTML 图属性
+export async function addPastedImages(items) {
+  await cancelActiveCapture();
+  for (const item of items) {
+    try {
+      const raw = item.dataUrl || (item.url ? await fetchAsDataUrl(item.url) : await fileToDataUrl(item.file));
+      const { maxW, quality } = COMPRESS_PRESET.upload;
+      const comp = await compressImage(raw, maxW, quality);
+      await addComposerAsset({ ...comp, source: 'clipboard', id: item.id, alt: item.alt || '', sourceUrl: item.url || null, inline: item.inline || false });
+    } catch (e) {
+      console.error('[Absorb] 粘贴图片入库失败:', e);
+      // 引用节点已插入正文：入库失败必须同步移除，杜绝"引用在请求无"
+      if (item.id) {
+        els.questionInput
+          .querySelectorAll(`.composer-image-ref[data-image-id="${item.id}"]`)
+          .forEach((n) => n.remove());
+      }
+      showToast({ text: t('errors.screenshotFailed'), variant: 'warn' });
+    }
   }
 }
 
@@ -485,6 +572,47 @@ function onDocClick(e) {
   if (_menuEl && !_menuEl.contains(e.target) && e.target !== els.imageBtn) closeMenu();
 }
 
+// ---------- 内联引用悬浮操作条（F5b） ----------
+// 单例 fixed 工具条挂 body：#questionInput 有 overflow 裁剪，absolute 工具条会被
+// 吞掉（chip 靠近首行时），fixed 定位逃逸裁剪。仅远程下载图有 sourceUrl。
+let _refBar = null;
+let _refBarTimer = 0;
+
+function closeRefBar() {
+  clearTimeout(_refBarTimer);
+  if (_refBar) { _refBar.remove(); _refBar = null; }
+}
+
+function closeRefBarSoon() {
+  clearTimeout(_refBarTimer);
+  _refBarTimer = setTimeout(closeRefBar, 200);
+}
+
+function openRefBar(ref) {
+  closeRefBar();
+  const url = ref.dataset.sourceUrl;
+  if (!url) return;
+  const bar = document.createElement('div');
+  bar.className = 'ref-toolbar';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'ref-open';
+  btn.textContent = t('ui.refOpenLink');
+  btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    chrome.tabs.create({ url });
+    closeRefBar();
+  });
+  bar.addEventListener('mouseenter', () => clearTimeout(_refBarTimer));
+  bar.addEventListener('mouseleave', closeRefBarSoon);
+  bar.append(btn);
+  document.body.appendChild(bar);
+  const r = ref.getBoundingClientRect();
+  bar.style.left = Math.max(8, r.left) + 'px';
+  bar.style.top = Math.max(4, r.top - bar.offsetHeight - 4) + 'px';
+  _refBar = bar;
+}
+
 // ---------- 初始化 ----------
 // 视觉软闸：按 hasVisionModel() 重算图片按钮可用态。可多次调用——启动时按
 // settings 缓存初判，/api/capabilities 下发后刷新（见 main.js init 与 state.refreshCapabilities）。
@@ -513,26 +641,51 @@ export function initImageUI() {
   // 附件删除（事件委托）
   els.attachments.addEventListener('click', (e) => {
     const x = e.target.closest('.img-x');
-    if (x) removeImage(x.closest('.image-chip').dataset.iid);
+    if (x) removeComposerAsset(x.closest('.image-chip').dataset.iid);
   });
 
-  // 全局粘贴图片（capture 阶段优先于输入框的纯文本粘贴处理）
-  document.addEventListener('paste', async (e) => {
-    const items = e.clipboardData && e.clipboardData.items;
-    if (!items) return;
-    for (const it of items) {
-      if (it.type && it.type.startsWith('image/')) {
-        const file = it.getAsFile();
-        if (file) {
-          e.preventDefault();
-          e.stopPropagation();
-          await cancelActiveCapture(); // 粘贴图片前先取消进行中的截图
-          handleUpload(file);
+  // 内联引用 chip 的 × 删除（事件委托）：点 × 不会原生移除节点（contenteditable=false
+  // 内的 span 无默认行为），显式走 removeComposerAsset 双向同步（Backspace 整块删除
+  // 才由下方 MutationObserver 兜底）
+  els.questionInput.addEventListener('click', (e) => {
+    const x = e.target.closest('.ref-x');
+    if (!x) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ref = x.closest('.composer-image-ref');
+    if (ref && ref.dataset.imageId) removeComposerAsset(ref.dataset.imageId);
+  });
+
+  // 内联引用悬浮操作条（F5b）：hover 到有 sourceUrl 的引用 chip 展示"打开链接"，
+  // 移开延时关闭（从 chip 移向工具条的间隙不闪断）
+  els.questionInput.addEventListener('mouseover', (e) => {
+    const ref = e.target.closest('.composer-image-ref');
+    if (ref && ref.dataset.sourceUrl) {
+      clearTimeout(_refBarTimer);
+      openRefBar(ref);
+    } else if (!_refBar || !_refBar.contains(e.target)) {
+      closeRefBarSoon();
+    }
+  });
+  els.questionInput.addEventListener('mouseleave', closeRefBarSoon);
+
+  // 输入框删除同步（F5 反向）：Backspace/× 删除内联引用节点是 contenteditable=false
+  // 整块删除，浏览器原生无事件 → MutationObserver 感知后删除对应资产。
+  // 资产已不在（预览区删除触发的引用清理回流到这里）时跳过，避免往复循环
+  new MutationObserver((muts) => {
+    for (const m of muts) {
+      for (const n of m.removedNodes) {
+        if (n.nodeType !== 1) continue;
+        const refs = n.classList.contains('composer-image-ref')
+          ? [n]
+          : [...n.querySelectorAll('.composer-image-ref')];
+        for (const ref of refs) {
+          const id = ref.dataset.imageId;
+          if (id && composerAssets.some((a) => a.id === id)) removeComposerAsset(id);
         }
-        return;
       }
     }
-  }, true);
+  }).observe(els.questionInput, { childList: true, subtree: true });
 
   renderAttachments();
 }

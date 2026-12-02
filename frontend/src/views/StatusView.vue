@@ -283,7 +283,7 @@ async function gotoExtensions() {
               <div>
                 <div class="text-sm font-medium">拖拽安装</div>
                 <div class="mt-0.5 text-xs text-muted">
-                  点击「打开浏览器」，在地址栏粘贴进入扩展管理页（Chrome 地址为 chrome://extensions），再将「absorb-extension」文件夹拖入页面即可自动安装。
+                  点击「打开浏览器」，在地址栏粘贴以下地址 edge://extensions，再将「absorb-extension」文件夹拖入页面即可自动安装。
                 </div>
                 <button
                   class="mt-1.5 inline-flex items-center gap-1 rounded border border-brd px-1.5 py-0.5 font-mono text-xs text-muted hover:text-txt1"

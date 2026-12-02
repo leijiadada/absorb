@@ -145,10 +145,18 @@ async function openFig(src) {
   openBlobTab(new Blob([xml], { type: 'image/svg+xml' }), 'image/svg+xml');
 }
 
-// openBlobTab：blob URL 开新标签。延迟释放——标签加载时机不可知，过早 revoke 会白屏；
-// 60s 足够加载完成且内存占用可忽略。
+// openBlobTab：blob URL 开新标签。data: URL 顶层导航被 Chrome 禁止，位图先转 PNG blob；
+// SVG 以矢量原样打开（可继续缩放查看细节）。blob URL 由本扩展页面创建，tabs.create 可导航。
+// 回收跟随标签关闭（onRemoved 精确 revoke）：固定延时 revoke 会在标签页被 Chrome
+// discard 后自动 reload 时命中已失效 URL，得到白屏错误页。
 function openBlobTab(blob) {
   const url = URL.createObjectURL(blob);
-  chrome.tabs.create({ url });
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  chrome.tabs.create({ url }, (tab) => {
+    const onRemoved = (closedId) => {
+      if (closedId !== tab.id) return;
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      URL.revokeObjectURL(url);
+    };
+    chrome.tabs.onRemoved.addListener(onRemoved);
+  });
 }

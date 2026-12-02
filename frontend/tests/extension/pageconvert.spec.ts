@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url)
 const here = dirname(fileURLToPath(import.meta.url))
 const pc = require('../../../extension/pageconvert.js') as {
   extractPageText: (html: string) => string
+  extractPageContent: (html: string, baseURL?: string) => { markdown: string; images: Array<Record<string, unknown>> }
   countHeadings: (text: string) => number
 }
 const DEFDUDDLE_SRC = readFileSync(join(here, '../../../extension/sidepanel/vendor/defuddle.min.js'), 'utf8')
@@ -239,4 +240,123 @@ describe('pageconvert — page-corpus 语料回归', () => {
       }
     })
   }
+})
+
+// W1（design/multimodal-input-tasks.md）：图片 Manifest 与占位行同源产出（C4）。
+// golden 快照断言 markdown 语义零变化；本组锁定 Manifest 与占位行的一一对应关系。
+describe('pageconvert.extractPageContent — 图片 Manifest 同源（W1）', () => {
+  const wrap = (body: string) => `<html><body>${body}</body></html>`
+  const IMG_RE = /!\[([^\]]*)\]\(([^)]+)\)/g
+
+  const placeholders = (md: string) => {
+    const out: Array<{ label: string; src: string }> = []
+    let m: RegExpExecArray | null
+    while ((m = IMG_RE.exec(md)) !== null) out.push({ label: m[1], src: m[2] })
+    return out
+  }
+
+  it('占位行与 Manifest 一一对应：数量、顺序、alt 一致', () => {
+    const r = pc.extractPageContent(wrap(
+      '<p>前文</p><img src="https://x.com/a.png" alt="架构图">' +
+      '<img src="https://x.com/b.png" alt="流程图">'))
+    const ph = placeholders(r.markdown)
+    expect(ph).toHaveLength(2)
+    expect(r.images).toHaveLength(2)
+    expect(r.images.map((i) => i.alt)).toEqual(['架构图', '流程图'])
+    expect(r.images.map((i) => i.src)).toEqual(['https://x.com/a.png', 'https://x.com/b.png'])
+    expect(r.images.map((i) => i.id)).toEqual(['page-img-1', 'page-img-2'])
+    expect(r.images.map((i) => i.order)).toEqual([1, 2])
+  })
+
+  it('过滤口径一致：装饰图与 data-uri 既无占位也无 Manifest', () => {
+    const r = pc.extractPageContent(wrap(
+      '<img src="https://x.com/logo.png">' +
+      '<img src="data:image/png;base64,AAA" alt="内嵌">' +
+      '<img src="https://x.com/real.png" alt="正文图">'))
+    expect(r.images).toHaveLength(1)
+    expect(r.images[0].alt).toBe('正文图')
+    expect(placeholders(r.markdown)).toHaveLength(1)
+  })
+
+  it('20 行上限同步：第 21 张起既无占位也不进 Manifest', () => {
+    const imgs = Array.from({ length: 25 }, (_, i) => `<img src="https://x.com/${i}.png" alt="图${i}">`).join('')
+    const r = pc.extractPageContent(wrap(imgs))
+    expect(placeholders(r.markdown)).toHaveLength(20)
+    expect(r.images).toHaveLength(20)
+    expect(r.markdown).toContain('（另省略 5 张图）')
+  })
+
+  it('占位 URL 截断不影响 Manifest：完整 URL 保留（修复截断 URL 被拿去下载）', () => {
+    const long = 'https://x.com/img/' + 'a'.repeat(400) + '.png'
+    const r = pc.extractPageContent(wrap(`<img src="${long}" alt="长图">`))
+    expect(r.images[0].src).toBe(long)
+    expect((r.images[0].src as string).length).toBeGreaterThan(300)
+    expect(r.markdown).toContain('…') // 占位仍按 IMG_SRC_MAX 截断
+  })
+
+  it('baseURL：相对 src 转绝对写入 Manifest，markdown 占位保留原样', () => {
+    const r = pc.extractPageContent(wrap('<img src="/img/a.png" alt="相对图">'), 'https://page.local/dir/')
+    expect(r.images[0].src).toBe('https://page.local/img/a.png')
+    expect(r.markdown).toContain('![相对图](/img/a.png)')
+  })
+
+  it('figure/figcaption 标记：位于 figure 中且有说明文字时置真', () => {
+    const r = pc.extractPageContent(wrap(
+      '<figure><img src="https://x.com/1.png" alt="甲"><figcaption>说明甲</figcaption></figure>' +
+      '<figure><img src="https://x.com/2.png" alt="乙"></figure>' +
+      '<img src="https://x.com/3.png" alt="丙">'))
+    expect(r.images.map((i) => i.figure)).toEqual([true, true, false])
+    expect(r.images.map((i) => i.figcaption)).toEqual([true, false, false])
+  })
+
+  it('width/height 属性透传 Manifest（评分大图判定用）', () => {
+    const r = pc.extractPageContent(wrap('<img src="https://x.com/a.png" alt="大图" width="1200" height="800">'))
+    expect(r.images[0].width).toBe(1200)
+    expect(r.images[0].height).toBe(800)
+  })
+
+  it('空输入返回空 markdown 与空 Manifest；markdown 语义零变化（同 extractPageText）', () => {
+    expect(pc.extractPageContent('')).toEqual({ markdown: '', images: [] })
+    const html = wrap('<h1>标题</h1><p>正文</p><img src="https://x.com/a.png" alt="图">')
+    expect(pc.extractPageContent(html).markdown).toBe(pc.extractPageText(html))
+  })
+})
+
+// W2：确定性评分（8.md §3.3 表）——figure+3/figcaption+3/alt+2/大图+2/段落间+1/装饰词-4
+describe('pageconvert.extractPageContent — 确定性评分（W2）', () => {
+  const wrap = (body: string) => `<html><body>${body}</body></html>`
+  const scoreOf = (html: string, alt: string) => {
+    const r = pc.extractPageContent(wrap(html))
+    const img = r.images.find((i) => i.alt === alt)
+    expect(img).toBeDefined()
+    return img!.score as number
+  }
+
+  it('figure+figcaption+大图+alt 满配高分', () => {
+    const s = scoreOf(wrap(
+      '<figure><img src="https://x.com/1.png" alt="架构图" width="1200" height="800">' +
+      '<figcaption>系统架构</figcaption></figure>'), '架构图')
+    expect(s).toBe(10) // 3+3+2+2
+  })
+
+  it('裸图仅 alt 加分，段落间 +1（正文之后出现）', () => {
+    const s = scoreOf(wrap('<p>正文文字</p><img src="https://x.com/2.png" alt="插图">'), '插图')
+    expect(s).toBe(3) // alt 2 + betweenParagraphs 1
+  })
+
+  it('页头图（正文之前出现）无段落间加分', () => {
+    const s = scoreOf(wrap('<img src="https://x.com/header.png" alt="头图"><p>正文</p>'), '头图')
+    expect(s).toBe(2) // 仅 alt 2
+  })
+
+  it('装饰词命中 -4：banner URL 强扣', () => {
+    const s = scoreOf(wrap('<p>正文</p><img src="https://x.com/images/banner_top.png" alt="横幅">'), '横幅')
+    expect(s).toBe(-1) // alt 2 + between 1 - 4
+  })
+
+  it('评分确定性：同输入两次结果一致', () => {
+    const html = wrap('<figure><img src="https://x.com/a.png" alt="图A" width="900" height="600"></figure><p>文字</p>')
+    expect(pc.extractPageContent(html).images[0].score)
+      .toBe(pc.extractPageContent(html).images[0].score)
+  })
 })

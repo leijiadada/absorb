@@ -2,7 +2,7 @@
 // 职责：提问提交、流式回答编排（思考块/token/断流重试）、划词积压处理、轮数软提示
 import {
   state, getStreaming, setStreaming, saveState,
-  currentSession, newSession, consumePendingQuotes, composerImages, clearComposerImages,
+  currentSession, newSession, consumePendingQuotes, composerAssets, clearComposerAssets,
   hasVisionModel, markImageUnsupported
 } from './state.js';
 import { callAgent, callAgentAnswer, cancelRun, classifyNetError } from './net.js';
@@ -115,11 +115,13 @@ export async function submitQuestion() {
     await _consumeInFlight;
   }
   const { text, refs } = serializeComposer();
-  // 图片附件（内存态，不进输入框序列化）：本轮回传，提交后清空
-  const images = composerImages.slice();
+  // 图片资产（内存态，不进输入框序列化）：本轮回传，提交后清空
+  const images = composerAssets.slice();
   // 无任何内容（无文本、无标签、无图片）→ 忽略。
   // 注意：不可因 text 为空就直接 return——只附图片（未输入文字）也必须能提交
-  const bodyText = String(text || '').replace(/\[\[\d+\]\]/g, '').trim();
+  // 空内容判定剥离两类占位符：[[n]] 划词引用与 [[absorb-image:id]] 图片引用
+  // （图片引用是否有效由 images 数组定，文本为空但仅附图片也必须能提交）
+  const bodyText = String(text || '').replace(/\[\[\d+\]\]/g, '').replace(/\[\[absorb-image:[^\]]*\]\]/g, '').trim();
   if (!bodyText && refs.length === 0 && images.length === 0) {
     console.log('[Absorb] submitQuestion: 内容为空，跳过');
     return;
@@ -145,7 +147,7 @@ export async function submitQuestion() {
   syncDraft(); // 提交后输入框已清，草稿同步清空
   updateAskBtn();
   // 清空图片附件（已拷贝进 images 随请求发送，不持久化）
-  clearComposerImages();
+  clearComposerAssets();
   renderAttachments();
   updateAskBtn();
   // 追问复用当前会话（保留 sessionId + 历史）；无当前会话才新建
@@ -164,9 +166,10 @@ async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images) {
   // M2 知识保存组装来源(url 是证据的一部分:保存时 sourceUrl 存真实页面地址)
   const ctxDisplay = refQuotes.map((q) => ({ text: q.text, url: q.url || '' }));
   // 图片存轻量尺寸 + 192px 缩略（持久化）+ 内存态原图 full（方案 D：当轮点击放大
-  // 用原图，saveState 序列化时剥离 full 不落 storage，重开面板后仅剩缩略）
+  // 用原图，saveState 序列化时剥离 full 不落 storage，重开面板后仅剩缩略）。
+  // id/alt/source（F7）：历史气泡按 id 行内还原缩略图（对齐正文 [[absorb-image:id]] 标记）
   const msgImages = (Array.isArray(images) && images.length)
-    ? images.map((m) => ({ w: m.w, h: m.h, thumb: m.thumb, full: m.dataUrl }))
+    ? images.map((m) => ({ id: m.id, alt: m.alt, source: m.source, w: m.w, h: m.h, thumb: m.thumb, full: m.dataUrl }))
     : undefined;
   s.messages.push({
     role: 'user', content: displayQ, ts: Date.now(),

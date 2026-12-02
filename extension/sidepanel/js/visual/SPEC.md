@@ -152,13 +152,12 @@ variant：`tip`（默认 `info`）｜`warn`。体内为 Markdown。
     <svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="arrow" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4" markerUnits="userSpaceOnUse">
-          <path d="M1 1L7 4L1 7z" fill="var(--av-diagram-edge)"/>
+          <path class="arr-head" d="M1 1L7 4L1 7z"/>
         </marker>
       </defs>
-      <rect x="40" y="40" width="160" height="56" rx="8"
-            fill="var(--av-diagram-node)" stroke="var(--av-diagram-node-stroke)"/>
-      <text x="60" y="72" font-size="13" fill="var(--av-diagram-text)">客户端</text>
-      <path d="M200 68 H 320" stroke="var(--av-diagram-edge)" fill="none" marker-end="url(#arrow)"/>
+      <rect class="c-neutral" x="40" y="40" width="160" height="56" rx="8"/>
+      <text class="t" x="60" y="72">客户端</text>
+      <path class="arr" d="M200 68 H 320" marker-end="url(#arrow)"/>
     </svg>
     ```
 
@@ -170,17 +169,20 @@ variant：`tip`（默认 `info`）｜`warn`。体内为 Markdown。
   errors；SVG 体原样透传，**解析器不理解、不校验 SVG 语法**。
 - 渲染层消毒（renderer.js `sanitizeDiagramSvg`，DOMPurify 3.4.14 实测校准）：
   - `USE_PROFILES svg + svgFilters` 白名单，`ADD_TAGS: ['use']`（use 不在 profile，
-    其 href 由后置规则限片段引用）；显式禁 `foreignObject` / `script` / `image` /
-    `iframe` / `embed` / `object` / `audio` / `video`（image 连 data: URI 一起禁，
-    模型只画形状不贴图）；
+    其 href 由后置规则限片段引用）；显式禁 `foreignObject` / `script` / `style` /
+    `image` / `iframe` / `embed` / `object` / `audio` / `video`（image 连 data: URI
+    一起禁，模型只画形状不贴图；禁 style 是 class 契约的守卫——模型内嵌 CSS 会覆盖
+    统一色板）；
   - 事件属性与 `javascript:` URI 由 DOMPurify 默认规则剥除；
   - 后置两条规则只作用于消毒产物：① `href`/`xlink:href` 仅放行片段引用（`#id`），
     剥除外链请求面（跟踪像素）；② `style` 与 paint 类属性（fill/stroke/clip-path/
     mask/filter/marker-*）里的 `url()` 仅放行片段引用——style 值不做 URI 校验，
     外链背景图可被拉取，其余一律换 `none`。
-- 主题接入：颜色一律写 `var(--av-diagram-*)` token（visual.css 定义：node /
-  node-stroke / edge / text / text-2 / accent / accent-soft / warn），图随深浅主题
-  自动换肤；加新色先加 token 再进 prompt，禁止在 SVG 里写死色值。
+- 主题接入：**class 契约优先**（2026-11-29）——节点 `class="c-neutral"`（焦点 `c-brand`、
+  显式状态 `c-warn`）、文字 `class="t|th|ts"`、连线 `class="arr"`、marker 路径
+  `class="arr-head"`，色板由 visual.css 的 `.av-diagram` 作用域统一注入；class 写错
+  自动退化中性灰（不会黑块），且模型接触不到色值。`fill/stroke="var(--av-diagram-*)"`
+  属性形态仍兼容作逃生舱。加新色先加 token 再进 class，禁止在 SVG 里写死色值。
 - 布局：`viewBox` 必写（推荐 `0 0 900 560`），CSS 按 viewBox 等比缩放（宽随容器、
   高按比例），窄面板不横向溢出；文字字体由 `.av-diagram text { font-family: inherit }`
   接住，模型不写 font-family。
@@ -196,8 +198,10 @@ variant：`tip`（默认 `info`）｜`warn`。体内为 Markdown。
 ### mermaid — 图表
 
 直接在容器内写 ```mermaid 代码块（只用 flowchart / sequenceDiagram /
-stateDiagram-v2 / classDiagram / erDiagram），由既有 Mermaid 管线渲染；
-语法非法时自动保留为代码块。语言名不是组件名（也不在 mermaid 名单）的围栏
+stateDiagram-v2 / classDiagram / erDiagram / gantt / mindmap / timeline 八种），
+由既有 Mermaid 管线渲染（gantt 布局宽锁定 1280；解析失败按类型兜底改写后重试
+一次——mindmap 括号、timeline 时间点冒号）；语法非法时自动保留为代码块，单块
+失败不影响同容器其他块。语言名不是组件名（也不在 mermaid 名单）的围栏
 （`js`、`python` 等）一律按普通代码块渲染。
 
 ## 触发规则（给 LLM 的白名单）

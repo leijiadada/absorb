@@ -173,6 +173,27 @@ test('diagram：片段引用 href="#id" 放行，外链 href 拒绝（消毒后�
   }
 });
 
+test('diagram：class 契约透传（c-neutral/t/arr/arr-head 原样保留，供面板 CSS 注入色板）', () => {
+  globalThis.DOMPurify = { sanitize: (s) => s };
+  try {
+    const root = render([
+      ':::absorb-visual', '## 结构', '',
+      '```diagram',
+      '<svg viewBox="0 0 900 560"><defs><marker id="arrow" markerUnits="userSpaceOnUse"><path class="arr-head" d="M1 1L7 4L1 7z"/></marker></defs>',
+      '<rect class="c-neutral" x="40" y="40" width="160" height="56" rx="8"/><text class="t" x="60" y="72">客户端</text>',
+      '<path class="arr" d="M200 68 H 320" marker-end="url(#arrow)"/></svg>',
+      '```', ':::',
+    ]);
+    const fig = classes(root, 'av-diagram')[0];
+    assert.ok(fig._html.includes('class="c-neutral"'), '节点角色 class 保留');
+    assert.ok(fig._html.includes('class="arr-head"'), 'marker 路径 class 保留');
+    assert.ok(fig._html.includes('class="arr"'), '连线 class 保留');
+    assert.ok(fig._html.includes('class="t"'), '文字 class 保留');
+  } finally {
+    delete globalThis.DOMPurify;
+  }
+});
+
 test('diagram：消毒清空 → 降级为 svg 代码块并记 errors，不吞内容', () => {
   globalThis.DOMPurify = { sanitize: () => '' };
   const errs = [];

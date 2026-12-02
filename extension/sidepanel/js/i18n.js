@@ -26,9 +26,6 @@ const zh = {
   // 知识保存面板（M2 吸收闭环）
   knowledge: {
     entry: '把这次理解留下来',
-    entrySummary: '保存这次摘要',
-    summarySaved: '摘要已保存',
-    summarySaveFailed: '摘要保存失败，请重试。',
     title: '吸收这次理解',
     subtitle: '将值得保留的内容变成自己的知识',
     titleLabel: '标题',
@@ -215,7 +212,6 @@ const zh = {
   ui: {
     docTitle: 'Absorb 阅读助手',
     historyTip: '查看历史',
-    restoreHistory: '拉取历史会话',
     remoteLoadFailed: '加载失败，请确认桌面端已启动',
     newTip: '新对话',
     historyTitle: '历史对话',
@@ -235,6 +231,10 @@ const zh = {
     imageRemove: '移除图片',
     imageCompressing: '处理中…',
     imageCropHint: '拖拽选择区域，或按 Esc 取消',
+    pasteImageDegraded: '无法确认图片在文中的位置，已按粘贴顺序放到末尾。',
+    imageRefLabel: '图片',
+    refOpenLink: '打开链接',
+    imageRefLost: '图片需重新粘贴',
   },
 };
 
@@ -259,9 +259,6 @@ const en = {
   },
   knowledge: {
     entry: 'Keep this insight',
-    entrySummary: 'Save this summary',
-    summarySaved: 'Summary saved',
-    summarySaveFailed: 'Failed to save summary. Try again.',
     title: 'Absorb this insight',
     subtitle: 'Turn what is worth keeping into your own knowledge',
     titleLabel: 'Title',
@@ -438,7 +435,6 @@ const en = {
   ui: {
     docTitle: 'Absorb Reading Assistant',
     historyTip: 'View history',
-    restoreHistory: 'Pull history',
     remoteLoadFailed: 'Load failed. Make sure the desktop app is running',
     newTip: 'New conversation',
     historyTitle: 'History',
@@ -458,6 +454,10 @@ const en = {
     imageRemove: 'Remove image',
     imageCompressing: 'Processing…',
     imageCropHint: 'Drag to select an area, or press Esc to cancel',
+    pasteImageDegraded: "Couldn't match image positions; added at the end in paste order.",
+    imageRefLabel: 'image',
+    refOpenLink: 'Open link',
+    imageRefLost: 'Image needs re-pasting',
   },
 };
 

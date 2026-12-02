@@ -8,8 +8,8 @@ import { getBridgePort } from './net.js';
 // 敏感日志开关：镜像含完整会话正文，发布版保持静默，排查时临时打开
 const DEBUG = false;
 
-// 索引缓存有效期：面板打开时拉取（全量拉取为定稿决策），短 TTL 仅防抽屉
-// 反复开关时重复请求；跨过 TTL 的下次打开抽屉重新拉取
+// 索引缓存有效期：面板打开与历史抽屉打开时拉取（全量拉取为定稿决策），短 TTL
+// 仅防反复开关时重复请求；跨过 TTL 的下次打开抽屉重新拉取
 const INDEX_TTL_MS = 30_000;
 
 // 详情缓存上限（远端注入的会话计入 sessions 总量，超出驱逐最旧的远端缓存）
@@ -48,10 +48,11 @@ export function uploadMirror(s) {
 
 // ---------- 索引拉取与回灌 ----------
 
-// refreshRemoteIndex 全量拉取桌面端索引（force=true 手动入口跳过 TTL）。
+// refreshRemoteIndex 全量拉取桌面端索引（TTL 内返回缓存）。触发时机：面板打开
+// （init）与历史抽屉打开，覆盖桌面端晚启动/索引中途变更场景。
 // 返回索引数组；桌面不可达/失败返回 null（调用方保持本地模式）。
-export async function refreshRemoteIndex(force = false) {
-  if (!force && _remoteIndex && Date.now() - _remoteIndexAt < INDEX_TTL_MS) {
+export async function refreshRemoteIndex() {
+  if (_remoteIndex && Date.now() - _remoteIndexAt < INDEX_TTL_MS) {
     return _remoteIndex;
   }
   try {

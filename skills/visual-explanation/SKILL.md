@@ -36,7 +36,7 @@ description: 以可视化页面解释复杂机制、流程、时序、状态机�
    开行必须**紧跟组件名**：`` ```kv ``。*不能*把组件名写到下一行（`` ``` `` 换行再写 `kv`，
    会被当成普通代码块，组件直接失效）。
    冒号写法 `:::callout` … `:::`（或 `::::`）也兼容，按组件名识别，冒号数不必数准。
-3. 全文都是 Markdown；图表只用 ```mermaid 代码块内嵌（flowchart/sequenceDiagram/stateDiagram-v2/classDiagram/erDiagram 五种）。
+3. 全文都是 Markdown；图表只用 ```mermaid 代码块内嵌（flowchart/sequenceDiagram/stateDiagram-v2/classDiagram/erDiagram/gantt/mindmap/timeline 八种；gantt 用于任务起止/依赖/进度；mindmap 节点文字只写纯文本——不写 HTML 标签，含括号一律用全角（）；timeline 时间点文字不写冒号，写「16 时 38 分」不写「16:38」）。
 4. frontmatter 只支持 `template`（sheet|doc）、`title`、`subtitle` 三个键，`---` 成对出现。
 5. `## 标题` 切分面板，一个面板只回答一个子问题；`##` 之前的内容是页面导语（2-3 句核心结论）。
 6. 每个面板 80-150 字正文 + 至多一个图表/组件；页面总面板数 2-5 个。
@@ -129,13 +129,12 @@ description: 以可视化页面解释复杂机制、流程、时序、状态机�
     <svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="arrow" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4" markerUnits="userSpaceOnUse">
-          <path d="M1 1L7 4L1 7z" fill="var(--av-diagram-edge)"/>
+          <path class="arr-head" d="M1 1L7 4L1 7z"/>
         </marker>
       </defs>
-      <rect x="40" y="40" width="160" height="56" rx="8"
-            fill="var(--av-diagram-node)" stroke="var(--av-diagram-node-stroke)"/>
-      <text x="60" y="72" font-size="13" fill="var(--av-diagram-text)">客户端</text>
-      <path d="M200 68 H 320" stroke="var(--av-diagram-edge)" fill="none" marker-end="url(#arrow)"/>
+      <rect class="c-neutral" x="40" y="40" width="160" height="56" rx="8"/>
+      <text class="t" x="60" y="72">客户端</text>
+      <path class="arr" d="M200 68 H 320" marker-end="url(#arrow)"/>
     </svg>
     ```
 
@@ -145,7 +144,10 @@ description: 以可视化页面解释复杂机制、流程、时序、状态机�
 **SVG 写法红线**（违规部分会被消毒剥除，整块非法则降级为代码块）：
 
 1. `viewBox="0 0 900 560"` 与 `xmlns` 必写；所有元素正确闭合，缺 `<svg>` 根元素整块退化。
-2. 颜色只准用 `var(--av-diagram-*)` token（写死十六进制即违规，主题切换失效）；文字不写 font-family。
+2. **颜色不写值**：节点/文字/连线全部走 class——节点 `c-neutral`（焦点 `c-brand`、显式状态 `c-warn`）、
+   文字 `t`/`th`/`ts`、连线 `arr`，箭头 marker 路径 `arr-head`。色板由面板统一注入：
+   class 写错自动退化成中性灰（不会黑块），写死色值即违规。`fill/stroke` 属性形态
+   （`var(--av-diagram-*)`）仅作逃生舱兼容，非首选。
 
 **画前先排布（硬性门槛：放不下就先减内容，再动笔）**：
 
@@ -158,15 +160,15 @@ description: 以可视化页面解释复杂机制、流程、时序、状态机�
 - 文字估宽：中文按字号估每字宽（13px 字 → 每字 13px），代码/混合字符串加 30-50% 余量；
   节点宽 = 最长一行估宽 + 24。**任何文字都不得溢出它的框或画布**——这是布局一票否决项。
 - 间距：无关节点 ≥40；流程步骤 ≥60；同列堆叠 ≥28，连线标签夹在中间时 ≥56。
-- 连线：`path … fill="none" stroke="var(--av-diagram-edge)"`，线不穿无关节点、不穿文字；
-  最多 2 种连线样式；标签放线上/下的胶囊位（离线 ≥8），不许压在线上。
-- 箭头统一用标准 marker 原语（防箭头随线宽缩放变形）：
-  `<marker id="arrow" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7z" fill="var(--av-diagram-edge)"/></marker>`，
+- 连线：`path class="arr" d="…"`（fill:none 与描边色由 class 承担，不写），线不穿无关节点、
+  不穿文字；最多 2 种连线样式；标签放线上/下的胶囊位（离线 ≥8），不许压在线上。
+- 箭头统一用标准 marker 原语（防箭头随线宽缩放变形），marker 路径用 `arr-head`：
+  `<marker id="arrow" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4" markerUnits="userSpaceOnUse"><path class="arr-head" d="M1 1L7 4L1 7z"/></marker>`，
   连线端 `marker-end="url(#arrow)"`。
-- 节点：`rect rx="8"` + `fill="var(--av-diagram-node)"` + `stroke="var(--av-diagram-node-stroke)"`；
-  强调节点用 `--av-diagram-accent`（底 `--av-diagram-accent-soft`）。
-- 文字：`font-size="13"`（面板小标题 15），`fill="var(--av-diagram-text)"`；两行标签用
-  `<tspan>`，不用长段落。
+- 节点：`rect class="c-neutral" rx="8"`；主路径/推荐/选中用 `c-brand`（焦点色）；
+  显式状态/风险才用 `c-warn`。
+- 文字：`text class="t"`（正文）、`th`（小标题加粗）、`ts`（辅助说明）三档，字号由 class
+  决定不写 font-size；两行标签用 `<tspan>`，不用长段落。
 - 语义色克制：内容出现"成功/失败/警告"字样**不等于**要用红绿；只有数据本身是状态/风险
   变量才用 `--av-diagram-warn`，其余一律中性 + 焦点色。
 - 禁止：`<script>`、事件属性（on*）、`<image>`/外链/`<foreignObject>`/内嵌 HTML/内嵌 style。
@@ -190,6 +192,8 @@ description: 以可视化页面解释复杂机制、流程、时序、状态机�
 | 状态机/生命周期 | 状态图 → 状态推进对照 | stateDiagram-v2 + timeline | — | 两张图重复表达同一组状态 |
 | 多维对比（≥3 维或 ≥3 对象） | 对比表 → 选择建议 | Markdown 表格 + callout | kv | **用 flowchart 画对比** |
 | 层级/分类（组成、包含关系） | 层级树 → 各层说明 | tree | flowchart | 列表平铺无层级 |
+| 项目排期（任务起止、依赖、进度状态） | 甘特图 → 关键路径与风险说明 | gantt | timeline + kv | **把排期画成 flowchart** |
+| 层级全景拆解（脑暴、知识图谱、目录发散） | 导图 → 分支要点 | mindmap | tree | 节点文字写 HTML 标签或半角括号 |
 | 演化/历史（版本演进、阶段发展） | 时间线 → 里程碑 | timeline | 表格 | tree（时间不是层级） |
 | 数值对比（"哪个更快/更省"、耗时、占比、指标） | 条形图 → 一句结论 | chart bar | Markdown 表格（维度多时） | **把数字写成流水句**；数值带单位 |
 | 自定义视觉（架构分层、自由布局机制图、带样式标注的对照） | 示意图 → 分面板讲解 | diagram | flowchart（标准流程仍走 mermaid） | 硬用 mermaid 画分层；SVG 里写死色值/文字溢出 |
