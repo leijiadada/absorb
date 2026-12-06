@@ -24,10 +24,6 @@ function queryBridge() {
   return _portInflight;
 }
 
-export function getBridgePort() {
-  return queryBridge().then((r) => r.port);
-}
-
 // 宿主连接分类（installed/not-installed/unknown）："未安装引导卡片"判定源。
 // unknown 时不定性（权限被禁等），宁漏报不误报。
 export async function getHostStatus() {
@@ -35,10 +31,57 @@ export async function getHostStatus() {
   return hostStatus;
 }
 
-// 桥 base URL：端口未知时返回空串。
+// 健康探测超时：本地 /health 正常在毫秒级返回，超时视为端口已失效。
+const HEALTH_PROBE_TIMEOUT_MS = 1000;
+
+// 桌面端错误：code 供调用方区分未安装与未启动。
+function desktopUnavailableError(hostStatus) {
+  const missing = hostStatus === 'not-installed';
+  const err = new Error(missing ? t('errors.desktopMissing') : t('errors.desktopNotReady'));
+  err.code = missing ? 'desktop.not_installed' : 'desktop.not_ready';
+  return err;
+}
+
+// 确认端口仍由 Absorb 桌面端提供：bridge.port 可能残留自已退出的实例，
+// 直接请求会把内容发给复用该端口的其他本机进程。
+async function probeDesktopHealth(port) {
+  if (!port) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HEALTH_PROBE_TIMEOUT_MS);
+  try {
+    const resp = await fetch(`http://localhost:${port}/health`, {
+      signal: ctrl.signal,
+      cache: 'no-store'
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json().catch(() => null);
+    return !!(data && data.service === 'absorb-agent' && data.ok === true);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 桥端口：健康探测失败时返回 0，调用方按桌面端未就绪处理。
+export async function getBridgePort() {
+  const { port } = await queryBridge();
+  if (!port) return 0;
+  return (await probeDesktopHealth(port)) ? port : 0;
+}
+
+// 桥 base URL：端口未知或健康探测失败时返回空串。
 async function desktopBase() {
   const port = await getBridgePort();
   return port > 0 ? `http://localhost:${port}` : '';
+}
+
+// 提问/续答前解析 base：端口缺失区分未安装，端口存在但探测失败按未启动处理。
+async function resolveAskBase() {
+  const probe = await queryBridge();
+  if (!probe.port) throw desktopUnavailableError(probe.hostStatus);
+  if (!(await probeDesktopHealth(probe.port))) throw desktopUnavailableError('installed');
+  return `http://localhost:${probe.port}`;
 }
 
 // ---------- 网络重试（静默版） ----------
@@ -188,15 +231,8 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   }
   // 提交 payload 含用户问题与页面全文，仅 DEBUG 时打印（评估用）
   if (DEBUG) console.log('[Absorb] 提交 agent:', payload);
-  // 先发现桥端口：未知（桌面端未启动/宿主未连接）时直接按未就绪提示，不进入重试；
-  // 宿主注册缺失（未安装）单独文案，与引导卡片口径一致
-  const probe = await queryBridge();
-  if (!probe.port) {
-    throw new Error(probe.hostStatus === 'not-installed'
-      ? t('errors.desktopMissing')
-      : t('errors.desktopNotReady'));
-  }
-  const base = `http://localhost:${probe.port}`;
+  // 先解析桥地址：端口缺失按未安装/未启动区分，端口存在但探测失败按陈旧端口处理
+  const base = await resolveAskBase();
   // 连接类错误(服务未启动/超时)自动重试 3 次;HTTP 状态码错误已到达服务端,不自动重试
   const resp = await fetchWithRetry(base + '/api/ask', {
     method: 'POST',
@@ -290,13 +326,7 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
 // 续答轮模型再次提问（连环追问）时捕获 ask_user 卡片帧，done 带 pending:true。
 // 返回 { requestId, pending, askUser, broken }；错误语义与 callAgent 相同。
 export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal) {
-  const probe = await queryBridge();
-  if (!probe.port) {
-    throw new Error(probe.hostStatus === 'not-installed'
-      ? t('errors.desktopMissing')
-      : t('errors.desktopNotReady'));
-  }
-  const base = `http://localhost:${probe.port}`;
+  const base = await resolveAskBase();
   const resp = await fetchWithRetry(base + '/api/ask/answer', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -145,8 +145,17 @@ func resumePhase(
 	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, nil)
 
 	requestID := uuid.NewString()
-	reg.set(sessionID, requestID)
-	defer reg.del(sessionID)
+	if !reg.trySet(sessionID, requestID) {
+		// 会话忙（另一请求在途）：跳过恢复轮。不登记本请求，后续正常轮的 trySet
+		// 若仍忙会以明确提示终止整轮，不会与在途 run 重叠。
+		log.Warnf("[Absorb] resume skipped: session busy (session=%s)", sessionID)
+		writeSSE(env.w, map[string]any{"type": "error", "message": "上一轮回答仍在生成，请等待完成或先停止后再提问"})
+		if env.flusher != nil {
+			env.flusher.Flush()
+		}
+		return "", false
+	}
+	defer reg.del(sessionID, requestID)
 
 	_, span := otel.Tracer("absorb/chat").Start(ctx, "ask.resume")
 	defer span.End()

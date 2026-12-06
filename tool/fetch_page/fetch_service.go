@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 	"trpc.group/trpc-go/trpc-agent-go/tool/webfetch/httpfetch"
 
-	"absorb-agent/internal/log"
+	"absorb-agent/internal/netproxy"
+	"absorb-agent/pkg/document/fetchhttp"
 )
 
 // defaultMaxContentBytes 单 URL 内容上限默认值（10MB）。
@@ -49,18 +48,32 @@ func (e *FetchError) Error() string { return e.Message }
 type FetchPageService struct {
 	proxyFn    func() string
 	maxBytesFn func() int64
+	validate   func(string) error // URL 安全校验器（默认公网校验，测试可注入放行）
 
 	mu       sync.Mutex
 	inner    tool.CallableTool // httpfetch 底层工具（内容上限变更时重建）
 	innerMax int64
 }
 
+// FetchOption 构造可选参数。
+type FetchOption func(*FetchPageService)
+
+// WithURLValidator 覆盖 URL 安全校验器：默认 fetchhttp.ValidatePublicURL
+// （仅公网 http/https）。测试注入放行函数以使用 httptest 的 127.0.0.1 夹具。
+func WithURLValidator(fn func(string) error) FetchOption {
+	return func(s *FetchPageService) { s.validate = fn }
+}
+
 // NewFetchPageService 构建公共获取服务。maxBytesFn 为 nil 时使用默认 10MB 上限。
-func NewFetchPageService(proxyFn func() string, maxBytesFn func() int64) *FetchPageService {
+func NewFetchPageService(proxyFn func() string, maxBytesFn func() int64, opts ...FetchOption) *FetchPageService {
 	if maxBytesFn == nil {
 		maxBytesFn = func() int64 { return defaultMaxContentBytes }
 	}
-	return &FetchPageService{proxyFn: proxyFn, maxBytesFn: maxBytesFn}
+	s := &FetchPageService{proxyFn: proxyFn, maxBytesFn: maxBytesFn, validate: fetchhttp.ValidatePublicURL}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 // httpTool 返回底层 httpfetch 工具及其生效的内容上限；上限变化时按新值重建
@@ -74,43 +87,18 @@ func (s *FetchPageService) httpTool() (inner tool.CallableTool, maxBytes int64, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.inner == nil || s.innerMax != maxBytes {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.Proxy = ProxyResolver(s.proxyFn)
 		inner := httpfetch.NewTool(
 			httpfetch.WithMainContentExtraction(true),
 			httpfetch.WithMaxContentLength(int(maxBytes)),
-			httpfetch.WithHTTPClient(&http.Client{Transport: tr}),
+			// Timeout=0：超时由工具层 per-request context 控制；重定向逐跳复用
+			// 同一校验器，公网页面 302 跳内网/环回直接拒绝。
+			httpfetch.WithHTTPClient(netproxy.NewOutboundClient(0,
+				netproxy.WithProxy(s.proxyFn),
+				netproxy.WithURLGuard(s.validate))),
 		)
 		s.inner, s.innerMax = inner, maxBytes
 	}
 	return s.inner, maxBytes, nil
-}
-
-// ProxyResolver 把代理 getter 转成 transport 的 Proxy 函数：每次请求实时解析当前值。
-// 优先级：手动配置 > Windows 系统代理（含例外地址直连）> 环境变量；
-// 非空时经该 HTTP 代理出网（国内直连 GitHub 等站点会被阻断），地址非法时告警并本次直连。
-// 导出以供模型 API 客户端复用同一套解析逻辑，保证全局代理一致。
-func ProxyResolver(proxyFn func() string) func(*http.Request) (*url.URL, error) {
-	return func(req *http.Request) (*url.URL, error) {
-		// proxyFn 允许为 nil（如 local embedding 走 127.0.0.1 无需手动代理），
-		// 视为未配置，走系统代理回退链路。
-		p := ""
-		if proxyFn != nil {
-			p = strings.TrimSpace(proxyFn())
-		}
-		if p == "" {
-			if u, decided := systemProxyLookup(req.URL); decided {
-				return u, nil
-			}
-			return http.ProxyFromEnvironment(req)
-		}
-		u, err := url.Parse(p)
-		if err != nil {
-			log.Warnf("[Absorb] fetch_page invalid proxy address (%s), connecting directly: %v", p, err)
-			return nil, nil
-		}
-		return u, nil
-	}
 }
 
 // Fetch 获取指定 URL 并返回提取后的完整正文。
@@ -119,6 +107,12 @@ func (s *FetchPageService) Fetch(ctx context.Context, url string) (*FetchedDocum
 	url = strings.TrimSpace(url)
 	if url == "" {
 		return nil, &FetchError{Message: "URL 不能为空"}
+	}
+	// SSRF 防线（P1-02）：fetch_page 是对模型开放的工具入口，阅读不可信网页时
+	// 页面可诱导模型抓取本机桥/内网/云元数据。入口拒绝非公网目标，重定向经
+	// CheckRedirect 逐跳复审；DNS rebinding TOCTOU 与 fetchhttp 策略同口径暂不处理。
+	if err := s.validate(url); err != nil {
+		return nil, &FetchError{Message: "拒绝访问该地址: " + err.Error()}
 	}
 
 	inner, maxBytes, err := s.httpTool()

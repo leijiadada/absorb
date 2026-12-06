@@ -13,7 +13,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/model/openai"
 
-	fetch "absorb-agent/tool/fetch_page"
+	"absorb-agent/internal/netproxy"
 
 	"absorb-agent/internal/errs"
 	"absorb-agent/internal/kind"
@@ -73,7 +73,7 @@ func buildOpenAIModel(mc *store.ModelConfig, proxyFn func() string) model.Model 
 	}
 	if proxyFn != nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.Proxy = fetch.ProxyResolver(proxyFn)
+		tr.Proxy = netproxy.ProxyResolver(proxyFn)
 		opts = append(opts, openai.WithHTTPClientOptions(openai.WithHTTPClientTransport(tr)))
 	}
 	return openai.New(mc.ModelID, opts...)

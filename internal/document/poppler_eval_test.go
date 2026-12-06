@@ -46,10 +46,11 @@ import (
 
 	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/pkg/document/extract"
+	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch_page "absorb-agent/tool/fetch_page"
 	searchdoc "absorb-agent/tool/search_document"
 )
@@ -82,7 +83,7 @@ func fetchBytesForTest(ctx context.Context, proxyFn func() string, url string, m
 		return nil, err
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = fetch_page.ProxyResolver(proxyFn)
+	tr.Proxy = netproxy.ProxyResolver(proxyFn)
 	client := &http.Client{Transport: tr, Timeout: 180 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {

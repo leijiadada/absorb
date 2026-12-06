@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"absorb-agent/internal/netproxy"
 	"absorb-agent/pkg/document/extract"
+	"absorb-agent/pkg/document/fetchhttp"
 	fetch_page "absorb-agent/tool/fetch_page"
 )
 
@@ -58,13 +60,17 @@ func (f pdfFetch) FetchBytes(ctx context.Context, u string) ([]byte, error) {
 	if maxBytes <= 0 {
 		maxBytes = 10 << 20
 	}
+	// 字节下载路与主路（svc.Fetch）同防线：入口公网校验 + 重定向逐跳复审
+	if err := fetchhttp.ValidatePublicURL(u); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = fetch_page.ProxyResolver(f.proxyFn)
-	client := &http.Client{Transport: tr, Timeout: 120 * time.Second}
+	client := netproxy.NewOutboundClient(120*time.Second,
+		netproxy.WithProxy(f.proxyFn),
+		netproxy.WithURLGuard(fetchhttp.ValidatePublicURL))
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

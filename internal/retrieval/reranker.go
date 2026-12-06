@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"absorb-agent/internal/log"
+	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/store/storage"
-	fetch "absorb-agent/tool/fetch_page"
 )
 
 // Reranker 精排接缝：对候选文档按与 query 的相关度打分（分数越高越相关）。
@@ -103,14 +103,12 @@ type LlamaRerankClient struct {
 // NewLlamaRerankClient 构建 rerank 客户端。baseURL 形如 http://127.0.0.1:8937/v1
 // 或 https://api.siliconflow.cn/v1；apiKey 为空 = 不带鉴权（local）。
 func NewLlamaRerankClient(baseURL, model, apiKey string, proxyFn func() string) *LlamaRerankClient {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = fetch.ProxyResolver(proxyFn)
 	return &LlamaRerankClient{
 		baseURL: trimSlash(baseURL),
 		model:   model,
 		apiKey:  apiKey,
 		proxyFn: proxyFn,
-		hc:      &http.Client{Transport: tr, Timeout: 120 * time.Second}, // CPU 精排一批可达数十秒
+		hc:      netproxy.NewOutboundClient(120*time.Second, netproxy.WithProxy(proxyFn)), // CPU 精排一批可达数十秒
 	}
 }
 

@@ -325,8 +325,9 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
         markImageUnsupported();
         setImageGate(hasVisionModel());
       }
-      // 连接类失败(服务未启动/超时)→ 显示重连条（固定于输入区上方，不随消息滚动）
-      if (err instanceof TypeError || (err && err.name === 'AbortError')) {
+      // 连接类失败或端口探测判定桌面端未就绪 → 显示重连条（固定于输入区上方，不随消息滚动）
+      if (err instanceof TypeError || (err && err.name === 'AbortError') ||
+          (err && err.code === 'desktop.not_ready')) {
         els.reconnectBar.classList.add('error');
         els.reconnectBar.hidden = false;
         els.reconnectMsg.textContent = t('errors.testConnFailed');
@@ -405,6 +406,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           } else {
             cur.msg.content = '⚠️ ' + classifyNetError(err);
             cur.bubble.innerHTML = renderMarkdown(cur.msg.content, s.sessionId);
+            if (err instanceof TypeError || (err && err.name === 'AbortError') ||
+                (err && err.code === 'desktop.not_ready')) {
+              els.reconnectBar.classList.add('error');
+              els.reconnectBar.hidden = false;
+              els.reconnectMsg.textContent = t('errors.testConnFailed');
+            }
           }
           break;
         }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,6 +52,27 @@ func TestGetStatusServiceRunning(t *testing.T) {
 	// 模型卡读自模型配置表：未配置时为空
 	if st.Version != desktopVersion || st.ModelName != "" || st.KeyConfigured {
 		t.Fatalf("版本/模型名不符: %+v", st)
+	}
+}
+
+func TestRemoveBridgePort(t *testing.T) {
+	dir := t.TempDir()
+	path := bridgePortPath(dir)
+	if err := os.WriteFile(path, []byte("7788"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	removeBridgePort(dir, 7788)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("端口匹配时应删除 bridge.port: %v", err)
+	}
+
+	if err := os.WriteFile(path, []byte("7789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	removeBridgePort(dir, 7788)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("端口不匹配时应保留 bridge.port: %v", err)
 	}
 }
 

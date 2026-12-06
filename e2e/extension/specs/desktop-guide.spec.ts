@@ -71,6 +71,16 @@ test.describe('桌面端未安装引导', () => {
     await expect(page.locator('#desktopGuide')).toBeHidden();
   });
 
+  test('已安装但端口失效 → 提问提示未就绪并显示重连条', async ({ serviceWorker }) => {
+    // 8898 无服务监听：模拟桌面端退出后 bridge.port 残留的陈旧端口
+    await setHostMock(serviceWorker, 'installed', 8898);
+    await page.reload();
+    await page.locator('#questionInput').fill('桌面端没启动');
+    await page.locator('#askBtn').click();
+    await expect(page.locator('.msg.assistant').filter({ hasText: '桌面端未就绪' })).toBeVisible();
+    await expect(page.locator('#reconnectBar')).toBeVisible();
+  });
+
   test('未安装时提问 → 错误文案指向未安装而非未启动', async ({ serviceWorker }) => {
     await setHostMock(serviceWorker, 'not-installed');
     await page.reload();

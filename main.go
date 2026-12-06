@@ -54,6 +54,26 @@ func versionDisplay() string {
 	return desktopVersion + " (" + builtAt + ")"
 }
 
+// bridgePortPath 桌面端桥端口文件路径（Native Host 按同一路径读取）。
+func bridgePortPath(dataRoot string) string {
+	return filepath.Join(dataRoot, "bridge.port")
+}
+
+// removeBridgePort 清理由当前实例写入的端口文件；内容不是当前端口时保留，
+// 避免退出流程误删新实例覆盖后的端口。
+func removeBridgePort(dataRoot string, port int) {
+	path := bridgePortPath(dataRoot)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || n != port {
+		return
+	}
+	_ = os.Remove(path)
+}
+
 func main() {
 	// 升级子命令预分流：必须在 flag.Parse 之前判断——否则 "upgrade" 会被
 	// flag 当作 --cli 的位置参数，被子命令解析吞掉。
@@ -280,7 +300,7 @@ func runDesktop() {
 	br.Start()
 	if err := br.StartErr(); err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
-	} else if werr := os.WriteFile(filepath.Join(dataRoot, "bridge.port"),
+	} else if werr := os.WriteFile(bridgePortPath(dataRoot),
 		[]byte(strconv.Itoa(br.Port())), 0o644); werr != nil {
 		log.Warnf("write bridge port file failed (extension cannot discover port automatically): %v", werr)
 	}

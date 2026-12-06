@@ -15,9 +15,9 @@ import (
 
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/log"
+	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/store"
 	"absorb-agent/internal/upgrade"
-	fetch "absorb-agent/tool/fetch_page"
 )
 
 // 升级模块的 wiring 层：把 conf / store / wails 适配成 upgrade 包所需的接口。
@@ -127,11 +127,11 @@ func newUpgradeService(cfg conf.Config, host upgrade.Host, opts ...upgrade.Optio
 func newUpgradeHTTPClient(cfg conf.Config) *http.Client {
 	proxyURL := strings.TrimSpace(cfg.Proxy.URL)
 	if proxyURL == "" {
-		if server, _, ok := fetch.SystemProxySnapshot(); ok {
+		if server, _, ok := netproxy.SystemProxySnapshot(); ok {
 			proxyURL = server
 		}
 	}
-	proxyURL = fetch.NormalizeProxyServer(proxyURL)
+	proxyURL = netproxy.NormalizeProxyServer(proxyURL)
 	transport := &http.Transport{}
 	if proxyURL != "" {
 		if u, err := url.Parse(proxyURL); err == nil {

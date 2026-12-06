@@ -53,22 +53,32 @@ func NewRunRegistry() *RunRegistry {
 	return &RunRegistry{bySession: make(map[string]string)}
 }
 
-func (rr *RunRegistry) set(sessionID, requestID string) {
+// trySet 登记在途 run：同会话已有在途 run 时不覆盖、返回 false（会话级并发互斥，
+// 双击/重试/旧卡片续答在入口即被拒）。空参数为防御分支，放行但不登记（与旧 set 一致）。
+func (rr *RunRegistry) trySet(sessionID, requestID string) bool {
 	if sessionID == "" || requestID == "" {
-		return
+		return true
 	}
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
+	if _, busy := rr.bySession[sessionID]; busy {
+		return false
+	}
 	rr.bySession[sessionID] = requestID
+	return true
 }
 
-func (rr *RunRegistry) del(sessionID string) {
+// del 按请求比对删除：仅当映射仍指向本请求时才清除。并发下先结束的请求不得
+// 误删后启动 run 的注册（否则 /api/cancel 定位不到仍存活的 run）。
+func (rr *RunRegistry) del(sessionID, requestID string) {
 	if sessionID == "" {
 		return
 	}
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
-	delete(rr.bySession, sessionID)
+	if rr.bySession[sessionID] == requestID {
+		delete(rr.bySession, sessionID)
+	}
 }
 
 func (rr *RunRegistry) get(sessionID string) string {
@@ -235,8 +245,12 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 			attribute.String("request_id", requestID),
 			attribute.String("session_id", prep.SessionID),
 		)
-		reg.set(prep.SessionID, requestID)
-		defer reg.del(prep.SessionID)
+		if !reg.trySet(prep.SessionID, requestID) {
+			span.SetStatus(codes.Error, "session busy")
+			writeSSE(w, map[string]any{"type": "error", "message": "上一轮回答仍在生成，请等待完成或先停止后再提问"})
+			return
+		}
+		defer reg.del(prep.SessionID, requestID)
 
 		eventChan, err := r.Run(prep.RunCtx, user, prep.SessionID, prep.Message, prep.RunOpts...)
 		if err != nil {
@@ -472,7 +486,7 @@ func CancelHandler(r runner.Runner, reg *RunRegistry) http.HandlerFunc {
 		}
 		if !managed.Cancel(requestID) {
 			// 命中了 registry 但 Cancel 未找到对应 run（可能刚好结束），按无事发生返回
-			reg.del(body.SessionID)
+			reg.del(body.SessionID, requestID)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 0, "canceled": false})
 			return
 		}

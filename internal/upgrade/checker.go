@@ -5,8 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
 )
+
+// artifactNameRe 产物文件名白名单：字母/数字开头，仅含字母数字与点、横线、
+// 下划线（拒单引号/分号/空格/路径分隔符——安装路径与下载文件名均由该名派生）。
+var artifactNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// httpsRedirects 重定向逐跳强制 HTTPS：初始 URL 的 isHTTPS 校验不覆盖 302 降级
+// （HTTPS→HTTP 重定向可被利用伪造整份 feed 与安装包下载）。
+func httpsRedirects(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("%w: redirect to non-https %s", ErrInsecureURL, req.URL)
+	}
+	return nil
+}
 
 // FeedFetcher 拉取并解析 feed。默认实现 HTTPFetcher；测试可注入假实现。
 type FeedFetcher interface {
@@ -21,14 +35,14 @@ type HTTPFetcher struct {
 
 // NewHTTPFetcher 构造默认 fetcher（调用方可替换 Client 以接入系统代理）。
 func NewHTTPFetcher(timeout time.Duration) *HTTPFetcher {
-	return &HTTPFetcher{Client: &http.Client{Timeout: timeout}}
+	return &HTTPFetcher{Client: &http.Client{Timeout: timeout, CheckRedirect: httpsRedirects}}
 }
 
 func (f *HTTPFetcher) client() *http.Client {
 	if f.Client != nil {
 		return f.Client
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpsRedirects}
 }
 
 func (f *HTTPFetcher) Fetch(ctx context.Context, url string) (Release, error) {

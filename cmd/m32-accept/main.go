@@ -110,8 +110,9 @@ func copyFile(src, dst string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer out.Close()
+	// 成功路径由 return 显式 Close 上抛错误；错误路径手动关闭，避免 defer 双关
 	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
 		return "", err
 	}
 	return dst, out.Close()
@@ -187,7 +188,7 @@ func seedAcceptCorpus(ctx context.Context, st storage.Storage) {
 		item := &storage.KnowledgeItem{
 			ID: it.id, AppName: chat.AppName, UserID: chat.UserID,
 			Title: it.title, AISummary: it.summary, UserUnderstanding: it.understanding,
-			Status: storage.KnowledgeStatusActive,
+			Status:   storage.KnowledgeStatusActive,
 			DedupKey: "dk-accept-" + it.id,
 		}
 		src := &storage.KnowledgeSource{

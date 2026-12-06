@@ -189,7 +189,7 @@ const mock = http.createServer(async (req, res) => {
       capsOverride = body === null ? null : !!body?.imageSupport;
       return json(res, { ok: true, imageSupport: capsOverride });
     case '/health':
-      return json(res, { ok: true });
+      return json(res, { service: 'absorb-agent', version: 'e2e', ok: true });
     case '/api/capabilities':
       // e2e 需要跑图片链路（粘贴/附件），能力开关放开（前端软闸默认开放同口径）；
       // /__caps 可覆盖为 false 走非视觉模型回归

@@ -28,7 +28,7 @@ func (d *Downloader) client() *http.Client {
 	if d.Client != nil {
 		return d.Client
 	}
-	return &http.Client{Timeout: 10 * time.Minute}
+	return &http.Client{Timeout: 10 * time.Minute, CheckRedirect: httpsRedirects}
 }
 
 // Fetch 下载 a 到 Dir 并校验，返回最终文件路径。

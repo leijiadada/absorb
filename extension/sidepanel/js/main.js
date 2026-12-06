@@ -207,7 +207,9 @@ els.reconnectBtn.addEventListener('click', async () => {
     }
   } catch (e) {
     bar.classList.add('error');
-    els.reconnectMsg.textContent = t('errors.testConnFailed');
+    els.reconnectMsg.textContent = (e instanceof TypeError || (e && e.name === 'AbortError'))
+      ? t('errors.desktopNotReady')
+      : t('errors.testConnFailed');
   }
   btn.disabled = false;
 });

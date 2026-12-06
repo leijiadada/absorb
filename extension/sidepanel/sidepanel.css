@@ -274,9 +274,9 @@ button {
   /* 与相邻文本、标签之间:左右各 2px */
   padding: 0 6px;
   /* 胶囊左右对称内边距,保持圆角观感 */
-  font-size: inherit;
+  font-size: 14px;
   /* 继承输入框字号 */
-  line-height: inherit;
+  line-height: 1.5;
   /* 继承输入框行高 → 与文字同高对齐 */
   vertical-align: text-bottom;
   /* 底边对齐文本行底,顶部自动贴齐,多行也整齐 */
@@ -299,6 +299,7 @@ button {
   text-overflow: ellipsis;
   vertical-align: middle;
   font-size: smaller;
+  line-height: 1.5;
 }
 
 .quote-chip .chip-x {

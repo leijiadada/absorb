@@ -101,8 +101,11 @@ func AnswerHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.Session
 		ctx, span := otel.Tracer("absorb/chat").Start(ctx, "ask.answer")
 		defer span.End()
 		requestID := uuid.NewString()
-		reg.set(body.SessionID, requestID)
-		defer reg.del(body.SessionID)
+		if !reg.trySet(body.SessionID, requestID) {
+			writeJSON(w, http.StatusConflict, map[string]any{"code": 1, "message": "上一轮回答仍在生成，请等待完成后再提交回答"})
+			return
+		}
+		defer reg.del(body.SessionID, requestID)
 		span.SetAttributes(
 			attribute.String("request_id", requestID),
 			attribute.String("session_id", body.SessionID),

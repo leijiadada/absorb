@@ -65,14 +65,23 @@ func New(port int, version string, deps Deps) *Bridge {
 		deps.Extra(mux)
 	}
 
-	b.srv = &http.Server{Handler: mux}
+	b.srv = &http.Server{
+		Handler: mux,
+		// 慢速头/空闲连接防线（P0-01 加固）：SSE 长连接依赖流式写，
+		// ReadTimeout/WriteTimeout 保持零值不设；IdleTimeout 回收空闲连接。
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	return b
 }
 
 // Start 同步监听后异步 serve：监听成功时 Port() 即为实际端口（port=0 时由 OS
 // 动态分配并回填），监听失败通过 errCh 上报，StartErr 读取后展示红点。
 func (b *Bridge) Start() {
-	l, err := net.Listen("tcp", ":"+strconv.Itoa(int(b.port.Load())))
+	// 只绑回环地址：桥承载问答、知识库与会话镜像等私密数据且无鉴权，监听
+	// 全网卡会暴露给局域网（CLI 形态与 obs 调试端口均绑 127.0.0.1，此处对齐）。
+	// 扩展与桌面端同机通信，回环足够。
+	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(int(b.port.Load())))
 	if err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
 		b.errCh <- err

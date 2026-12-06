@@ -2,7 +2,7 @@
 // 索引拉取（TTL/失败降级）、remoteOnlyStubs 归并去重、远端懒加载注入与缓存驱逐。
 // sync.js → state.js（chrome.storage）/ net.js（chrome.runtime）依赖均经 vi.stubGlobal 注入。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { bridgeRuntimeStub, storageStub } from './fixtures/chrome-stub'
+import { bridgeRuntimeStub, storageStub, withHealthFetch } from './fixtures/chrome-stub'
 import { state } from '../../../extension/sidepanel/js/state.js'
 import {
   uploadMirror, refreshRemoteIndex, getRemoteIndex, remoteOnlyStubs, loadRemoteSession
@@ -62,7 +62,7 @@ function beginStaleClock() {
 describe('uploadMirror — 镜像上传', () => {
   it('有 sessionId 时 PUT 整会话对象，内存态原图 full 被剥离', async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     stubChrome(7788)
     const s = localSession({
       sessionId: 'srv-1',
@@ -80,7 +80,7 @@ describe('uploadMirror — 镜像上传', () => {
 
   it('无 sessionId（从未提问）不上传', () => {
     const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     stubChrome(7788)
     uploadMirror(localSession({ sessionId: '' }))
     expect(fetchMock).not.toHaveBeenCalled()
@@ -88,7 +88,7 @@ describe('uploadMirror — 镜像上传', () => {
 
   it('网络失败静默：不抛出、不写日志之外的状态', async () => {
     const fetchMock = vi.fn(async () => { throw new TypeError('Failed to fetch') })
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     stubChrome(7788)
     expect(() => uploadMirror(localSession({ sessionId: 'srv-1' }))).not.toThrow()
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
@@ -99,10 +99,10 @@ describe('refreshRemoteIndex — 索引拉取', () => {
   it('全量拉取并归一化为 stub 结构', async () => {
     beginStaleClock()
     stubChrome(7788)
-    vi.stubGlobal('fetch', vi.fn(async () => ({
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(async () => ({
       ok: true,
       json: async () => ({ items: [indexItem()] }),
-    })))
+    }))))
     const idx = await refreshRemoteIndex()
     expect(idx).toHaveLength(1)
     expect(getRemoteIndex()[0]).toMatchObject({
@@ -113,7 +113,7 @@ describe('refreshRemoteIndex — 索引拉取', () => {
   it('桌面不可达返回 null，索引清空', async () => {
     beginStaleClock()
     stubChrome(0)
-    vi.stubGlobal('fetch', vi.fn())
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn()))
     expect(await refreshRemoteIndex()).toBeNull()
     expect(getRemoteIndex()).toEqual([])
   })
@@ -125,7 +125,7 @@ describe('refreshRemoteIndex — 索引拉取', () => {
       ok: true,
       json: async () => ({ items: [indexItem()] }),
     }))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     await refreshRemoteIndex()
     await refreshRemoteIndex() // TTL 内：命中缓存
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -140,10 +140,10 @@ describe('remoteOnlyStubs — 归并去重', () => {
     beginStaleClock()
     stubChrome(7788)
     state.sessions = [localSession({ sessionId: 'srv-1' })]
-    vi.stubGlobal('fetch', vi.fn(async () => ({
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(async () => ({
       ok: true,
       json: async () => ({ items: [indexItem(), indexItem({ sessionId: 'srv-2' })] }),
-    })))
+    }))))
     await refreshRemoteIndex()
     const stubs = remoteOnlyStubs()
     expect(stubs).toHaveLength(1)
@@ -154,7 +154,7 @@ describe('remoteOnlyStubs — 归并去重', () => {
 describe('loadRemoteSession — 懒加载注入', () => {
   it('详情注入本地缓存：fromRemote 标记、本地 id 重生成、saveState 落盘', async () => {
     const { setSpy } = stubChrome(7788)
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(async (url: string) => {
       if (!url.includes('/api/ext/sessions/srv-1')) throw new Error('unexpected url ' + url)
       return {
         ok: true,
@@ -169,7 +169,7 @@ describe('loadRemoteSession — 懒加载注入', () => {
           },
         }),
       }
-    }))
+    })))
     const before = state.sessions.length
     const loaded = await loadRemoteSession('srv-1')
     expect(loaded).not.toBeNull()
@@ -182,10 +182,10 @@ describe('loadRemoteSession — 懒加载注入', () => {
 
   it('响应缺 session.messages 返回 null，不注入', async () => {
     stubChrome(7788)
-    vi.stubGlobal('fetch', vi.fn(async () => ({
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(async () => ({
       ok: true,
       json: async () => ({ sessionId: 'srv-1', session: null }),
-    })))
+    }))))
     expect(await loadRemoteSession('srv-1')).toBeNull()
     expect(state.sessions).toHaveLength(0)
   })
@@ -195,13 +195,13 @@ describe('loadRemoteSession — 懒加载注入', () => {
     // 预填 50 条本地会话（无 fromRemote），应全部保留
     state.sessions = Array.from({ length: 50 }, () => localSession())
     let n = 0
-    vi.stubGlobal('fetch', vi.fn(async () => ({
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(async () => ({
       ok: true,
       json: async () => ({
         sessionId: 'srv-' + n,
         session: { sessionId: 'srv-' + n++, messages: [{ role: 'user', content: 'x' }] },
       }),
-    })))
+    }))))
     // 无远端缓存可逐：回退驱逐最旧本地，总量守在 50
     const first = await loadRemoteSession('srv-0')
     expect(first).not.toBeNull()

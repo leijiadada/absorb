@@ -43,3 +43,20 @@ export function bridgeRuntimeStub(port: number | null) {
     },
   }
 }
+
+/** 生产 /health 的最小特征响应：net.js 以 service+ok 识别 Absorb 桥。 */
+export function healthBridgeResponse() {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ service: 'absorb-agent', version: 'test', ok: true }),
+  }
+}
+
+/** 包装 fetch 桩：/health 走健康应答，其余请求交给 impl。 */
+export function withHealthFetch(impl: (url: string, opts?: RequestInit) => unknown) {
+  return vi.fn((url: string, opts?: RequestInit) => {
+    if (String(url).endsWith('/health')) return Promise.resolve(healthBridgeResponse())
+    return impl(url, opts)
+  })
+}
