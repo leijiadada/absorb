@@ -15,26 +15,22 @@ Be kind and stick to the topic. Constructive discussion and critique are welcome
 
 ## Development setup
 
-Requirements: Go 1.26+, Node.js 24+, [Wails v2 CLI](https://wails.io/docs/gettingstarted/installation), Windows 10/11 (WebView2 Runtime).
+Requirements: Go 1.27+, Node.js 24+, [Wails v2 CLI](https://wails.io/docs/gettingstarted/installation), Windows 10/11 (WebView2 Runtime).
 
 ```bash
 make build      # Build the full desktop artifacts (build/bin)
 make build-cli  # Build the CLI console version
 make run        # Build and launch the desktop app
-make test       # Go unit tests + frontend/extension vitest suite
+make test       # Go unit tests + frontend/extension vitest + visual tests (run E2E separately via make test-extension-e2e)
 ```
 
 Use `make run-cli` to start the headless CLI service when debugging the extension link.
 
 ## Code conventions
 
-- Go: follow `gofmt` / `go vet`; place new logic in the appropriate `internal/` submodule.
+- Go: follow `gofmt` / `go vet`; place new business logic in the appropriate `internal/` submodule. General document-processing capabilities (extraction, chunking, retrieval pipelines) live in the standalone `pkg/document` module, referenced by the host via a `go.mod` replace.
 - Frontend / extension: Vue 3 + Vite + Tailwind; components and scripts should have vitest coverage.
 - Commit messages: describe *what* and *why* clearly, in Chinese or English.
-
-## Design decisions
-
-Product definition, roadmap, and the absorption-loop plan live in `design/` (`orientation.md`, `ld.md`). For changes touching user flows or the data model, align with the design docs before coding.
 
 ## PR workflow
 
