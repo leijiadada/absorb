@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Boxes, Copy, Download, LayoutDashboard, Minus, Settings as SettingsIcon, Square, X } from 'lucide-vue-next'
 import { getStatus, type Status } from './lib/api'
@@ -42,6 +42,24 @@ function winAction(name: 'WindowMinimise' | 'WindowToggleMaximise') {
 const winMinimise = () => winAction('WindowMinimise')
 const winToggleMaximise = () => winAction('WindowToggleMaximise')
 const winClose = () => (window as any).go?.main?.App?.HideToTray?.()
+
+// Go 的 time.Duration.String()：3h0m0s、2m3s、45s。底栏只保留最大的一档。
+function uptimeLabel(raw: string): string {
+  const h = raw.match(/(\d+)h/)
+  const m = raw.match(/(\d+)m/)
+  const s = raw.match(/(\d+(?:\.\d+)?)s/)
+  if (h && Number(h[1]) > 0) return `已运行 ${Number(h[1])} 小时`
+  if (m && Number(m[1]) > 0) return `已运行 ${Number(m[1])} 分钟`
+  if (s) return `已运行 ${Math.max(1, Math.round(Number(s[1])))} 秒`
+  return ''
+}
+
+const footerService = computed(() => {
+  if (!status.value) return '正在连接服务…'
+  if (!status.value.serviceRunning) return '服务未运行'
+  const ran = uptimeLabel(status.value.uptime)
+  return ran ? `服务运行中 · ${ran}` : '服务运行中'
+})
 
 // 最大化状态跟随 Wails 窗口事件切换图标；事件缺失时图标静止但不影响切换功能
 const maximised = ref(false)
@@ -140,7 +158,11 @@ onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
             </div>
           </Transition>
 
-          <div class="mx-auto max-w-[720px] px-6 py-6">
+          <!-- 设置保持阅读宽度；状态和模型随窗口变宽，到 1100 封顶 -->
+          <div
+            class="mx-auto w-full px-6 py-6"
+            :class="route.path === '/settings' ? 'max-w-[720px]' : 'max-w-[1100px]'"
+          >
             <!-- 缓存视图实例：切菜单不再卸载重建，避免每次切换闪"加载中"；
                  数据新鲜度：状态页走共享轮询 ref，模型/设置仅本页可改，缓存即最新。
                  若将来出现跨页面数据变更，上提为共享响应式或用 onActivated 静默刷新。 -->
@@ -163,7 +185,7 @@ onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
           class="status-dot inline-block h-2 w-2 rounded-full"
           :class="!status ? 'border border-muted' : status.serviceRunning ? 'bg-success' : 'bg-danger'"
         />
-        <span>{{ !status ? '正在连接服务…' : status.serviceRunning ? '服务运行中' : '服务未运行' }}</span>
+        <span>{{ footerService }}</span>
       </div>
       <div class="flex items-center gap-3">
         <!-- 横幅的兜底入口：横幅可见时让位，点过 ✕ 后常驻；设置页由更新卡片接管 -->

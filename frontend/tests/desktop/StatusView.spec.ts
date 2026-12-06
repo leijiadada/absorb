@@ -25,6 +25,15 @@ describe('扩展卡四态', () => {
     const w = mountStatus(makeStatus({ extConnected: true, extState: 'connected' }))
     expect(w.text()).toContain('已连接')
     expect(w.text()).toContain('在网页里划词提问即可使用')
+    expect(w.text()).not.toContain('最后活动')
+    w.unmount()
+  })
+
+  it('已连接且有心跳：展示相对的最后活动时间', () => {
+    const w = mountStatus(
+      makeStatus({ extConnected: true, extState: 'connected', extLastSeen: Math.floor(Date.now() / 1000) - 120 }),
+    )
+    expect(w.text()).toContain('最后活动 2 分钟前')
     w.unmount()
   })
 

@@ -57,6 +57,42 @@ type PageImageInput struct {
 	Order int    `json:"order"`
 }
 
+// numberPageImages 按附件数组实际顺序给 PageImages 排序编号（W7）：网页图无正文
+// marker，全部尾部追加，ContentParts 相对顺序 = images 数组顺序——编号与模型
+// 看到的图片次序一致（客户端声明的 order 不采信，附件顺序是唯一事实源）。
+// images 里不存在的 ID（用户已删除/前端降级未发）直接剔除，声明过的图片必须
+// 真实在场，防止模型对不上的"幽灵图片"。
+func numberPageImages(metas []PageImageInput, images []ImageInput) []PageImageInput {
+	if len(metas) == 0 {
+		return nil
+	}
+	pos := make(map[string]int, len(images))
+	for i, im := range images {
+		if im.ID != "" {
+			pos[im.ID] = i
+		}
+	}
+	type ranked struct {
+		meta PageImageInput
+		idx  int
+	}
+	present := make([]ranked, 0, len(metas))
+	for _, m := range metas {
+		if idx, ok := pos[m.ID]; ok {
+			present = append(present, ranked{meta: m, idx: idx})
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	sort.Slice(present, func(i, j int) bool { return present[i].idx < present[j].idx })
+	numbered := make([]PageImageInput, 0, len(present))
+	for i, r := range present {
+		numbered = append(numbered, PageImageInput{ID: r.meta.ID, Alt: r.meta.Alt, Order: i + 1})
+	}
+	return numbered
+}
+
 // ContextInput 划词上下文（扩展端采集）。
 type ContextInput struct {
 	Text          string           `json:"text"`
@@ -170,7 +206,7 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		askCtx.URL = in.Context.URL
 		askCtx.PageMd = in.Context.PageMd
 		askCtx.ContentStatus = in.Context.ContentStatus
-		askCtx.PageImages = in.Context.PageImages
+		askCtx.PageImages = numberPageImages(in.Context.PageImages, in.Images)
 	}
 	// 页面级上下文：无划词提问时兜底取当前浏览页；划词来源 URL 优先，不覆盖。
 	// PageTitle 独立判空：划词已带 URL 时页面标题仍需补齐，供来源渲染与

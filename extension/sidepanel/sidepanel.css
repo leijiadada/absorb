@@ -1031,16 +1031,24 @@ button {
   font-weight: 500;
 }
 
-/* ---------- Composer ---------- */
+/* ---------- Composer ----------
+   悬浮卡片：离开面板底边，灰底从四周露出。不再铺满、不再画上缘分割线。
+   划词标签仍内嵌在 #questionInput，按钮仍在 .composer-actions，结构不变。 */
 .composer {
   flex-shrink: 0;
+  margin: 0 14px 12px;
+  padding: 0 8px 8px 12px;
   background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding: 10px 10px;
+  border: none;
+  border-radius: 22px;
+  box-shadow:
+    0 -6px 14px rgba(29, 29, 31, 0.07),
+    0 6px 14px rgba(29, 29, 31, 0.05);
 }
 
 /* 输入区上方公共区块（dock）：灰底内容域（透明透出 body --bg），仅承载子元素
-   排布；间距由子元素自身 margin 承担，全部隐藏时零占位 */
+   排布；间距由子元素自身 margin 承担，全部隐藏时零占位。
+   与输入区的边界是悬浮卡片的圆角，不再靠整条分割线。 */
 .dock {
   flex-shrink: 0;
   display: flex;
@@ -1058,7 +1066,7 @@ button {
   padding: 8px 10px;
   font-family: inherit;
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 2.5;
   color: var(--text);
   background: transparent;
   /* 背景由 input-shell 统一 */
@@ -1068,6 +1076,11 @@ button {
 #questionInput:disabled {
   opacity: .6;
   cursor: not-allowed;
+}
+
+/* 卡片自身已有内边距，输入框不再另留一圈，划词标签才和左下角图片对齐 */
+.composer #questionInput {
+  padding: 2px 4px 2px 0;
 }
 
 .composer-actions {
@@ -2686,7 +2699,7 @@ button {
 
 /* ---------- 网页建议问题块（doc-suggestions §4.4）：视觉归属内容框 ---------- */
 /* 挂在 dock 公共区块（composer 之外）：背景透出内容区灰底（--bg），与内容框相融；
-   与输入区的边界由 composer 白底 + 上缘分隔线产生，问题块自身不画框 */
+   与输入区的边界是下方悬浮卡片，问题块自身不画框 */
 .web-chips {
   width: 100%;
   margin: 0 0 4px;

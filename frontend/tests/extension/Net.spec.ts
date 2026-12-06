@@ -325,6 +325,29 @@ describe('callAgent — payload 构造', () => {
     expect(body.images).toEqual([images[0]]) // 全字段透传：id/source/alt/dataUrl/mime/w/h
     expect(body.question).toContain('[[absorb-image:img-1]]') // 图片占位符不做替换（替换仅针对划词 [[n]]）
   })
+
+  // W9：source=page 的附件派生 context.pageImages 元数据，后端据此渲染 <page_images> 块
+  it('source=page 附件派生 context.pageImages；手动附件与无 context 场景不产生', async () => {
+    stubChromePort(8901)
+    const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const images = [
+      { id: 'img-manual', source: 'clipboard', alt: '粘贴图', dataUrl: 'data:image/jpeg;base64,X', mime: 'image/jpeg', w: 10, h: 10 },
+      { id: 'page-img-1', source: 'page', alt: '架构图', dataUrl: 'data:image/png;base64,Y', mime: 'image/png', w: 20, h: 20 },
+    ]
+    const page = { url: 'http://p', title: 'T', pageMd: '页面正文', contentStatus: 'full' }
+    await callAgent('总结这一页', [], '', vi.fn(), vi.fn(), undefined, undefined, page, images)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.context.pageImages).toEqual([{ id: 'page-img-1', alt: '架构图', order: 1 }]) // 手动附件不进元数据，order=附件数组下标
+
+    await callAgent('问文字', [], '', vi.fn(), vi.fn(), undefined, undefined, page, [images[0]])
+    const body2 = JSON.parse(fetchMock.mock.calls[1][1].body)
+    expect(body2.context.pageImages).toBeUndefined() // 全手动附件：无元数据
+
+    await callAgent('裸问题', [], '', vi.fn(), vi.fn())
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).context).toBeNull() // 无 context 不凭空构造
+  })
 })
 
 // ---------- callAgentAnswer（ask_user 续答，官方 HITL） ----------

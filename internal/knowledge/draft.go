@@ -127,17 +127,16 @@ type ModelResolver interface {
 	Current(ctx context.Context) (model.Model, *store.ModelConfig, error)
 }
 
-// draftGenConfig 草稿生成参数：低温保忠实，限长控成本，关思考控延迟。
+// draftGenConfig 草稿生成参数：低温保忠实，关思考控延迟。输出不设上限，
+// 思考已关时正文体量小（标题+百余字 JSON），交给模型侧默认约束。
 // 独立于问答侧 per-model 聊天参数（DynamicModel.Current 返回底层客户端，
 // 不经其 GenerateContent 包装，聊天参数覆盖自然不生效）。
 func draftGenConfig(req *model.Request) {
 	disabled := false
 	temp := 0.2
-	maxTokens := 256
 	req.GenerationConfig = model.GenerationConfig{
 		Stream:          false,
 		Temperature:     &temp,
-		MaxTokens:       &maxTokens,
 		ThinkingEnabled: &disabled,
 	}
 }

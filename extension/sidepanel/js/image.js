@@ -200,16 +200,18 @@ function cropImage(full, rect) {
 
 // 按来源分流的压缩预设（方案 C）：区域/元素截图（共用同一条 cropImage 路径）文字
 // 信息密集，质量优先 0.9；视口截图布局参考为主，0.8 控体积；上传尊重原图，仅超宽
-// 缩到 1600。小图不放大由 compressImage 内部保证（w > maxW 才缩）。
+// 缩到 1600；页面正文配图（W9）随问发送，1280/0.8 控体积。小图不放大由
+// compressImage 内部保证（w > maxW 才缩）。
 // 导出供 vitest 防漂移断言（frontend/tests/extension/Image.spec.ts）。
 export const COMPRESS_PRESET = {
   crop:     { maxW: 1280, quality: 0.9 },
   viewport: { maxW: 1280, quality: 0.8 },
   upload:   { maxW: 1600, quality: 0.85 },
+  page:     { maxW: 1280, quality: 0.8 },
 };
 
 // 等比缩到 maxW 以内，按指定格式编码（默认 JPEG 控体积；页面图策略传原格式）
-function compressImage(dataUrl, maxW, quality, outMime = 'image/jpeg') {
+export function compressImage(dataUrl, maxW, quality, outMime = 'image/jpeg') {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -223,27 +225,6 @@ function compressImage(dataUrl, maxW, quality, outMime = 'image/jpeg') {
     img.onerror = reject;
     img.src = dataUrl;
   });
-}
-
-// ---------- 页面图格式策略（F6，仅 source=page 使用，W 系列网页图预选复用） ----------
-// 截图/粘贴预设不动（COMPRESS_PRESET，Image.spec.ts 基线）。架构图/流程图多为
-// PNG，强转 JPEG 会糊掉小字——原格式优先；JPEG 0.85 控体积；GIF 只取首帧转 PNG；
-// SVG 是矢量描述，视觉模型读不了位图，直接不发。
-export function pickPageFormat(mime) {
-  if (mime === 'image/png' || mime === 'image/webp') return { mime, quality: undefined };
-  if (mime === 'image/jpeg') return { mime: 'image/jpeg', quality: 0.85 };
-  if (mime === 'image/gif') return { mime: 'image/png', quality: undefined };
-  return null;
-}
-
-// 页面图尺寸上限：与 upload 同档（尊重原图，仅超宽缩到 1600），不用截图档
-const PAGE_IMAGE_MAX_W = 1600;
-
-// 页面图处理入口：svg/未知格式返回 null（调用方跳过该图），其余返回压缩结果
-export async function processPageImage(dataUrl, mime) {
-  const fmt = pickPageFormat(mime);
-  if (!fmt) return null;
-  return compressImage(dataUrl, PAGE_IMAGE_MAX_W, fmt.quality, fmt.mime);
 }
 
 function fileToDataUrl(file) {
@@ -294,6 +275,41 @@ function openImagePreview(dataUrl, w, h) {
 }
 
 // ---------- 附件渲染 ----------
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function buildAttachmentChip(img) {
+  const chip = document.createElement('span');
+  chip.className = 'image-chip';
+  chip.dataset.iid = img.id;
+
+  const thumb = document.createElement('img');
+  thumb.className = 'thumb';
+  thumb.src = img.dataUrl;
+  thumb.alt = '';
+  // 远程图带来源域名：多来源混用后仍能分辨这张图来自哪一站
+  thumb.title = [img.alt, img.sourceUrl ? hostOf(img.sourceUrl) : '', img.w + '×' + img.h]
+    .filter(Boolean).join(' · ');
+  thumb.style.cursor = 'pointer';
+  thumb.addEventListener('click', () => openImagePreview(img.dataUrl, img.w, img.h));
+
+  const x = document.createElement('button');
+  x.className = 'img-x';
+  x.type = 'button';
+  x.setAttribute('role', 'button');
+  x.setAttribute('aria-label', t('ui.imageRemove'));
+  x.title = t('ui.imageRemove');
+  x.textContent = '×';
+
+  chip.append(thumb, x);
+  return chip;
+}
+
 export function renderAttachments() {
   const box = els.attachments;
   box.innerHTML = '';
@@ -302,37 +318,14 @@ export function renderAttachments() {
   const chips = composerAssets.filter((a) => !a.inline);
   if (chips.length === 0) { box.hidden = true; return; }
   box.hidden = false;
-  for (const img of chips) {
-    const chip = document.createElement('span');
-    chip.className = 'image-chip';
-    chip.dataset.iid = img.id;
-
-    const thumb = document.createElement('img');
-    thumb.className = 'thumb';
-    thumb.src = img.dataUrl;
-    thumb.alt = '';
-    thumb.title = img.w + '×' + img.h;
-    thumb.style.cursor = 'pointer';
-    thumb.addEventListener('click', () => openImagePreview(img.dataUrl, img.w, img.h));
-
-    const x = document.createElement('button');
-    x.className = 'img-x';
-    x.type = 'button';
-    x.setAttribute('role', 'button');
-    x.setAttribute('aria-label', t('ui.imageRemove'));
-    x.title = t('ui.imageRemove');
-    x.textContent = '×';
-
-    chip.append(thumb, x);
-    box.appendChild(chip);
-  }
+  for (const img of chips) box.appendChild(buildAttachmentChip(img));
 }
 
-// ComposerAsset 唯一新增入口（8.md §2.4）：截图/上传/粘贴/网页图全部经此入库。
+// ComposerAsset 唯一新增入口（8.md §2.4）：截图/上传/粘贴全部经此入库。
 // partial: { source, dataUrl, mime, w, h, alt?, sourceUrl? }；id 与缩略图在此统一生成。
 // 方案 D：同步生成 192px 缩略（compressImage 小图不放大）随消息持久化供历史气泡预览
 // ——原图不写 storage（发送后即弃），仅缩略 dataURL 进 chrome.storage。
-async function addComposerAsset(partial) {
+export async function addComposerAsset(partial) {
   let thumb;
   try {
     thumb = (await compressImage(partial.dataUrl, 192, 0.7)).dataUrl;

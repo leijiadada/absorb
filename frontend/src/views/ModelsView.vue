@@ -13,7 +13,7 @@ import {
   type ModelTestResult,
 } from '../lib/api'
 import { PROVIDERS, providerIcon, providerName, type ProviderPreset } from '../lib/providers'
-import { sanitizeError } from '../lib/messages'
+import { MODEL_MESSAGES, sanitizeError } from '../lib/messages'
 
 const list = ref<ModelConfigView[]>([])
 const loading = ref(true)
@@ -65,6 +65,14 @@ const formErr = ref('')
 const saving = ref(false)
 const testing = ref(false)
 const testRes = ref<ModelTestResult | null>(null)
+
+// 测试失败文案：后端带稳定码直查映射表；无码（旧后端/本地异常）走 sanitizeError 消毒
+const testErr = computed(() => {
+  if (!testRes.value || testRes.value.ok) return ''
+  const code = testRes.value.code
+  if (code && MODEL_MESSAGES[code]) return MODEL_MESSAGES[code]
+  return sanitizeError(testRes.value.error)
+})
 
 // 输出上限快捷档位（点击直接填入输入框）
 const outputChips = [
@@ -245,7 +253,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
         <span>添加模型</span>
       </button>
     </div>
-    <p class="mb-4 text-sm text-muted">配置 API Key 添加更多可用模型，提问使用当前选中的模型。</p>
+    <p class="mb-4 text-sm text-muted">点「设为当前」切换提问使用的模型。当前行不用再点。</p>
 
     <div v-if="loading" class="text-sm text-muted">加载中…</div>
     <div v-else-if="list.length === 0" class="card text-sm text-muted">
@@ -266,9 +274,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
           <tr
             v-for="m in list"
             :key="m.id"
-            class="table-row cursor-pointer border-b border-brd last:border-b-0 hover:bg-primary-soft"
-            :title="m.isDefault ? '' : '点击设为当前使用'"
-            @click="chooseDefault(m)"
+            class="table-row border-b border-brd last:border-b-0"
           >
             <td class="px-5 py-3">
               <div class="flex items-center gap-2.5">
@@ -293,7 +299,14 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
               <span :class="m.hasKey ? 'text-success' : 'text-warning'">{{ m.hasKey ? '已配置' : '未配置' }}</span>
             </td>
             <td class="px-3 py-3 text-right">
-              <div class="inline-flex gap-1">
+              <div class="inline-flex items-center gap-1">
+                <button
+                  v-if="!m.isDefault"
+                  class="mr-1 whitespace-nowrap text-sm text-primary hover:underline"
+                  @click="chooseDefault(m)"
+                >
+                  设为当前
+                </button>
                 <button class="icon-btn" title="编辑" @click.stop="openEdit(m)">
                   <Pencil :size="15" />
                 </button>
@@ -456,7 +469,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
 
             <p v-if="formErr" class="text-sm text-danger">{{ formErr }}</p>
             <p v-if="testRes && testRes.ok" class="text-sm text-success">连接成功 · {{ testRes.latencyMs }}ms</p>
-            <p v-else-if="testRes && !testRes.ok" class="text-sm text-danger">{{ testRes.error }}</p>
+            <p v-else-if="testRes && !testRes.ok" class="text-sm text-danger">{{ testErr }}</p>
           </div>
 
           <div class="mt-5 border-t border-brd pt-4">

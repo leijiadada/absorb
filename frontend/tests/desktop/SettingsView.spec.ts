@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import SettingsView from '../../src/views/SettingsView.vue'
-import { mockBackend, testRouter, settle } from './helpers'
+import { makeSettings, mockBackend, testRouter, settle } from './helpers'
 import { useUpdate } from '../../src/lib/update'
 
 type Handlers = Record<string, (...args: any[]) => any>
@@ -97,6 +97,38 @@ describe('更新卡片', () => {
     expect(w.text()).toContain('网络连接失败')
     expect(w.text()).not.toContain('发现新版本')
     expect(w.text()).not.toContain('connection refused')
+    w.unmount()
+  })
+})
+
+describe('记忆与代理', () => {
+  it('长期记忆开关立即保存，不带上未保存的代理草稿', async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    const w = mountSettings({
+      GetSettings: () => Promise.resolve(makeSettings({ memoryEnabled: false, proxyUrl: '' })),
+      SaveSettings: save,
+    })
+    await settle()
+    await w.get('[role="switch"]').trigger('click')
+    await settle()
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save.mock.calls[0][0].memoryEnabled).toBe(true)
+    expect(save.mock.calls[0][0].proxyUrl).toBe('')
+    w.unmount()
+  })
+
+  it('跟随系统时不显示手动地址，手动模式才显示', async () => {
+    const w = mountSettings({
+      GetSettings: () =>
+        Promise.resolve(makeSettings({ proxyUrl: '', systemProxy: '127.0.0.1:7897' })),
+    })
+    await settle()
+    expect(w.text()).toContain('系统代理 127.0.0.1:7897')
+    expect(w.text()).toContain('只保存代理')
+    expect(w.find('input[placeholder="例如 http://127.0.0.1:7897"]').exists()).toBe(false)
+    await w.get('select').setValue('manual')
+    expect(w.find('input[placeholder="例如 http://127.0.0.1:7897"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('系统代理 127.0.0.1:7897')
     w.unmount()
   })
 })

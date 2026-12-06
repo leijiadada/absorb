@@ -15,8 +15,10 @@ import {
   scrollToBottom, isNearBottom, updateAskBtn, showToast, hideToast
 } from './render.js';
 import { renderAttachments, setImageGate } from './image.js';
+import { selectPageImages, downloadPageImages } from './page-images.js';
 import { isPdfUrl, readyDocumentId } from './doccard.js';
 import { notifyAsked } from './webchips.js';
+import { captureActivePage, refreshPageSnapshot } from './page-context.js';
 
 // 当前流式的 AbortController(模块级,stopStreaming 与 streamAssistantReply 共享)
 // null 表示无流式在跑;主动停止时 abort,后端框架 ctx 取消自动停止生成
@@ -42,6 +44,8 @@ export function consumeAndRenderChips() {
     const fresh = await consumePendingQuotes();
     if (fresh && fresh.length) {
       fresh.forEach((q) => appendNewQuoteChip(q));
+      // 新划词覆盖同页快照：划词链刚做过一次同规则整页提取，提问采集直接复用
+      refreshPageSnapshot(fresh.find((q) => q.pageMd));
       renderMessages();
       renderHistoryList();
       updatePlaceholder();
@@ -88,15 +92,11 @@ async function getActivePage() {
         documentId: await readyDocumentId(tab.url)
       };
     }
-    const page = { url: tab.url, title: tab.title || '', pageMd: '', contentStatus: '' };
+    // 快照缓存（page-context）：30s 内同页多入口复用一次扫描；注入失败保持
+    // 空 pageMd 形态返回（后端回退 fetch_page 现状行为）
+    let page = { url: tab.url, title: tab.title || '', pageMd: '', contentStatus: '' };
     try {
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['sidepanel/vendor/defuddle.min.js', 'html-pruner.js', 'pageconvert.js', 'grab.js']
-      });
-      const r = results && results[0] && results[0].result;
-      if (r && r.pageMd) page.pageMd = r.pageMd;
-      if (r && r.contentStatus) page.contentStatus = r.contentStatus;
+      page = await captureActivePage(tab);
     } catch (e) {
       console.warn('[Absorb] 无划词页面采集失败，回退 fetch_page:', e);
     }
@@ -155,7 +155,18 @@ export async function submitQuestion() {
   if (!s) s = newSession();
   // 提交时实时采集当前浏览页，随请求发给 agent（无划词提问时后端注入 <page_url>）
   const page = await getActivePage();
-  await runConversationOn(s, displayQ, sendQ, refQuotes, page, images);
+  // 页面正文配图随问发送（W9）：过了评分门槛的内容图本就是正文的一部分，随当轮
+  // 一并发给模型（等价"复制正文包含图片"语义）；手动已带图时不叠加，避免稀释
+  // 用户刻意挑选的附件。下载失败/无达标图完全静默，走原链路
+  let sendImages = images;
+  if (!images.length && hasVisionModel() && page && Array.isArray(page.images) && page.images.length) {
+    const autoAssets = await downloadPageImages(selectPageImages(page.images, images.length));
+    if (autoAssets.length) {
+      sendImages = images.concat(autoAssets);
+      showToast(t('ui.pageImagesAttached', { n: autoAssets.length }));
+    }
+  }
+  await runConversationOn(s, displayQ, sendQ, refQuotes, page, sendImages);
 }
 
 // 把问题推进会话并触发流式回答

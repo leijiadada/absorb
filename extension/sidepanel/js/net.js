@@ -166,6 +166,14 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
     pageMd: page.pageMd,
     contentStatus: page.contentStatus || ''
   } : null);
+  // 页面配图元数据（W9）：source=page 的资产对应 <page_images> 块，向模型声明
+  // "当前网页实际发送了哪些视觉材料与编号"。仅当轮消费不落页面缓存；order
+  // 后端会按附件数组实际顺序重排，此处仅占位
+  const pageImageMetas = (Array.isArray(images) ? images : [])
+    .map((m, i) => (m && m.source === 'page' ? { id: m.id, alt: m.alt || '', order: i } : null))
+    .filter(Boolean);
+  if (context && pageImageMetas.length) context.pageImages = pageImageMetas;
+
   const payload = {
     question,
     context,

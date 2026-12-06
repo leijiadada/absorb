@@ -34,6 +34,16 @@ describe('App 布局与状态', () => {
     w.unmount()
   })
 
+  it('服务运行中时底栏带上运行时长', async () => {
+    mockBackend({ GetStatus: () => Promise.resolve(makeStatus({ serviceRunning: true, uptime: '2m3s' })) })
+    const router = testRouter()
+    const w = mount(App, { global: { plugins: [router] } })
+    await router.isReady()
+    await settle()
+    expect(w.text()).toContain('服务运行中 · 已运行 2 分钟')
+    w.unmount()
+  })
+
   it('服务运行失败时状态栏红点 + 文案', async () => {
     mockBackend({ GetStatus: () => Promise.resolve(makeStatus({ serviceRunning: false })) })
     const router = testRouter()

@@ -1,7 +1,7 @@
 // webchips.js —— 普通网页的建议提问 chips（doc-suggestions-design.md §4.4）：
 // 活动标签页非注册文档类型（DOC_TYPES 未命中，普通网页无文档卡）时，内容区
 // 尾部问题块（#webChips，位于提问框上方）显示 2 个基于页面章节标题的成句
-// 问题——视觉归属内容区（灰底无框），与输入区的边界由 composer 白底分隔线产生。
+// 问题——视觉归属内容区（灰底无框），和输入区之间靠悬浮卡片分开。
 // 素材 = grab.js 采集的 pageMd 标题行（客户端就地抽取，零服务端往返）；
 // 组句 = 客户端轻模板（语言跟随文档/页面，不新增服务端 i18n）。
 // 点击落输入框走 submitQuestion 全链路（无划词采集当前页注入 pageMd，回答
@@ -11,6 +11,7 @@
 // 同页刷新不再出现；换到其他页面后 refresh 解除并按新页重新组句。
 import { detectDocType } from './doccard.js';
 import { t } from './i18n.js';
+import { captureActivePage } from './page-context.js';
 
 // 暂时下线开关：false 时不渲染 chips、不挂标签页监听（#webChips 容器保持隐藏），恢复展示改回 true
 const WEB_CHIPS_ENABLED = false;
@@ -48,8 +49,8 @@ function extractTitles(pageMd) {
   return titles;
 }
 
-// capturePageMd 采集当前活动页 pageMd（与 conversation.getActivePage 同款注入
-// 文件序列）。文档类型/非 http(s)/未加载完（导航中间态与错误页注入必败，等
+// capturePageMd 采集当前活动页 pageMd（走 page-context 快照缓存，与提问采集
+// 共用同一次注入）。文档类型/非 http(s)/未加载完（导航中间态与错误页注入必败，等
 // onUpdated status=complete 再触发）/注入失败 → null（静默：无 chips 宁缺勿错）。
 async function capturePageMd() {
   try {
@@ -57,12 +58,8 @@ async function capturePageMd() {
     if (!tab || !tab.url || !/^https?:\/\//i.test(tab.url)) return null;
     if (detectDocType(tab.url)) return null; // 文档类型走文档卡，互斥
     if (tab.status !== 'complete') return null; // 加载中/错误页：注入必败，等加载完成再试
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ['sidepanel/vendor/defuddle.min.js', 'html-pruner.js', 'pageconvert.js', 'grab.js']
-    });
-    const r = results && results[0] && results[0].result;
-    return r && r.pageMd ? r.pageMd : '';
+    const page = await captureActivePage(tab);
+    return page.pageMd || '';
   } catch (e) {
     console.warn('[Absorb] webchips 页面采集失败（该页无 chips，不影响提问）:', e);
     return null;

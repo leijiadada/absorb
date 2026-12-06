@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ChevronDown, Download, ExternalLink, RefreshCw } from 'lucide-vue-next'
 import { getSettings, saveSettings, type Settings } from '../lib/api'
+import { sanitizeError } from '../lib/messages'
 import { useUpdate } from '../lib/update'
 
 const form = ref<Settings>({
@@ -20,6 +21,10 @@ const proxyMode = ref<'system' | 'manual'>('system')
 const loading = ref(true)
 const saving = ref(false)
 const saved = ref(false)
+const memorySaving = ref(false)
+const memoryErr = ref('')
+// 记忆开关单独保存，不能把代理输入框里还没点保存的草稿一起写进去
+const savedProxyUrl = ref('')
 
 const { view, checking, applying, progress, error, statusMessage, check, apply, initUpdate, openExternal } =
   useUpdate()
@@ -38,6 +43,7 @@ const versionText = computed(() =>
 onMounted(async () => {
   try {
     form.value = await getSettings()
+    savedProxyUrl.value = form.value.proxyUrl
     proxyMode.value = form.value.proxyUrl ? 'manual' : 'system'
   } finally {
     loading.value = false
@@ -49,14 +55,30 @@ async function save() {
   if (saving.value) return
   saving.value = true
   try {
-    await saveSettings({
-      ...form.value,
-      proxyUrl: proxyMode.value === 'manual' ? form.value.proxyUrl : '',
-    })
+    const proxyUrl = proxyMode.value === 'manual' ? form.value.proxyUrl : ''
+    await saveSettings({ ...form.value, proxyUrl })
+    savedProxyUrl.value = proxyUrl
+    form.value.proxyUrl = proxyUrl
     saved.value = true
     window.setTimeout(() => (saved.value = false), 4000)
   } finally {
     saving.value = false
+  }
+}
+
+async function toggleMemory() {
+  if (memorySaving.value || loading.value) return
+  const next = !form.value.memoryEnabled
+  form.value.memoryEnabled = next
+  memorySaving.value = true
+  memoryErr.value = ''
+  try {
+    await saveSettings({ ...form.value, memoryEnabled: next, proxyUrl: savedProxyUrl.value })
+  } catch (e) {
+    form.value.memoryEnabled = !next
+    memoryErr.value = sanitizeError(e)
+  } finally {
+    memorySaving.value = false
   }
 }
 </script>
@@ -72,9 +94,24 @@ async function save() {
       <div class="card flex items-center justify-between gap-4">
         <div>
           <div class="text-sm font-medium">长期记忆</div>
-          <p class="mt-0.5 text-xs text-muted">记住你的背景与偏好，让回答更贴合你。</p>
+          <p class="mt-0.5 text-xs text-muted">记住你的背景与偏好。更改后立即生效。</p>
+          <p v-if="memoryErr" class="mt-1 text-xs text-danger">{{ memoryErr }}</p>
         </div>
-        <input v-model="form.memoryEnabled" type="checkbox" class="size-4 shrink-0 accent-primary" />
+        <button
+          type="button"
+          role="switch"
+          class="relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-55"
+          :class="form.memoryEnabled ? 'bg-primary' : 'bg-brd'"
+          :aria-checked="form.memoryEnabled"
+          :disabled="memorySaving"
+          :title="form.memoryEnabled ? '关闭长期记忆' : '开启长期记忆'"
+          @click="toggleMemory"
+        >
+          <span
+            class="absolute top-0.5 size-4 rounded-full bg-white transition-transform"
+            :class="form.memoryEnabled ? 'left-[18px]' : 'left-0.5'"
+          />
+        </button>
       </div>
 
       <!-- 网络代理：标题行右 select，状态折叠为摘要行，保存随卡 -->
@@ -82,7 +119,9 @@ async function save() {
         <div class="flex items-center justify-between gap-4">
           <div>
             <div class="text-sm font-medium">网络代理</div>
-            <p class="mt-0.5 text-xs text-muted">自动跟随系统代理设置</p>
+            <p class="mt-0.5 text-xs text-muted">
+              {{ proxyMode === 'manual' ? '使用固定代理地址，保存后生效。' : '跟随系统时不再填写手动地址。' }}
+            </p>
           </div>
           <!-- .input 是 width:100%（无 layer CSS，优先级高于 Tailwind w-32），定宽靠外层容器 -->
           <div class="w-32 shrink-0">
@@ -128,18 +167,21 @@ async function save() {
           </div>
         </div>
 
-        <!-- 手动：固定代理地址输入 -->
-        <div v-else class="mt-4 border-t border-brd pt-3">
+        <!-- 手动：固定代理地址输入。不能用上面例外列表的 v-else，否则跟随系统时也会露出输入框 -->
+        <div v-if="proxyMode === 'manual'" class="mt-4 border-t border-brd pt-3">
           <input v-model.trim="form.proxyUrl" class="input" placeholder="例如 http://127.0.0.1:7897" />
           <p class="mt-1 text-xs text-muted">填写固定代理地址；切回"跟随系统"并保存即清除。</p>
         </div>
 
         <!-- 保存收进作用对象（grouping：按钮贴近它影响的东西） -->
-        <div class="mt-4 flex items-center justify-end gap-3">
-          <span v-if="saved" class="text-xs text-success">已保存，改动即时生效。</span>
-          <button class="btn btn-primary" :disabled="saving" @click="save">
-            {{ saving ? '保存中…' : '保存' }}
-          </button>
+        <div class="mt-4 flex items-center justify-between gap-3">
+          <span class="text-xs text-muted">只保存代理</span>
+          <span class="flex items-center gap-3">
+            <span v-if="saved" class="text-xs text-success">已保存，改动即时生效。</span>
+            <button class="btn btn-primary" :disabled="saving" @click="save">
+              {{ saving ? '保存中…' : '保存' }}
+            </button>
+          </span>
         </div>
       </div>
 

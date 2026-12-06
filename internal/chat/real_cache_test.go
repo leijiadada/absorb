@@ -52,7 +52,7 @@ func TestRealL1BudgetDegrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构建提示词策略失败: %v", err)
 	}
-	runner, err := NewRunner(cfg, func() string { return "" }, ps, svc, NewMemoryGate(false))
+	runner, err := NewRunner(cfg, func() string { return "" }, probeClient(t, cfg, cfg.Model.Name, cfg.Model.APIKey), ps, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("构建 runner 失败: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestRealCacheHitRate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构建提示词策略失败: %v", err)
 	}
-	runner, err := NewRunner(cfg, func() string { return "" }, ps, svc, NewMemoryGate(false))
+	runner, err := NewRunner(cfg, func() string { return "" }, probeClient(t, cfg, cfg.Model.Name, cfg.Model.APIKey), ps, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("构建 runner 失败: %v", err)
 	}

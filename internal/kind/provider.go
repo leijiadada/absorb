@@ -90,6 +90,8 @@ func (p Provider) Variant() Variant {
 	case ProviderMiniMax:
 		return VariantMiniMax
 	default:
+		// siliconflow 等聚合渠道挂多家模型，厂商维度定方言会误伤非 Qwen 系列，
+		// 交由 VariantFor 按模型名推断（见 variant.go）。
 		return ""
 	}
 }

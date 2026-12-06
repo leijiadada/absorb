@@ -37,11 +37,15 @@ function readBody(req) {
 
 // 最近一次 /api/ask payload：scope-isolation / knowledge 用例用它断言请求归属
 export let lastAsk = null;
+// /api/ask 请求历史（调试用，cap 6，/__ask-script null 时重置）
+let askHistory = [];
 // 最近一次 /api/knowledge payload；originEventId 已保存集合（模拟服务端幂等去重）
 let lastSave = null;
 const savedEvents = new Set();
 // /api/knowledge 故障注入开关（保存失败提示用例）
 let knowledgeFail = false;
+// /api/capabilities 覆盖开关（W8 非视觉模型路径回归）：null=默认放开图片链路
+let capsOverride = null;
 // 用例可经 POST /__ask-script 定制 SSE 事件序列（超时/断流/错误码等场景）
 let askScript = null;
 // ask_user 续答剧本队列：每次 POST /api/ask/answer 依次消费一个剧本（连环追问
@@ -108,6 +112,16 @@ const mock = http.createServer(async (req, res) => {
   switch (url.pathname) {
     case '/__last-ask':
       return json(res, { lastAsk });
+    case '/__ask-history':
+      // 调试端点：每次 /api/ask 的摘要（question 长度/标记数/images 数与来源）
+      return json(res, {
+        history: askHistory.map((b) => ({
+          qLen: String(b?.question || '').length,
+          markers: (String(b?.question || '').match(/\[\[absorb-image:/g) || []).length,
+          imgs: Array.isArray(b?.images) ? b.images.length : -1,
+          sources: Array.isArray(b?.images) ? b.images.map((m) => m.source).join(',') : '',
+        })),
+      });
     case '/__ask-script':
       if (body === null) {
         // 还原默认脚本的同时重置全部 mock 记录态，杜绝跨 spec 文件泄漏
@@ -121,6 +135,8 @@ const mock = http.createServer(async (req, res) => {
         lastVisualEvents = null;
         answerScripts = [];
         lastAnswer = null;
+        capsOverride = null;
+        askHistory = [];
       }
       askScript = body;
       return json(res, { ok: true });
@@ -168,15 +184,22 @@ const mock = http.createServer(async (req, res) => {
     case '/__knowledge-fail':
       knowledgeFail = !!body?.on;
       return json(res, { ok: true, knowledgeFail });
+    case '/__caps':
+      // 覆盖 /api/capabilities 的 imageSupport（null 还原默认放开）；面板重开生效
+      capsOverride = body === null ? null : !!body?.imageSupport;
+      return json(res, { ok: true, imageSupport: capsOverride });
     case '/health':
       return json(res, { ok: true });
     case '/api/capabilities':
-      // e2e 需要跑图片链路（粘贴/附件），能力开关放开（前端软闸默认开放同口径）
-      return json(res, { imageSupport: true });
+      // e2e 需要跑图片链路（粘贴/附件），能力开关放开（前端软闸默认开放同口径）；
+      // /__caps 可覆盖为 false 走非视觉模型回归
+      return json(res, { imageSupport: capsOverride === null ? true : capsOverride });
     case '/api/cancel':
       return json(res, { ok: true });
     case '/api/ask': {
       lastAsk = body;
+      askHistory.push(body);
+      if (askHistory.length > 6) askHistory.shift();
       return sse(res, askScript || defaultAskScript(body));
     }
     case '/api/ask/answer': {

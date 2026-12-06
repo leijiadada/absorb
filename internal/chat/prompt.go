@@ -435,6 +435,30 @@ func contentStatusBlock(c AskContext) string {
 	return b.String()
 }
 
+// pageImagesTagRe 防伪造标签闭合：alt 为页面派生文本，可能撞上 </page_images> 序列。
+var pageImagesTagRe = regexp.MustCompile(`(?i)</page_images`)
+
+// pageImagesBlock 渲染 <page_images> 块（W7）：声明随消息实际发送的网页配图清单。
+// 编号已由 numberPageImages 按附件数组顺序重排（= 模型侧 ContentParts 相对顺序），
+// 声明过的图片必然真实在场。核心指令是"看图不要猜"：视觉材料在场时模型不得
+// 仅凭 alt/文件名编造图片内容。元数据为空（无预选/当轮删完）不渲染空块。
+func pageImagesBlock(c AskContext) string {
+	if len(c.PageImages) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<page_images>\n当前网页的 %d 张配图已随本条消息以图片形式一并发送，按出现顺序编号：\n", len(c.PageImages))
+	for _, pi := range c.PageImages {
+		alt := strings.TrimSpace(pi.Alt)
+		if alt == "" {
+			alt = "（未命名图）"
+		}
+		fmt.Fprintf(&b, "%d. %s\n", pi.Order, pageImagesTagRe.ReplaceAllString(alt, "< /page_images"))
+	}
+	b.WriteString("编号与图片发送顺序一致。回答涉及这些图片的问题时，请以实际图像内容为准，不要仅凭图片名称或上述描述文字推断图片内容。\n</page_images>\n\n")
+	return b.String()
+}
+
 func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	var b strings.Builder
 	// 首轮（带新划词）：完整模板，user message 开头放强指令利用 GLM 的开头偏置
@@ -442,6 +466,7 @@ func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	if strings.TrimSpace(c.SelectedText) != "" {
 		b.WriteString("请基于以下材料解释问题，可补充背景知识、类比或举例帮助理解。\n\n")
 		b.WriteString(contentStatusBlock(c))
+		b.WriteString(pageImagesBlock(c))
 		// 页面级上下文优先注入：标题/章节路径锚定术语所属领域，消除通用词歧义
 		if strings.TrimSpace(c.PageContext) != "" {
 			b.WriteString("<page_context>\n")
@@ -471,6 +496,7 @@ func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	// 追问（无新划词）：重申会话参考材料，让 flash 模型在最新 user message 尾部看到材料
 	if strings.TrimSpace(c.ReferenceMaterial) != "" {
 		b.WriteString(contentStatusBlock(c))
+		b.WriteString(pageImagesBlock(c))
 		b.WriteString(pageContentBlock(c))
 		b.WriteString(pageURLBlock(c))
 		b.WriteString("<reference_material>\n")
@@ -482,6 +508,7 @@ func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	}
 	// 无任何参考材料：直接发问题（可能带当前浏览页内容或 URL）
 	b.WriteString(contentStatusBlock(c))
+	b.WriteString(pageImagesBlock(c))
 	b.WriteString(pageContentBlock(c))
 	b.WriteString(pageURLBlock(c))
 	b.WriteString("问题：")

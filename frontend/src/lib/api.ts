@@ -67,6 +67,7 @@ export interface ModelConfigInput {
 export interface ModelTestResult {
   ok: boolean
   latencyMs: number
+  code?: string // errs 稳定错误码（如 model.auth_invalid），按 MODEL_MESSAGES 映射中文
   error: string
 }
 
