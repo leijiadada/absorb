@@ -33,7 +33,11 @@ docs/pdf/
 e2e/node_modules/
 e2e/extension/test-results/
 e2e/extension/playwright-report/
+e2e/test-results/
 frontend/test-results/
+# 误在根目录跑 vitest/playwright 产生的缓存与产物
+/node_modules/
+/test-results/
 # vitest 覆盖率报告
 frontend/coverage/
 
