@@ -154,7 +154,7 @@ func newRerankServer(t *testing.T, results int, scores []float64) *httptest.Serv
 	}))
 }
 
-// TestRerankMissingSentinel results 数量少于输入时，未覆盖位为哨兵 -1e9
+// TestRerankMissingSentinel results 数量少于输入时，未覆盖位为端口哨兵 RerankMissingScore
 //（排序必然沉底），已覆盖位按输入序还原。
 func TestRerankMissingSentinel(t *testing.T) {
 	srv := newRerankServer(t, 2, []float64{0.9, 0.1}) // 只回前 2 条
@@ -167,7 +167,7 @@ func TestRerankMissingSentinel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rerank: %v", err)
 	}
-	if len(out) != 3 || out[0] != 0.9 || out[1] != 0.1 || out[2] != rerankMissingScore {
+	if len(out) != 3 || out[0] != 0.9 || out[1] != 0.1 || out[2] != document.RerankMissingScore {
 		t.Fatalf("scores = %v, want [0.9 0.1 sentinel]", out)
 	}
 }

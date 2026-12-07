@@ -39,9 +39,11 @@ type VectorSource interface {
 	Search(ctx context.Context, vec []float32, f Filter, topK int) ([]Scored, error)
 }
 
-// rerankMissingScore 精排分数哨兵：未返回分数的文档位置由实现方填充此值
+// RerankMissingScore 精排分数哨兵：未返回分数的文档位置由实现方填充此值
 // （排序时必然沉底）；全部位置均为哨兵时编排按失败降级融合序。
-const rerankMissingScore = -1e9
+// 宿主侧实现（internal/retrieval）填充同值，经 docadapter float32 转换后
+// 依赖与本值相等，改动任一侧须同步。
+const RerankMissingScore = -1e9
 
 // Reranker 可选精排端口：按与 query 的相关度对 texts 打分（分数越高越相关），
 // 返回值与输入一一对应。失败返回错误，编排降级融合序（保持原序）。

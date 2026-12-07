@@ -40,6 +40,8 @@ const defaultRerankTopN = 16
 const defaultRerankLexSeed = 25
 
 // rerankMissingScore 未返回分数的文档位置的哨兵值（排序时必然沉底）。
+// 契约：须与 pkg/document 端口哨兵 RerankMissingScore 同值——docadapter 的
+// float32 转换依赖该等价性，改动须两侧同步（adapter_test 有契约锁定测试）。
 const rerankMissingScore = -1e9
 
 var (

@@ -66,6 +66,9 @@ installer: build | ensure-iscc ## 生成 Inno Setup 安装程序（ISCC 环境�
 test-go: pack-assets ## 运行 Go 单元测试（禁用缓存，失败即停）
 	$(GO) test -count=1 -timeout 300s -failfast ./...
 
+test-pkgdoc: ## 运行嵌套文档库 pkg/document 测试（独立 module，主 module 测试不覆盖）
+	$(GO) test -C pkg/document -count=1 -timeout 300s ./...
+
 test-web: $(NM_STAMP) ## 运行前端与扩展单元测试（vitest，tests/desktop + tests/extension）
 	$(PS) "cd frontend; npx vitest run; if (\$$LASTEXITCODE -ne 0) { exit 1 }"
 
@@ -75,7 +78,7 @@ test-extension-e2e: $(E2E_STAMP) ## 扩展 E2E（Playwright 真实 Chromium；�
 test-visual: ## 运行 Visual Explanation 纯 JS 单测（node --test，tests/visual，零依赖免 npm install）
 	$(PS) "node --test 'tests/visual/*.test.mjs'; if (\$$LASTEXITCODE -ne 0) { exit 1 }"
 
-test: test-go test-web test-visual ## 运行全部测试（Go + 前端 + 扩展 + 可视化；E2E 慢，用 make test-extension-e2e 单独跑）
+test: test-go test-pkgdoc test-web test-visual ## 运行全部测试（Go + 文档库 + 前端 + 扩展 + 可视化；E2E 慢，用 make test-extension-e2e 单独跑）
 
 vet: pack-assets ## 运行 Go 静态分析（go vet ./...）
 	$(GO) vet ./...

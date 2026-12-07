@@ -169,6 +169,12 @@ jobs:
       - name: Go 单元测试
         run: go test -count=1 -timeout 300s -failfast ./...
 
+      # 嵌套独立 module（切块/SSRF 策略/PDF 解析），主 module 测试不覆盖
+      - name: 嵌套文档库 pkg/document 测试与 vet
+        run: |
+          go test -C pkg/document -count=1 ./...
+          go vet -C pkg/document ./...
+
   e2e-extension:
     name: 扩展 E2E（Playwright + 真实 Chromium，Windows runner）
     runs-on: windows-latest

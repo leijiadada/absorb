@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"absorb-agent/pkg/document"
 )
 
 // Config 客户端配置：两个客户端共用同一结构（BaseURL/APIKey/Timeout/Proxy/
@@ -225,10 +227,6 @@ func NewReranker(cfg Config) (*Reranker, error) {
 	return &Reranker{client: newClient(cfg, timeout), model: cfg.RerankModel}, nil
 }
 
-// rerankMissingScore 端口侧同款哨兵（document 包内小写不可见，此处复刻同值）：
-// 未返回分数的位置填此值，排序时必然沉底。
-const rerankMissingScore = float32(-1e9)
-
 // Rerank 按输入顺序返回每条文档与 query 的相关分（float32 对齐库端口契约）。
 // 云端点异常可能返回空 results 或全部越界 index——若放行会成为全哨兵分数，
 // 编排侧按"全部缺失"降级但客户端先报错，让失败原因更可诊断。
@@ -255,7 +253,7 @@ func (r *Reranker) Rerank(ctx context.Context, query string, texts []string) ([]
 	}
 	out := make([]float32, len(texts))
 	for i := range out {
-		out[i] = rerankMissingScore
+		out[i] = document.RerankMissingScore
 	}
 	filled := 0
 	for _, res := range parsed.Results {

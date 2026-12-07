@@ -376,6 +376,8 @@
 - Makefile 增加 `go -C pkg/document test ./...`、`go -C pkg/document vet ./...`、lint 与 `go mod tidy -diff`。
 - CI 增加独立 job 或矩阵步骤；release 依赖该 job。
 
+> **P1-07 修复记录（2026-12-07）**：Makefile 新增 `test-pkgdoc` 目标（`go test -C pkg/document`）并纳入 `make test` 链；ci.yml 的 test-go job 新增"嵌套文档库 pkg/document 测试与 vet"步骤（`go test -C` + `go vet -C`）。lint/tidy 暂未纳入（golangci 配置未覆盖嵌套 module），21 个测试文件与 vet 已进 CI。
+
 ### P1-08 Native Messaging 协议实现覆盖率仅 7.8%
 
 位置：
@@ -394,6 +396,8 @@
 
 - 用 `bytes.Buffer`/`io.Pipe` 覆盖帧编解码边界与 `runHost` 消息分派。
 - 注入 exit 函数替代 `os.Exit`；`watchBridgePort` 用短 interval + 可注入 `readPort` 断言 probe 只发一次。
+
+> **P1-08 修复记录（2026-12-07）**：nativehost_test.go 从 2 个测试扩到 12 个，新增覆盖：帧编解码（round-trip/小端前缀/零长与超 1MB 与截断拒绝）、runHost 分派（ping→pong、get-port→bridge 应答、坏 JSON 与未知类型跳过、损坏帧退出）、上报序列（connect 首报 + 每消息重报 + disconnect/eof，锁定"重报"设计语义）、watchBridgePort（漂移发 probe/稳定期零流量）、readBridgePort 四分支（经 t.Setenv APPDATA 重定向）、reportExtEvent（httptest 桥端点 + pid/reason 载荷 + 端口未知静默放弃）。runHost 自愈 2 分钟自杀路径因 os.Exit 不可进程内测试，仍以评审覆盖。
 
 ### P1-09 文档评测测试依赖执行顺序与共享状态
 
@@ -470,6 +474,8 @@
 | P2-17 | `pkg/document/types.go:105`、`search.go:40-41,127` | `TopK` 注释为上限/默认 8，`Search` 明确不截断，实际返回 recall 条并可翻倍 | 接入端展示/拼上下文拿到超量结果 | 出口截断或重命名字段并统一注释 |
 | P2-18 | `pkg/document/doc.go:7-9`、`ports.go:8`、`README.md:34` | 文档声称 `fetchhttp.DefaultFetcher` 与 20MB 默认上限，实际不存在 | 按文档接入找不到类型，Fetcher 实现无默认 | 补实现或删改文档 |
 | P2-19 | `pkg/document/ports.go:42-44`、`inferhttp/inferhttp.go:230`、`internal/docadapter/adapter.go:88-89` | Reranker 哨兵 `-1e9` 未导出，三处复制 | 任一侧改值即静默失配 | 导出 `RerankMissingScore` 单一符号 |
+
+> **P2-19 修复记录（2026-12-07）**：ports.go 导出 `RerankMissingScore` 单一符号，inferhttp（库实现）改引端口符号、删除复刻常量。复核发现实际是**四份**：第四份在 `internal/retrieval/reranker.go:43`（审计遗漏）——该侧保持私有常量并注明契约（避免给底层 retrieval 引入对嵌套库的依赖），契约锁定落在桥接层：新增 `docadapter/adapter_test.go` 断言 retrieval 哨兵经 float32 转换后精确等于端口哨兵，两侧任一改值即测试失败。adapter.go:88-89 经核实仅注释提及哨兵、无独立常量（靠数值等价巧合，现已有测试兜底）。
 | P2-20 | `pkg/document/pipeline.go:39-44` | `Pipeline.Fetch` 不执行 `FetchPolicy`，`Process` 执行 | 同一稳定面安全语义不一致 | `Fetch` 内执行 Check，或注释明确由 Fetcher 负责 |
 | P2-21 | `pkg/document/storelite/sources.go:56-60,75-96` | 向量检索先全表加载每行完整正文，再排序截断 | 10 万块规模常驻 100MB 级内存 | 两阶段：先取 chunk_id+vector 算 topK，再回查详情 |
 | P2-22 | `pkg/document/examples/basic/main.go:30-37` | 示例把端口入参当普通文本，忽略 Filter/topK，`Score=-Index` 未命中为 1 | 照抄示例得到全命中与错误排序 | 按词表/分词过滤，遵守 Filter/topK |

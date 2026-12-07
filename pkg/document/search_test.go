@@ -135,7 +135,7 @@ func TestSearchRerankFallback(t *testing.T) {
 	for name, rr := range map[string]fakeRR{
 		"error":       {err: errors.New("rerank down")},
 		"count-bad":   {scores: []float32{1}}, // 长度不匹配
-		"all-missing": {scores: []float32{rerankMissingScore, rerankMissingScore}},
+		"all-missing": {scores: []float32{RerankMissingScore, RerankMissingScore}},
 	} {
 		p := New(
 			WithLexicalSource(fakeLex{hits: lex}),

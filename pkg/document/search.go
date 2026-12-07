@@ -223,7 +223,7 @@ func (p *Pipeline) rerankList(ctx context.Context, query string, pool []poolEntr
 	// 污染观测与评测口径，按失败降级
 	allMissing := true
 	for _, s := range scores {
-		if s != rerankMissingScore {
+		if s != RerankMissingScore {
 			allMissing = false
 			break
 		}
