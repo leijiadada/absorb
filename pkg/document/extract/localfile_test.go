@@ -40,9 +40,9 @@ func TestPdftotextBinBundledLookup(t *testing.T) {
 func TestLocalFilePath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		for raw, want := range map[string]string{
-			"file:///D:/lj/x.pdf":                                   `D:\lj\x.pdf`,
-			"file:///D:/lj/%E7%94%B5%E5%AD%90%E4%B9%A6/x.pdf":       `D:\lj\电子书\x.pdf`, // percent 解码
-			"  file:///D:/lj/x.pdf  ":                               `D:\lj\x.pdf`,     // 首尾空白容忍
+			"file:///D:/lj/x.pdf":                             `D:\lj\x.pdf`,
+			"file:///D:/lj/%E7%94%B5%E5%AD%90%E4%B9%A6/x.pdf": `D:\lj\电子书\x.pdf`, // percent 解码
+			"  file:///D:/lj/x.pdf  ":                         `D:\lj\x.pdf`,     // 首尾空白容忍
 		} {
 			got, err := LocalFilePath(raw)
 			if err != nil || got != want {
@@ -60,7 +60,7 @@ func TestLocalFilePath(t *testing.T) {
 		}
 	}
 	for raw, why := range map[string]string{
-		"file://server/share/x.pdf": "UNC",   // 网络共享语义
+		"file://server/share/x.pdf": "UNC",    // 网络共享语义
 		"http://example.com/x.pdf":  "scheme", // 非 file
 		"file:///":                  "空路径",
 		"":                          "空串",

@@ -10,16 +10,16 @@ import (
 // New 注入；可被多 goroutine 同时使用，各端口实现的并发安全与限流由实现方
 // 负责并在注释声明。
 type Pipeline struct {
-	fetcher  Fetcher
-	policy   FetchPolicy
-	extractor extract.Extractor
-	embedder Embedder
-	lexical  LexicalSource
-	vector   VectorSource
-	reranker Reranker
+	fetcher    Fetcher
+	policy     FetchPolicy
+	extractor  extract.Extractor
+	embedder   Embedder
+	lexical    LexicalSource
+	vector     VectorSource
+	reranker   Reranker
 	chunkStore ChunkStore
-	rewriter Rewriter
-	pool     RerankPoolConfig
+	rewriter   Rewriter
+	pool       RerankPoolConfig
 }
 
 // New 按选项装配管线。

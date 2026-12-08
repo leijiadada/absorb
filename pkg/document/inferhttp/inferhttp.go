@@ -22,33 +22,33 @@ import (
 // Config 客户端配置：两个客户端共用同一结构（BaseURL/APIKey/Timeout/Proxy/
 // MaxRetries 通用，Model/RerankModel/BatchSize 按客户端取用）。
 type Config struct {
-	BaseURL     string        // 缺省 https://api.siliconflow.cn/v1；local sidecar 形如 http://127.0.0.1:8937/v1
-	APIKey      string        // 空=不带鉴权头（local llama-server 无鉴权）
-	Model       string        // Embedder 模型；空=Qwen/Qwen3-Embedding-4B
-	RerankModel string        // Reranker 模型；必填（无合理缺省，空则构造报错）
-	BatchSize   int           // Embedder 单批条数上限；0=32
-	Timeout     time.Duration // 单请求超时；0=Embedder 60s / Reranker 120s（CPU 精排一批可达数十秒）
-	MaxRetries  int           // 429/5xx 退避重试次数；0=不重试（宿主同语义：失败快速上抛，降级策略归编排层）
+	BaseURL     string                                // 缺省 https://api.siliconflow.cn/v1；local sidecar 形如 http://127.0.0.1:8937/v1
+	APIKey      string                                // 空=不带鉴权头（local llama-server 无鉴权）
+	Model       string                                // Embedder 模型；空=Qwen/Qwen3-Embedding-4B
+	RerankModel string                                // Reranker 模型；必填（无合理缺省，空则构造报错）
+	BatchSize   int                                   // Embedder 单批条数上限；0=32
+	Timeout     time.Duration                         // 单请求超时；0=Embedder 60s / Reranker 120s（CPU 精排一批可达数十秒）
+	MaxRetries  int                                   // 429/5xx 退避重试次数；0=不重试（宿主同语义：失败快速上抛，降级策略归编排层）
 	Proxy       func(*http.Request) (*url.URL, error) // nil=跟随环境变量（HTTP(S)_PROXY）
 }
 
 // 缺省值（与宿主生产配置一致）。
 const (
-	defaultBaseURL      = "https://api.siliconflow.cn/v1"
-	defaultEmbedModel   = "Qwen/Qwen3-Embedding-4B"
-	defaultBatchSize    = 32
-	embedTimeout        = 60 * time.Second
-	rerankTimeout       = 120 * time.Second
-	maxResponseBody      = 64 << 20 // 响应体上限：嵌入批量可达数 MB，防御性截断
+	defaultBaseURL    = "https://api.siliconflow.cn/v1"
+	defaultEmbedModel = "Qwen/Qwen3-Embedding-4B"
+	defaultBatchSize  = 32
+	embedTimeout      = 60 * time.Second
+	rerankTimeout     = 120 * time.Second
+	maxResponseBody   = 64 << 20 // 响应体上限：嵌入批量可达数 MB，防御性截断
 )
 
 // client 公共 HTTP 客户端：传输层 Clone 自默认（连接池/TLS 复用），代理与
 // 超时按 Config 注入。
 type client struct {
-	hc       *http.Client
-	baseURL  string
-	apiKey   string
-	retries  int
+	hc      *http.Client
+	baseURL string
+	apiKey  string
+	retries int
 }
 
 func newClient(cfg Config, timeout time.Duration) client {

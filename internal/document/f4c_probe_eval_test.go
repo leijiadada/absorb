@@ -28,12 +28,12 @@ import (
 	"testing"
 	"time"
 
-	"absorb-agent/internal/document"
 	"absorb-agent/internal/docadapter"
-	"absorb-agent/pkg/document/extract"
+	"absorb-agent/internal/document"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch "absorb-agent/tool/fetch_page"
 	searchdoc "absorb-agent/tool/search_document"
 )

@@ -23,10 +23,10 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/tool/function"
 
 	"absorb-agent/internal/docadapter"
-	"absorb-agent/pkg/document"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document"
 )
 
 // Searcher 检索依赖：storage.Storage 的方法子集（测试可替身）。

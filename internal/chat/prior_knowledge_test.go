@@ -62,8 +62,8 @@ func TestPriorKnowledgeBlockBudget(t *testing.T) {
 	var pks []PriorKnowledge
 	for i := 0; i < 10; i++ { // 10 条超长知识，预算 1800 rune 只装得下前几条
 		pks = append(pks, PriorKnowledge{
-			ItemID: "k" + string(rune('a'+i)),
-			Title:  strings.Repeat("长标题", 50),
+			ItemID:    "k" + string(rune('a'+i)),
+			Title:     strings.Repeat("长标题", 50),
 			AISummary: strings.Repeat("长提炼", 100),
 		})
 	}

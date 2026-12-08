@@ -133,7 +133,7 @@ func NewAskUserTool() tool.CallableTool {
 				"可在续答轮再次调用，连环不超过 2 轮。其余场景一律直接回答，不要调用。"+
 				"每题可用 required（缺省必答；false 表示可跳过，未回答的题会以（未回答）记录）"+
 				"与 multi（true 表示该题选项可多选）修饰；选项可带 description 副标题"+
-					"（一句话说明该选项的含义/代价），帮助用户理解差异。",
+				"（一句话说明该选项的含义/代价），帮助用户理解差异。",
 		),
 		function.WithLongRunning(true),
 		// 输出为双形态（pending 结果 / questions 为空的失败结果），返回 any 需显式

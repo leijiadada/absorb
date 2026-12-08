@@ -112,7 +112,7 @@ type Query struct {
 type Hit struct {
 	DocID       string
 	ChunkID     string
-	ChunkIndex  int    // 文档内序号（邻块补全按行号寻址用）
+	ChunkIndex  int // 文档内序号（邻块补全按行号寻址用）
 	Text        string
 	SectionPath string
 	Page        int // 页号（0=无分页信息）

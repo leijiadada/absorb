@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 )
 
 // WithEmbedder 注入语义向量化接缝（M3 混合检索）：nil = 禁用，词法兜底。

@@ -59,10 +59,10 @@ func BenchmarkFuseRRF(b *testing.B) {
 	lex := make([]Scored, 100)
 	vec := make([]Scored, 100)
 	for i := range lex {
-		lex[i] = Scored{Chunk: Chunk{ID: string(rune('a' + i%26)) + string(rune('a'+i/26)), Text: "t"}, Score: float64(100 - i)}
+		lex[i] = Scored{Chunk: Chunk{ID: string(rune('a'+i%26)) + string(rune('a'+i/26)), Text: "t"}, Score: float64(100 - i)}
 	}
 	for i := range vec {
-		vec[i] = Scored{Chunk: Chunk{ID: string(rune('A' + i%26)) + string(rune('A'+i/26)), Text: "t"}, Score: float64(100 - i)}
+		vec[i] = Scored{Chunk: Chunk{ID: string(rune('A'+i%26)) + string(rune('A'+i/26)), Text: "t"}, Score: float64(100 - i)}
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

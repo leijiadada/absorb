@@ -19,9 +19,9 @@ import (
 	"testing"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 )
 
 const overlayDiagMirrorSuffix = "?overlay-diag-eval=1"

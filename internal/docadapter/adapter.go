@@ -7,9 +7,9 @@ import (
 	"context"
 	"strconv"
 
-	"absorb-agent/pkg/document"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document"
 )
 
 // ChunkSearcher 词法候选依赖：storage.Storage 方法子集（测试可替身）。

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	retriever "absorb-agent/tool/pageretriever"
 
 	// 注册 sqlite 后端，storage.New("sqlite", …) 可用

@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/pkg/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	searchdoc "absorb-agent/tool/search_document"
 )
 

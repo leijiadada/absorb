@@ -70,7 +70,7 @@ func TestRuleKeywordsASCIIAndDigits(t *testing.T) {
 func TestDropShortSubsumed(t *testing.T) {
 	src := NewRuleKeywordSource()
 	q := RetrievalQuery{
-		Kind: RetrievalKindQuestion,
+		Kind:  RetrievalKindQuestion,
 		Query: "浏览器 HTTP 缓存的 max-age 和协商缓存怎么取舍",
 	}
 	kws, err := src.Keywords(context.Background(), q)
@@ -108,7 +108,7 @@ func TestSearchRelevantMinCoverage(t *testing.T) {
 	it := &storage.KnowledgeItem{
 		ID: "k-mcov", AppName: app, UserID: user,
 		Title: "浏览器缓存策略", AISummary: "max-age 与协商缓存的取舍",
-		Status: storage.KnowledgeStatusActive,
+		Status:   storage.KnowledgeStatusActive,
 		DedupKey: "dk-mcov",
 	}
 	if _, _, err := st.CreateKnowledge(ctx, app, user, it, []*storage.KnowledgeSource{{
@@ -152,8 +152,8 @@ func TestSearchRelevantOldRelevantNotSqueezed(t *testing.T) {
 	oldItem := &storage.KnowledgeItem{
 		ID: "k-old", AppName: app, UserID: user,
 		Title: "分布式锁的正确姿势", AISummary: "锁过期与业务完成的竞态是高频误用",
-		Status:  storage.KnowledgeStatusActive,
-		DedupKey: "dk-old",
+		Status:    storage.KnowledgeStatusActive,
+		DedupKey:  "dk-old",
 		UpdatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	if _, _, err := st.CreateKnowledge(ctx, app, user, oldItem, []*storage.KnowledgeSource{{

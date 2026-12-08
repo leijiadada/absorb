@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"sort"
 
+	"absorb-agent/internal/store/storage"
 	"absorb-agent/pkg/document/extract"
 	"log/slog"
-	"absorb-agent/internal/store/storage"
 )
 
 // 组句模板与条数约束（按通道选择：书中/文中，语义由素材来源决定）。

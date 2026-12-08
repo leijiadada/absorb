@@ -19,6 +19,7 @@ import (
 //     抓取链一步完成获取+提取），FetchPolicy 终审先于提取；
 //   - 代抓模式：未注入 Extractor 时 URL 经 Fetcher 代抓字节 + 库内提取
 //     （PDF 走 poppler 单引擎，文本直通；HTML 主内容提取属接入端预处理）。
+//
 // Bytes 自带时直接按字节提取，不经网络与策略。
 func (p *Pipeline) Process(ctx context.Context, in Input) (*Bundle, error) {
 	if strings.TrimSpace(in.URL) == "" && len(in.Bytes) == 0 {
