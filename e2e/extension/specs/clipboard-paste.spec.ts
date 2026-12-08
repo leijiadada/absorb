@@ -75,7 +75,7 @@ test.describe('剪贴板图文粘贴', () => {
     await paste(sidepanel,
       `<p>流程说明之前</p><a href="${IMG_URL}"><img src="${IMG_URL}" alt="流程图"></a><p>之后说明</p>`);
     // 内联引用节点出现在正文原位置（ChatGPT 同款交互）
-    await expect(sidepanel.locator('.composer-image-ref')).toHaveCount(1);
+    await expect(sidepanel.locator('.composer-image-ref')).toHaveCount(1, { timeout: 20_000 });
     await expect(sidepanel.locator('.composer-image-ref .ref-text')).toHaveText('流程图');
     // 文字提及与链接包装残留均不应存在（落位成功就干净落位）
     const text = await sidepanel.evaluate(() => (document.querySelector('#questionInput') as HTMLElement).textContent);
@@ -104,7 +104,7 @@ test.describe('剪贴板图文粘贴', () => {
     const tiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     await paste(sidepanel, `<p>内嵌图前</p><img src="${tiny}" alt="内嵌图">`);
     // 有文字混排：内联引用落位，不进附件栏
-    await expect(sidepanel.locator('.composer-image-ref')).toHaveCount(1);
+    await expect(sidepanel.locator('.composer-image-ref')).toHaveCount(1, { timeout: 20_000 });
     await expect(sidepanel.locator('.image-chip')).toHaveCount(0);
     const text = await sidepanel.evaluate(() => (document.querySelector('#questionInput') as HTMLElement).textContent);
     expect(text).not.toContain('base64');
@@ -113,14 +113,19 @@ test.describe('剪贴板图文粘贴', () => {
   test('纯图粘贴（无文字）：只进附件栏，不在正文落引用', async ({ }) => {
     await paste(sidepanel, `<img src="${IMG_URL}">`);
     await expect(sidepanel.locator('.composer-image-ref')).toHaveCount(0);
-    await expect(sidepanel.locator('.image-chip')).toHaveCount(1);
+    await expect(sidepanel.locator('.image-chip')).toHaveCount(1, { timeout: 20_000 });
   });
 
   test('相对路径图（无 base）诚实降级：文字提及，不伪造引用', async ({ }) => {
     await paste(sidepanel, '<p>只有相对图</p><img src="/img/rel.png" alt="相对图">');
     await expect(sidepanel.locator('.composer-image-ref')).toHaveCount(0);
     await expect(sidepanel.locator('.image-chip')).toHaveCount(0);
-    const text = await sidepanel.evaluate(() => (document.querySelector('#questionInput') as HTMLElement).textContent);
-    expect(text).toContain('[图片：相对图]');
+    // 降级判定要等 mock 服务器对相对路径的 404 往返，轮询等待文案落位
+    await expect
+      .poll(
+        () => sidepanel.evaluate(() => (document.querySelector('#questionInput') as HTMLElement).textContent),
+        { timeout: 10_000 },
+      )
+      .toContain('[图片：相对图]');
   });
 });

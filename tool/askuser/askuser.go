@@ -28,8 +28,8 @@ const (
 	StatusSkipped  = "skipped"
 )
 
-// pending 语义标签：ask_user 恒为 clarify。confirm_publish 等复用同一挂起协议的工具
-// 写入各自的 kind，drain 拦截、续答端点与前端卡片按形状复用（不校验工具名），
+// KindClarify 是 ask_user 的缺省语义标签。confirm_publish 等复用同一挂起协议的
+// 工具写入各自的 kind，drain 拦截、续答端点与前端卡片按形状复用（不校验工具名），
 // 审计与前端渲染据此区分语义；缺省或非法值一律按 clarify 处理。
 const KindClarify = "clarify"
 

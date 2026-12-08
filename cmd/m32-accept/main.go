@@ -157,11 +157,6 @@ func dumpKnowledge(ctx context.Context, ks *knowledge.Service) {
 	}
 }
 
-// acceptSources 验收语料：与 7.md §九 场景一一对应（副本库内造数，不动日常数据）。
-type acceptSource struct {
-	quote string
-}
-
 // seedAcceptCorpus 注入三条验收知识：
 //   - k-acc-1 RAG 检索质量（有个人理解）→ 场景 1 历史理解被正确消费
 //   - k-acc-2 CPU 缓存（有个人理解）→ 场景 2 跨领域不误召回（问浏览器 HTTP 缓存）
