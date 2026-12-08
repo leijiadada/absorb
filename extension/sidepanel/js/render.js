@@ -1,9 +1,10 @@
 // Absorb 阅读助手 - 渲染层
 // 职责：DOM 引用、消息/引用条/历史列表渲染、滚动控制、提问按钮状态、toast 提示
-import { state, currentSession, getStreaming, saveState, saveDraftSoon, composerImages } from './state.js';
+import { state, currentSession, getStreaming, saveState, saveDraftSoon, composerAssets } from './state.js';
 import { remoteOnlyStubs, loadRemoteSession } from './sync.js';
 import { keepContextFrom, attachKnowledgeEntry } from './knowledge.js';
 import { t } from './i18n.js';
+import { reportVisualErrors } from './net.js';
 import { renderVisualBlock } from './visual/renderer.js';
 import { buildVisualContent } from './visual/blocks.js';
 import { attachFigToolbar } from './figToolbar.js';
@@ -91,8 +92,16 @@ export function renderAssistantContent(content, sessionId, opts = {}) {
   );
   const frag = document.createDocumentFragment();
   for (const node of nodes) frag.appendChild(node);
+  // diagram 组件复用 mermaid 图工具栏（复制/下载 PNG/新窗口）；lightbox 由
+  // .mermaid-figure 点击委托承担（见 main.js），无需额外绑定
+  for (const fig of frag.querySelectorAll('.av-diagram')) {
+    const svg = fig.querySelector('svg');
+    if (svg) attachFigToolbar(fig, { kind: 'svg', svg });
+  }
   if (final && visualErrors.length) {
     console.debug('[Absorb visual] 可视化解析告警:', visualErrors);
+    // 生产观测：降级率/错误类型分布经桥上报（fire-and-forget，不阻塞渲染）
+    reportVisualErrors(visualErrors);
   }
   return frag;
 }
@@ -122,7 +131,12 @@ function loadMermaid() {
       s.src = 'vendor/mermaid.min.js';
       s.onload = () => {
         try {
-          window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
+          // gantt.useWidth 锁定布局宽：viewBox 恒为 1280 宽，窄面板只是等比缩小。
+          // 不锁的话 mermaid 按容器宽重排，日期轴刻度密度不收敛，重叠成不可读的墨线
+          window.mermaid.initialize({
+            startOnLoad: false, securityLevel: 'strict', theme: 'default',
+            gantt: { useWidth: 1280 },
+          });
           resolve();
         } catch (e) { reject(e); }
       };
@@ -133,8 +147,88 @@ function loadMermaid() {
   return _mermaidLoading;
 }
 
+// mindmap 兜底改写：节点文字里的半角括号会被解析器当成形状定界符，嵌套时
+// （如 O(n^2)）直接 Parse error。只处理无行首定界符的纯文字行（root 行和
+// ::icon 行的括号是语法，跳过），半角换全角。
+function relaxMindmapParens(src) {
+  return src.split('\n').map((line) => {
+    const indent = line.match(/^\s*/)[0].length;
+    const body = line.slice(indent);
+    if (!body || '([{)]}'.includes(body[0]) || body.startsWith('root') || body.startsWith('::')) return line;
+    if (!body.includes('(') && !body.includes(')')) return line;
+    return line.slice(0, indent) + body.replace(/\(/g, '（').replace(/\)/g, '）');
+  }).join('\n');
+}
+
+// timeline 兜底改写：period（时间点文本）里不能有半角冒号——冒号是 period 与
+// 事件的分隔符（如 16:38 必炸）。把分隔符之前（period 段）的冒号换全角，
+// 事件文本段的冒号是安全的（已实测）。仅在解析失败后调用，纯增益。
+function relaxTimelineColons(src) {
+  return src.split('\n').map((line) => {
+    const sep = line.search(/\s: /);
+    if (sep < 0) return line;
+    return line.slice(0, sep).replace(/:/g, '：') + line.slice(sep);
+  }).join('\n');
+}
+
+// 各图类型的解析失败兜底改写（在首次渲染失败后按源码类型选用）
+const MERMAID_RELAX = {
+  mindmap: relaxMindmapParens,
+  timeline: relaxTimelineColons,
+};
+
+async function renderMermaidSvg(id, src) {
+  const render = typeof window.mermaid.renderAsync === 'function'
+    ? window.mermaid.renderAsync : window.mermaid.render;
+  const res = await render(id, src);
+  // 兼容不同返回形态：SVG 字符串 / { svg } 对象 / DOM 容器
+  const svg = typeof res === 'string' ? res
+    : (res && typeof res.svg === 'string') ? res.svg
+    : (res && res.innerHTML) ? res.innerHTML : null;
+  if (!svg) throw new Error('render 返回不含 SVG');
+  return svg;
+}
+
+// 渲染单个 mermaid 块。mindmap 等异步图类型在 render 上会同步抛错（vendor 要求走
+// renderAsync），同步异常若穿透调用方循环会炸掉同消息后续块的渲染——整体 try/catch
+// 收敛为单块降级：失败保持代码块原样，邻居不受影响。
+async function renderMermaidBlock(pre) {
+  const code = pre.querySelector('code');
+  let src = code ? code.textContent : '';
+  if (!src.trim()) return;
+  const id = `mmd-${Date.now()}-${_mermaidSeq++}`;
+  try {
+    let svg;
+    try {
+      svg = await renderMermaidSvg(id, src);
+    } catch {
+      // 解析失败先清残留临时元素；按图类型做兜底改写后重试一次
+      document.getElementById(id)?.remove();
+      document.getElementById('d' + id)?.remove();
+      const type = src.trim().split(/\s/)[0];
+      const relax = MERMAID_RELAX[type];
+      const relaxed = relax ? relax(src) : null;
+      if (!relaxed || relaxed === src) throw new Error('不可兜底');
+      svg = await renderMermaidSvg(id, relaxed);
+    }
+    pre.dataset.mermaidDone = '1';
+    const fig = document.createElement('div');
+    fig.className = 'mermaid-figure';
+    fig.innerHTML = svg; // strict 模式下 mermaid 输出已自清洗
+    // 图卡片工具栏（复制/下载/新窗口三键）：只挂渲染成功的 SVG，失败的代码块不挂
+    attachFigToolbar(fig, { kind: 'svg', svg: fig.querySelector('svg') });
+    pre.replaceWith(fig);
+  } catch {
+    // 语法非法：清理 mermaid 遗留的临时元素，代码块保持原样（不重试）
+    document.getElementById(id)?.remove();
+    document.getElementById('d' + id)?.remove();
+    pre.dataset.mermaidDone = '1';
+  }
+}
+
 // 将 root 内 lang=mermaid 的代码块异步替换为 SVG。
 // 已处理/替换成功的块打 dataset 标记，重复调用（增量重渲染）不重复渲染。
+// 各块并发渲染互不 await：单块的失败或耗时不会拖住其他块。
 export function decorateMermaid(root) {
   if (!root) return;
   const blocks = [...root.querySelectorAll('.code-block')].filter((pre) => {
@@ -144,33 +238,7 @@ export function decorateMermaid(root) {
   });
   if (blocks.length === 0) return;
   loadMermaid().then(() => {
-    for (const pre of blocks) {
-      const code = pre.querySelector('code');
-      const src = code ? code.textContent : '';
-      if (!src.trim()) continue;
-      const id = `mmd-${Date.now()}-${_mermaidSeq++}`;
-      // 兼容两种构建形态：本 dist 的 render 同步返回 SVG 字符串；
-      // Promise.resolve 包裹后字符串直接透传，Promise 则等待其完成
-      Promise.resolve(window.mermaid.render(id, src)).then((res) => {
-        // 兼容不同返回形态：SVG 字符串 / { svg } 对象 / DOM 容器
-        const svg = typeof res === 'string' ? res
-          : (res && typeof res.svg === 'string') ? res.svg
-          : (res && res.innerHTML) ? res.innerHTML : null;
-        if (!svg) throw new Error('render 返回不含 SVG');
-        pre.dataset.mermaidDone = '1';
-        const fig = document.createElement('div');
-        fig.className = 'mermaid-figure';
-        fig.innerHTML = svg; // strict 模式下 mermaid 输出已自清洗
-        // 图卡片工具栏（复制/下载/新窗口三键）：只挂渲染成功的 SVG，失败的代码块不挂
-        attachFigToolbar(fig, { kind: 'svg', svg: fig.querySelector('svg') });
-        pre.replaceWith(fig);
-      }).catch(() => {
-        // 语法非法：清理 mermaid 遗留的临时元素，代码块保持原样（不重试）
-        document.getElementById(id)?.remove();
-        document.getElementById('d' + id)?.remove();
-        pre.dataset.mermaidDone = '1';
-      });
-    }
+    for (const pre of blocks) renderMermaidBlock(pre);
   }).catch(() => { /* mermaid 脚本加载失败：代码块保持原样 */ });
 }
 
@@ -327,13 +395,13 @@ function closeLightbox() {
 export const $ = (id) => document.getElementById(id);
 export const els = {
   messages: $('messages'),
+  dock: $('dock'),
   emptyTip: $('emptyTip'),
   questionInput: $('questionInput'),
   askBtn: $('askBtn'),
   newSession: $('newSession'),
   toggleHistory: $('toggleHistory'),
   historyDrawer: $('historyDrawer'),
-  restoreHistory: $('restoreHistory'),
   closeHistory: $('closeHistory'),
   historyList: $('historyList'),
   reconnectBar: $('reconnectBar'),
@@ -380,11 +448,37 @@ export function createChipEl(q, readonly = false) {
 }
 
 // ---------- 输入框序列化与草稿 ----------
-// 输入框内容序列化：文字原样，chip 按出现顺序 → [[n]] 占位（refs 存对应 qid 顺序表）。
+// 内联图片引用节点（F5）：粘贴/截图的图片在正文原位置显示为块状 chip（ChatGPT
+// 提问框同款交互）。contenteditable=false 整块编辑；data-image-id 关联
+// composerAssets 的系统 ID（非下标），serialize 时产出 [[absorb-image:id]] 标记
+// 与后端 G2 有序协议对接。悬浮工具条含"打开链接"（仅远程图有 sourceUrl，F5b）。
+// 仅当资产在内存中时可还原，草稿恢复走纯文本降级（F7）
+export function createImageRefEl(id, alt, sourceUrl) {
+  const ref = document.createElement('span');
+  ref.className = 'composer-image-ref';
+  ref.setAttribute('contenteditable', 'false');
+  ref.dataset.imageId = String(id);
+  if (sourceUrl) ref.dataset.sourceUrl = String(sourceUrl);
+  ref.title = alt || t('ui.imageRefLabel');
+  const label = document.createElement('span');
+  label.className = 'ref-text';
+  label.textContent = alt || t('ui.imageRefLabel');
+  const x = document.createElement('span');
+  x.className = 'ref-x';
+  x.textContent = '×';
+  x.setAttribute('role', 'button');
+  x.setAttribute('aria-label', t('ui.imageRemove'));
+  ref.append(label, x);
+  return ref;
+}
+
+// 输入框内容序列化：文字原样，quote-chip 按出现顺序 → [[n]] 占位（refs 存 qid 顺序表），
+// composer-image-ref → [[absorb-image:id]] 占位（imageRefs 存资产 ID 顺序表）。
 // 提交（conversation.extractComposer）与草稿持久化共用，保证两处语义一致
 export function serializeComposer() {
   const el = els.questionInput;
   const refs = [];
+  const imageRefs = [];
   let text = '';
   const walk = (nodes) => {
     for (const node of nodes) {
@@ -394,6 +488,10 @@ export function serializeComposer() {
         if (node.classList && node.classList.contains('quote-chip')) {
           refs.push(node.dataset.qid);
           text += `[[${refs.length}]]`;
+        } else if (node.classList && node.classList.contains('composer-image-ref')) {
+          // 图片引用整块产出标记，内部 label 文字不进序列化文本
+          imageRefs.push(node.dataset.imageId);
+          text += `[[absorb-image:${node.dataset.imageId}]]`;
         } else {
           walk(node.childNodes);
         }
@@ -401,7 +499,7 @@ export function serializeComposer() {
     }
   };
   walk(el.childNodes);
-  return { text, refs };
+  return { text, refs, imageRefs };
 }
 
 // 输入框变化后同步草稿（防抖落 storage）
@@ -410,19 +508,23 @@ export function syncDraft() {
 }
 
 // 草稿回填：[[n]] → 按 refs[n-1] 的 qid 从当前会话 quotes 还原 chip（查不到的占位符丢弃），
-// 其余为文字节点。在 renderComposerChips 之后调用（重放关面板前的完整输入状态）
+// [[absorb-image:id]] → 图片资产为内存态、重开面板必然缺失，转为"图片需重新粘贴"
+// 文字提示，不把裸标记留在框里交 LLM（F7，C3 同口径）。其余为文字节点。
+// 在 renderComposerChips 之后调用（重放关面板前的完整输入状态）
 export function restoreDraft(raw) {
   const el = els.questionInput;
   const quotes = currentSession()?.quotes || [];
   const byId = new Map(quotes.map((q) => [String(q.id), q]));
   el.textContent = '';
-  for (const tok of String(raw.text).split(/(\[\[\d+\]\])/)) {
+  for (const tok of String(raw.text).split(/(\[\[\d+\]\]|\[\[absorb-image:[^\]]+\]\])/)) {
     if (!tok) continue;
-    const m = tok.match(/^\[\[(\d+)\]\]$/);
+    let m = tok.match(/^\[\[(\d+)\]\]$/);
     if (m) {
       const qid = raw.refs[Number(m[1]) - 1];
       const q = qid != null && byId.get(String(qid));
       if (q) el.appendChild(createChipEl(q));
+    } else if (tok.startsWith('[[absorb-image:')) {
+      el.appendChild(document.createTextNode(t('ui.imageRefLost')));
     } else {
       el.appendChild(document.createTextNode(tok));
     }
@@ -556,8 +658,11 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
     // 否决：chrome.storage 爆配额 / IndexedDB 占浏览器配额且清浏览器静默丢失 / 后端
     // 表与方案 A 防 SQLite 膨胀的立项矛盾）——重开面板后无 full，点击诚实提示重新
     // 截图核对，不展示糊图。旧消息/生成失败（无 thumb）兜底为 image-tag 图标。
+    // F7：正文含 [[absorb-image:id]] 标记的新消息，缩略图在标记原位行内还原，
+    // 不再渲染缩略行（两处重复展示）
     const thumbs = (images || []).filter((im) => im && im.thumb);
-    if (thumbs.length) {
+    const hasImageMarkers = /\[\[absorb-image:[^\]]+\]\]/.test(String(content));
+    if (thumbs.length && !hasImageMarkers) {
       const row = document.createElement('div');
       row.className = 'msg-thumbs';
       for (const im of thumbs) {
@@ -591,18 +696,41 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
       imgTag.innerHTML = ICON_IMAGE;
       bubble.appendChild(imgTag);
     }
-    // 与提问框一致的展示：正文按 [[n]] 占位符拆分，标签在原位行内还原为只读 chip
-    // （displayQ 由 collectInput 生成，标签位置即 [[n]]；换行由 .bubble 的 pre-wrap 保留）
+    // 与提问框一致的展示：正文按 [[n]] / [[absorb-image:id]] 占位符拆分，标签在原位
+    // 行内还原为只读 chip、图片还原为行内缩略（F7；快照查不到的 marker 兜底文字，
+    // 不把裸标记留在气泡里——与后端历史还原 C3 同口径）
     const quotes = (context && Array.isArray(context.quotes)) ? context.quotes : [];
-    const re = /\[\[(\d+)\]\]/g;
+    const imgByid = new Map((images || []).map((im) => [String(im.id), im]));
+    const re = /(\[\[(\d+)\]\])|(\[\[absorb-image:([^\]]+)\]\])/g;
     let last = 0, m;
     while ((m = re.exec(content)) !== null) {
       if (m.index > last) bubble.appendChild(document.createTextNode(content.slice(last, m.index)));
-      const q = quotes[Number(m[1]) - 1];
-      if (q) {
-        bubble.appendChild(createChipEl(q, true));
+      if (m[1]) {
+        const q = quotes[Number(m[2]) - 1];
+        if (q) {
+          bubble.appendChild(createChipEl(q, true));
+        } else {
+          bubble.appendChild(document.createTextNode(m[0])); // 快照缺失兜底：原样显示占位符
+        }
       } else {
-        bubble.appendChild(document.createTextNode(m[0])); // 快照缺失兜底：原样显示占位符
+        const im = imgByid.get(String(m[4]));
+        if (im && im.thumb) {
+          const img = document.createElement('img');
+          img.className = 'msg-thumb msg-thumb-inline';
+          img.src = im.thumb;
+          img.alt = im.alt || '';
+          if (im.full) {
+            img.addEventListener('click', () => openImageLightbox(im.full));
+          } else {
+            img.classList.add('no-full');
+            img.title = im.alt || t('lightbox.originalNotKept');
+            img.addEventListener('click', () => showThumbTip(bubble, t('lightbox.originalNotKept')));
+          }
+          bubble.appendChild(img);
+        } else {
+          // 快照查不到对应图片（旧消息/异常）：C3 口径，文字提及不留裸标记
+          bubble.appendChild(document.createTextNode('[图片]'));
+        }
       }
       last = m.index + m[0].length;
     }
@@ -680,7 +808,7 @@ export function updateAskBtn() {
   // contenteditable 有文本、有划词标签、或附了图片，即视为可提问
   const el = els.questionInput;
   const hasText = (el.textContent && el.textContent.trim().length > 0) || !!el.querySelector('.quote-chip');
-  els.askBtn.disabled = !(hasText || composerImages.length > 0);
+  els.askBtn.disabled = !(hasText || composerAssets.length > 0);
 }
 
 // ---------- History 渲染 ----------

@@ -3,7 +3,8 @@
    Token 策略：--av-* 全部映射自 sidepanel.css 既有语义变量（黑白灰主题 + 链接蓝点缀），
    未来接深色主题时自动跟随，不在组件选择器里写死浅色值（access-color-contrast）。
    布局纪律：panel-responsive-width——容器与表格一律 max-width:100%，窄面板不横向溢出；
-   panel-non-distracting——无动画、无重阴影、无高饱和色块。 */
+   panel-non-distracting——无重阴影、无高饱和色块；动画仅限状态澄清（入场 180ms fade，
+   prefers-reduced-motion 包裹，见文件尾"入场动画"节），不做循环与装饰动画。 */
 
 .absorb-visual {
   --av-surface: var(--surface);
@@ -20,6 +21,17 @@
   --av-warn-strong: var(--danger);
   --av-radius: var(--radius-sm);
   --av-gap: var(--sp-3);
+
+  /* diagram（LLM 直出 SVG）色板：prompt 教模型在 fill/stroke 属性里引用这些
+     var(--av-diagram-*)，图随主题自动换肤；加新色先加 token 再进 prompt。 */
+  --av-diagram-node: var(--av-surface-muted);
+  --av-diagram-node-stroke: var(--av-border-strong);
+  --av-diagram-edge: var(--av-border-strong);
+  --av-diagram-text: var(--av-text);
+  --av-diagram-text-2: var(--av-text-2);
+  --av-diagram-accent: var(--av-accent);
+  --av-diagram-accent-soft: var(--av-accent-soft);
+  --av-diagram-warn: var(--av-warn-strong);
 
   margin: var(--sp-2) 0;
   padding: var(--sp-3);
@@ -317,6 +329,137 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* ---------- diagram（LLM 直出 SVG，消毒后落地） ---------- */
+
+/* mermaid-figure 类复用既有 lightbox 点击委托与外边距；本节只管卡片内观 */
+.absorb-visual .av-diagram {
+  margin: var(--sp-2) 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--av-border);
+  border-radius: var(--av-radius);
+  background: var(--av-surface);
+  min-width: 0;
+}
+
+/* viewBox 等比缩放：宽随容器，高按比例（panel-responsive-width，窄面板不横向溢出） */
+.absorb-visual .av-diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}
+
+/* 文字随主题字体：模型不写 font-family，统一由这里接住 */
+.absorb-visual .av-diagram text {
+  font-family: inherit;
+}
+
+/* ---------- diagram class 契约（模型只写角色，不写颜色） ----------
+   节点写 class="c-neutral|c-brand|c-warn"，文字写 class="t|th|ts"，连线写 class="arr"。
+   色板由本文件统一注入：class 写错只会退化成中性灰（安全降级），
+   模型接触不到色值，从根上消灭写死色值与 token 名写错两类事故。
+   fill/stroke 属性形态（var(--av-diagram-*)）仍兼容，作为逃生舱。 */
+.absorb-visual .av-diagram .t {
+  fill: var(--av-diagram-text);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.absorb-visual .av-diagram .th {
+  fill: var(--av-diagram-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.absorb-visual .av-diagram .ts {
+  fill: var(--av-diagram-text-2);
+  font-size: 12px;
+}
+
+.absorb-visual .av-diagram .arr {
+  fill: none;
+  stroke: var(--av-diagram-edge);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 箭头 marker 路径的填充（.arr 是描边语义，marker 需要填充语义） */
+.absorb-visual .av-diagram .arr-head {
+  fill: var(--av-diagram-edge);
+  stroke: none;
+}
+
+.absorb-visual .av-diagram rect.c-neutral,
+.absorb-visual .av-diagram g.c-neutral > rect,
+.absorb-visual .av-diagram ellipse.c-neutral,
+.absorb-visual .av-diagram g.c-neutral > ellipse {
+  fill: var(--av-diagram-node);
+  stroke: var(--av-diagram-node-stroke);
+}
+
+/* 焦点：主路径/选中/推荐——accent 即面板的"brand"角色 */
+.absorb-visual .av-diagram rect.c-brand,
+.absorb-visual .av-diagram g.c-brand > rect,
+.absorb-visual .av-diagram ellipse.c-brand,
+.absorb-visual .av-diagram g.c-brand > ellipse {
+  fill: var(--av-diagram-accent-soft);
+  stroke: var(--av-diagram-accent);
+}
+
+.absorb-visual .av-diagram .c-brand > .th,
+.absorb-visual .av-diagram .c-brand > .t {
+  fill: var(--av-diagram-text);
+}
+
+.absorb-visual .av-diagram .c-brand > .ts {
+  fill: var(--av-diagram-accent);
+}
+
+/* 显式状态/风险才允许 warn；路径与 marker 用 .arr/.arr-head 语义色 */
+.absorb-visual .av-diagram rect.c-warn,
+.absorb-visual .av-diagram g.c-warn > rect {
+  fill: none;
+  stroke: var(--av-diagram-warn);
+}
+
+.absorb-visual .av-diagram .c-warn > .th,
+.absorb-visual .av-diagram .c-warn > .t {
+  fill: var(--av-diagram-text);
+}
+
+.absorb-visual .av-diagram .c-warn > .ts {
+  fill: var(--av-diagram-warn);
+}
+
+.absorb-visual .av-diagram path.c-warn {
+  fill: none;
+  stroke: var(--av-diagram-warn);
+}
+
+/* ---------- 入场动画（状态澄清，非装饰） ----------
+   纪律：仅 transform/opacity；时长 ≤220ms；整段包进 prefers-reduced-motion:
+   no-preference；面板逐卡 stagger 对齐"一次回答多张卡逐个流入"的叙事节奏。
+   连线 draw-in 需要 path 长度，无法纯 CSS 通用化，不做。 */
+@media (prefers-reduced-motion: no-preference) {
+  .absorb-visual .av-diagram svg {
+    animation: av-in 180ms var(--ease, ease-out) backwards;
+  }
+
+  .absorb-visual .av-panel {
+    animation: av-in 180ms var(--ease, ease-out) backwards;
+  }
+  .absorb-visual .av-panel:nth-child(2) { animation-delay: 70ms; }
+  .absorb-visual .av-panel:nth-child(3) { animation-delay: 140ms; }
+  .absorb-visual .av-panel:nth-child(4) { animation-delay: 210ms; }
+  .absorb-visual .av-panel:nth-child(5) { animation-delay: 280ms; }
+
+  @keyframes av-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
 }
 
 /* ---------- 流式占位（可视化块未完成前的提示） ---------- */

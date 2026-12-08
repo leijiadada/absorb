@@ -15,26 +15,22 @@
 
 ## 开发环境
 
-依赖：Go 1.26+、Node.js 24+、[Wails v2 CLI](https://wails.io/docs/gettingstarted/installation)、Windows 10/11（WebView2 Runtime）。
+依赖：Go 1.27+、Node.js 24+、[Wails v2 CLI](https://wails.io/docs/gettingstarted/installation)、Windows 10/11（WebView2 Runtime）。
 
 ```bash
 make build      # 构建桌面端完整产物（build/bin）
 make build-cli  # 构建 CLI 控制台版
 make run        # 构建并启动桌面端
-make test       # Go 单元测试 + 前端/扩展 vitest 全量测试
+make test       # Go 单元测试 + 前端/扩展 vitest + 可视化单测（E2E 用 make test-extension-e2e 单独跑）
 ```
 
 调试扩展链路可用 `make run-cli` 启动前台 CLI 服务模式。
 
 ## 代码规范
 
-- Go：遵循 `gofmt` / `go vet`；新增逻辑优先放入对应的 `internal/` 子模块。
+- Go：遵循 `gofmt` / `go vet`；新增业务逻辑放入对应的 `internal/` 子模块；通用的文档处理能力（提取、切块、检索三管线）在 `pkg/document` 独立模块内迭代，宿主经 `go.mod` replace 引用。
 - 前端 / 扩展：Vue 3 + Vite + Tailwind，组件与脚本需有 vitest 覆盖。
 - 提交信息：用清晰的中文或英文描述「做了什么、为什么」。
-
-## 设计决策
-
-产品定义、演进路线与吸收闭环方案在 `design/` 目录（`orientation.md`、`ld.md`）。涉及用户流程或数据模型的改动，请先对齐设计文档再动手。
 
 ## PR 流程
 

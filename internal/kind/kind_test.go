@@ -14,8 +14,8 @@ func TestProviderVariant(t *testing.T) {
 		{"deepseek", ProviderDeepSeek, VariantDeepSeek},
 		{"kimi", ProviderKimi, VariantKimi},
 		{"minimax", ProviderMiniMax, VariantMiniMax},
-		{"dashscope 无方言", ProviderDashScope, ""},
-		{"siliconflow 无方言", ProviderSiliconFlow, ""},
+		{"dashscope 无方言（按模型名推断）", ProviderDashScope, ""},
+		{"siliconflow 无方言（按模型名推断）", ProviderSiliconFlow, ""},
 		{"volces 无方言", ProviderVolces, ""},
 		{"hunyuan 无方言", ProviderHunyuan, ""},
 		{"openrouter 无方言", ProviderOpenRouter, ""},
@@ -25,6 +25,33 @@ func TestProviderVariant(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := c.p.Variant(); got != c.want {
 				t.Errorf("Provider(%q).Variant() = %q, want %q", c.p, got, c.want)
+			}
+		})
+	}
+}
+
+// TestVariantFor 锁定「厂商+模型名 → 方言」解析：固定方言厂商优先，
+// 聚合渠道按模型名推断 Qwen 系，非 Qwen 模型不映射。
+func TestVariantFor(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		p       Provider
+		modelID string
+		want    Variant
+	}{
+		{"固定方言厂商不受模型名影响", ProviderBigModel, "qwen/qwen-3.7-flash", VariantGLM},
+		{"siliconflow qwen 系", ProviderSiliconFlow, "qwen/qwen-3.7-flash", VariantDeepSeek},
+		{"siliconflow qwen 大小写", ProviderSiliconFlow, "Qwen/Qwen3-32B", VariantDeepSeek},
+		{"siliconflow 非 qwen 模型不映射", ProviderSiliconFlow, "deepseek-ai/DeepSeek-V3.2", ""},
+		{"dashscope qwen 系", ProviderDashScope, "qwen-max", VariantDeepSeek},
+		{"custom qwen 系", ProviderCustom, "qwen3-235b", VariantDeepSeek},
+		{"custom 非 qwen 模型不映射", ProviderCustom, "glm-4.6", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := VariantFor(c.p, c.modelID); got != c.want {
+				t.Errorf("VariantFor(%q, %q) = %q, want %q", c.p, c.modelID, got, c.want)
 			}
 		})
 	}

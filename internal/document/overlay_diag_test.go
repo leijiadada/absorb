@@ -8,6 +8,7 @@ package document_test
 // 排名/拥挤度归因。marks 经 extract.MarksForDiag 手工构造（不修改生产门控）。
 // 云模式门控（ABSORB_CLOUD_EMBED=1）；复用开发库副本与冻结 48 题。
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,9 +19,9 @@ import (
 	"testing"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 )
 
 const overlayDiagMirrorSuffix = "?overlay-diag-eval=1"
@@ -177,7 +178,7 @@ func TestOverlayAttributionDiag(t *testing.T) {
 		t.Fatalf("overlay 向量未入库: %v", err)
 	}
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	type verdict struct {
 		name     string
 		plainR   diagRanks

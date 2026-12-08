@@ -111,7 +111,9 @@ func buildWorkingSetL1(rounds []storage.RecentRound, filterKey string, maxTokens
 // 该标记随文本自然流进 L2/L3 摘要——与 Trae 压缩后「图片仅剩文字提及」同构。
 func l1UserMessage(evt *event.Event, keepImages bool) model.Message {
 	m := evt.Response.Choices[0].Message
-	out := model.Message{Role: model.RoleUser, Content: m.Content}
+	// 图片标记还原为文字提及（restoreImageMarkers，multimodal.go）：标记只在产出
+	// 当轮有配套 image part，L1 重建是纯文本+缩略图通道，原样保留会残留无效标记。
+	out := model.Message{Role: model.RoleUser, Content: restoreImageMarkers(m.Content)}
 	imgCount := 0
 	for _, p := range m.ContentParts {
 		if p.Type == model.ContentType("image") {

@@ -274,9 +274,9 @@ button {
   /* 与相邻文本、标签之间:左右各 2px */
   padding: 0 6px;
   /* 胶囊左右对称内边距,保持圆角观感 */
-  font-size: inherit;
+  font-size: 14px;
   /* 继承输入框字号 */
-  line-height: inherit;
+  line-height: 1.5;
   /* 继承输入框行高 → 与文字同高对齐 */
   vertical-align: text-bottom;
   /* 底边对齐文本行底,顶部自动贴齐,多行也整齐 */
@@ -299,6 +299,7 @@ button {
   text-overflow: ellipsis;
   vertical-align: middle;
   font-size: smaller;
+  line-height: 1.5;
 }
 
 .quote-chip .chip-x {
@@ -315,6 +316,82 @@ button {
 }
 
 .quote-chip .chip-x:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* 内联图片引用（F5）：粘贴图文时图片在正文原位置的块状 chip，样式同划词胶囊观感 */
+.composer-image-ref {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 6px;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: text-bottom;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  white-space: nowrap;
+  max-width: 100%;
+  cursor: default;
+  user-select: none;
+}
+
+/* 悬浮操作条（F5b）：单例 fixed 挂 body（questionInput overflow 会裁剪 absolute
+   定位），hover 引用 chip 时由 image.js 定位展示，含"打开链接" */
+.ref-toolbar {
+  position: fixed;
+  z-index: 100000;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px 4px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .15);
+}
+
+.ref-toolbar .ref-open {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.ref-toolbar .ref-open:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.composer-image-ref .ref-text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: smaller;
+  /* ChatGPT 同款：内联图片标签文字用链接蓝 */
+  color: var(--link-blue);
+}
+
+.composer-image-ref .ref-x {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 2px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 50%;
+}
+
+.composer-image-ref .ref-x:hover {
   color: var(--danger);
   background: var(--danger-soft);
 }
@@ -348,7 +425,7 @@ button {
   /* 顶部留白 = header 高度：静止时首条内容恰好位于 header 下缘；滚动后内容穿过遮罩淡出 */
   padding-top: var(--header-h);
   /* 底部呼吸带（ChatGPT 同款）：内容滚到底时与输入框之间留出余白，作"内容结束"信号 */
-  padding-bottom: 115px;
+  padding-bottom: 80px;
 }
 
 .empty-tip {
@@ -955,16 +1032,24 @@ button {
   font-weight: 500;
 }
 
-/* ---------- Composer ---------- */
+/* ---------- Composer ----------
+   悬浮卡片：离开面板底边，灰底从四周露出。不再铺满、不再画上缘分割线。
+   划词标签仍内嵌在 #questionInput，按钮仍在 .composer-actions，结构不变。 */
 .composer {
   flex-shrink: 0;
+  margin: 0 14px 12px;
+  padding: 0 8px 8px 12px;
   background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding: 10px 10px;
+  border: none;
+  border-radius: 22px;
+  box-shadow:
+    0 -6px 14px rgba(29, 29, 31, 0.07),
+    0 6px 14px rgba(29, 29, 31, 0.05);
 }
 
 /* 输入区上方公共区块（dock）：灰底内容域（透明透出 body --bg），仅承载子元素
-   排布；间距由子元素自身 margin 承担，全部隐藏时零占位 */
+   排布；间距由子元素自身 margin 承担，全部隐藏时零占位。
+   与输入区的边界是悬浮卡片的圆角，不再靠整条分割线。 */
 .dock {
   flex-shrink: 0;
   display: flex;
@@ -981,8 +1066,8 @@ button {
   border-radius: 0;
   padding: 8px 10px;
   font-family: inherit;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 2.5;
   color: var(--text);
   background: transparent;
   /* 背景由 input-shell 统一 */
@@ -992,6 +1077,11 @@ button {
 #questionInput:disabled {
   opacity: .6;
   cursor: not-allowed;
+}
+
+/* 卡片自身已有内边距，输入框不再另留一圈，划词标签才和左下角图片对齐 */
+.composer #questionInput {
+  padding: 2px 4px 2px 0;
 }
 
 .composer-actions {
@@ -1427,6 +1517,15 @@ button {
   display: block;
 }
 
+/* 行内缩略（F7）：正文 [[absorb-image:id]] 标记原位还原，随文字流排布 */
+.msg-thumb-inline {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 2px 4px;
+  max-height: 72px;
+  max-width: 120px;
+}
+
 /* 无内存原图（重开面板后）：点击不可放大，指针与透明度同步弱化 */
 .msg-thumb.no-full {
   cursor: default;
@@ -1498,43 +1597,6 @@ button {
   border-color: transparent;
   cursor: default;
   transition: none;
-}
-
-/* 次入口=文字链接式：与主胶囊形成主次分层（Emil：不并排两颗同级按钮） */
-.keep-entry-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 2px;
-  font-size: 11px;
-  font-family: inherit;
-  color: var(--text-2);
-  background: none;
-  border: none;
-  cursor: pointer;
-  transition: color var(--dur) var(--ease);
-}
-
-.keep-entry-text svg {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-}
-
-.keep-entry-text:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.keep-entry-text:active {
-  opacity: .8;
-}
-
-/* 次入口已保存态：定格暗文字，不可再点（与主胶囊 is-done 同语义） */
-.keep-entry-text.is-done {
-  cursor: default;
-  text-decoration: none;
 }
 
 /* 面板壳：grid-rows 0fr→1fr 高度展开（Chrome 107+）。
@@ -2046,44 +2108,219 @@ button {
 }
 /* ---------- ask_user 提问卡片（官方 HITL：回答经 /api/ask/answer 续答） ---------- */
 /* 提问正文在气泡里；卡片是独立的可交互面板：底色 + 描边 + 左侧强调条与普通正文区分 */
+/* 逐题向导形态：图标标题行 + 分段进度条 + 单题交互区（标签/必答徽标/题干/选项行/输入）
+   + 上/下一题导航，末题按钮切提交；答案常驻卡片，回退即回填 */
+/* 挂载于输入区上方 dock（与文档卡同区，灰底上白底分层）：常驻可见、不随消息流滚动；
+   多题长选项时卡片内部滚动，不把消息区挤没 */
 .ask-card {
-  margin-top: 8px;
-  padding: 10px 12px;
-  background: var(--bg);
+  max-height: 55vh;
+  overflow-y: auto;
+  /* 上下都留缝：白底卡片与白底 composer 直接相接会视觉贴死（对齐 docbar 的间距） */
+  margin: 8px 0 var(--sp-2);
+  padding: 14px 16px 12px;
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--primary);
-  border-radius: var(--radius-sm);
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.ask-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ask-card-title-icon {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+/* 向导头部：标题 + 右侧"可随时返回修改"提示 */
+.ask-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
+.ask-card-modify-hint {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 分段进度条：已完成/当前段填充主色，未到段用描边色；进度区下加分隔线 */
+.ask-card-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.ask-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ask-progress-bar {
+  display: flex;
+  gap: 5px;
+}
+
+.ask-progress-seg {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.ask-progress-seg.done {
+  background: var(--primary);
+}
+
+/* 单题交互区 */
+.ask-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 必答徽标：软填充红底红字 */
+.ask-card-required {
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-pill);
+}
+
+.ask-card-qtext {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ask-card-skiphint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ask-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ask-card-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 选项行：无边框整行按钮，圆圈（单选）/方框（多选）指示器 + 标题 + 可选灰色副标题 */
 .ask-card-opt {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 5px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
   font-size: 13px;
   line-height: 1.4;
   text-align: left;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
   cursor: pointer;
-  transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease);
 }
 
 .ask-card-opt:hover {
-  border-color: var(--primary);
+  background: var(--surface);
 }
 
 .ask-card-opt:active {
-  transform: scale(.97);
+  transform: scale(.99);
 }
 
 .ask-card-opt:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ring);
+}
+
+.ask-card-opt.active {
+  background: var(--surface);
+}
+
+/* 指示器：单选圆圈 / 多选方框；选中态填充主色 */
+.ask-card-opt-mark {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.ask-card-opt.multi .ask-card-opt-mark {
+  border-radius: 4px;
+}
+
+.ask-card-opt.active .ask-card-opt-mark {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+/* 单选选中：圆心白点 */
+.ask-card-opt:not(.multi).active .ask-card-opt-mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--white);
+}
+
+/* 多选选中：白色对勾 */
+.ask-card-opt.multi.active .ask-card-opt-mark::after {
+  content: '';
+  position: absolute;
+  left: 4.5px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--white);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.ask-card-opt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ask-card-opt-label {
+  font-weight: 600;
+}
+
+.ask-card-opt-desc {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .ask-card-row {
@@ -2094,12 +2331,12 @@ button {
 .ask-card-input {
   flex: 1;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 7px 12px;
   font-size: 13px;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  border-radius: 10px;
 }
 
 .ask-card-input:focus {
@@ -2108,26 +2345,59 @@ button {
   box-shadow: 0 0 0 2px var(--ring);
 }
 
-.ask-card-send {
-  padding: 6px 14px;
-  font-size: 13px;
-  color: var(--white);
-  background: var(--primary);
-  border: none;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: transform .16s var(--ease), background .16s var(--ease);
+/* 导航区：上一题/下一题分列两端，末题按钮切"提交回答"主按钮；
+   单题无上一题，single 修饰类把唯一的提交按钮右对齐（与多题末题位置一致） */
+.ask-card-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.ask-card-send:hover {
+.ask-card-nav.single {
+  justify-content: flex-end;
+}
+
+.ask-card-navbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 16px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: transform .16s var(--ease), background .16s var(--ease), opacity .16s var(--ease);
+}
+
+.ask-card-nav-icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.ask-card-navbtn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.ask-card-navbtn.primary {
+  color: var(--white);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.ask-card-navbtn.primary:hover:not(:disabled) {
   background: var(--primary-hover);
 }
 
-.ask-card-send:active {
+.ask-card-navbtn:not(:disabled):active {
   transform: scale(.97);
 }
 
-.ask-card-send:focus-visible {
+.ask-card-navbtn:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ring);
 }
@@ -2430,7 +2700,7 @@ button {
 
 /* ---------- 网页建议问题块（doc-suggestions §4.4）：视觉归属内容框 ---------- */
 /* 挂在 dock 公共区块（composer 之外）：背景透出内容区灰底（--bg），与内容框相融；
-   与输入区的边界由 composer 白底 + 上缘分隔线产生，问题块自身不画框 */
+   与输入区的边界是下方悬浮卡片，问题块自身不画框 */
 .web-chips {
   width: 100%;
   margin: 0 0 4px;

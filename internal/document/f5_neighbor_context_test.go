@@ -1,6 +1,7 @@
 package document_test
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,11 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch "absorb-agent/tool/fetch_page"
 	searchdoc "absorb-agent/tool/search_document"
 )
@@ -95,7 +97,7 @@ func f5RunSuite(t *testing.T, label string, st storage.Storage, app, user, docID
 	vrows []storage.ChunkVectorRow, emb retrieval.Embedder, rr retrieval.Reranker,
 	enrichFn func([]storage.DocumentChunkHit, map[int]string) []storage.DocumentChunkHit) {
 	t.Helper()
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	chunkByIndex := make(map[int]string, len(chunks))
 	anchorKeys := make(map[string]string, len(cases)) // name → anchor block key
 	for _, ch := range chunks {
@@ -241,8 +243,8 @@ func TestF5NeighborContextBook2(t *testing.T) {
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	defer srv.Close()
-	ex := extract.NewPDFExtractor(fetch.NewFetchPageService(func() string { return "" },
-		func() int64 { return 200 << 20 }), func() string { return "" }, func() int64 { return 200 << 20 })
+	ex := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetch.NewFetchPageService(func() string { return "" },
+		func() int64 { return 200 << 20 }), func() string { return "" }, func() int64 { return 200 << 20 }))
 	xctx, xcancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer xcancel()
 	res, err := ex.Extract(xctx, "http://"+ln.Addr().String()+"/book.pdf")

@@ -5,19 +5,20 @@
 package document
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 )
 
 // WithEmbedder 注入语义向量化接缝（M3 混合检索）：nil = 禁用，词法兜底。
@@ -43,8 +44,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 	if st, err := s.st.LoadDocumentIndexState(ctx, s.app, s.user, documentID); err == nil && st != nil &&
 		st.IndexStatus == storage.IndexStatusReady &&
 		st.IndexedContentHash == dc.ContentHash &&
-		st.ChunkerVersion == ChunkerVersion &&
-		st.TokenizerVersion == TokenizerVersion {
+		st.ChunkerVersion == pkgdoc.ChunkerVersion &&
+		st.TokenizerVersion == pkgdoc.TokenizerVersion {
 		// 词法已就绪：正文/块边界未变，但 marks 可能新增（撤销门控后存量文档
 		// 重新 prepare 落了新 heading_marks）——按新 marks 重算面包屑，仅把
 		// 变化原地刷新 section_path，不重建 chunk、不 re-embed。
@@ -58,8 +59,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 			st.VectorCount == st.ChunkCount {
 			return
 		}
-		log.Infof("[Absorb] document index lexical ready, vectors stale/missing (doc=%s, vector_status=%q, model=%q) — re-embed only",
-			documentID, st.VectorStatus, st.VectorModel)
+		slog.Info("[Absorb] document index lexical ready, vectors stale/missing — re-embed only",
+			"doc", documentID, "vector_status", st.VectorStatus, "model", st.VectorModel)
 		s.embedChunks(ctx, documentID, nil)
 		return
 	}
@@ -67,8 +68,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 	state := &storage.DocumentIndexState{
 		DocumentID:         documentID,
 		IndexedContentHash: dc.ContentHash,
-		ChunkerVersion:     ChunkerVersion,
-		TokenizerVersion:   TokenizerVersion,
+		ChunkerVersion:     pkgdoc.ChunkerVersion,
+		TokenizerVersion:   pkgdoc.TokenizerVersion,
 	}
 	chunks, err := s.buildChunks(dc.ContentText, parseHeadingMarks(dc.HeadingMarks))
 	if err == nil {
@@ -84,13 +85,13 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 		state.ChunkCount = 0
 		state.IndexedAt = time.Now()
 		if markErr := s.st.ReplaceDocumentIndex(ctx, s.app, s.user, documentID, nil, state); markErr != nil {
-			log.Warnf("[Absorb] document index mark-failed also failed (doc=%s): %v", documentID, markErr)
+			slog.Warn("[Absorb] document index mark-failed also failed", "doc", documentID, "err", markErr)
 		}
-		log.Warnf("[Absorb] document index build failed (doc=%s, marked pending-rebuild): %v", documentID, err)
+		slog.Warn("[Absorb] document index build failed, marked pending-rebuild", "doc", documentID, "err", err)
 		return
 	}
-	log.Infof("[Absorb] document index built | doc=%s chunks=%d chars=%d dur=%s",
-		documentID, len(chunks), dc.CharCount, time.Since(start).Round(time.Millisecond))
+	slog.Info("[Absorb] document index built",
+		"doc", documentID, "chunks", len(chunks), "chars", dc.CharCount, "dur", time.Since(start).Round(time.Millisecond))
 	s.embedChunks(ctx, documentID, chunks)
 }
 
@@ -107,11 +108,11 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 		var err error
 		chunks, err = s.st.LoadDocumentChunks(ctx, s.app, s.user, documentID)
 		if err != nil {
-			log.Warnf("[Absorb] chunk vectors: load chunks failed (doc=%s): %v", documentID, err)
+			slog.Warn("[Absorb] chunk vectors: load chunks failed", "doc", documentID, "err", err)
 			return
 		}
 		if len(chunks) == 0 {
-			log.Warnf("[Absorb] chunk vectors: no chunks to embed (doc=%s)", documentID)
+			slog.Warn("[Absorb] chunk vectors: no chunks to embed", "doc", documentID)
 			return
 		}
 	}
@@ -125,7 +126,7 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 	}
 	vecs, err := s.embedder.EmbedDocuments(ctx, texts)
 	if err != nil {
-		log.Warnf("[Absorb] chunk embedding failed (doc=%s, lexical-only until next prepare): %v", documentID, err)
+		slog.Warn("[Absorb] chunk embedding failed, lexical-only until next prepare", "doc", documentID, "err", err)
 		s.markVectorState(ctx, documentID, storage.DocumentVectorState{
 			Model: model, Status: storage.VectorStatusFailed, Error: err.Error(),
 		})
@@ -139,7 +140,7 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 		rows[i].Vector = v
 	}
 	if err := s.st.ReplaceDocumentVectors(ctx, s.app, s.user, documentID, model, rows); err != nil {
-		log.Warnf("[Absorb] chunk vector persist failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] chunk vector persist failed", "doc", documentID, "err", err)
 		s.markVectorState(ctx, documentID, storage.DocumentVectorState{
 			Model: model, Status: storage.VectorStatusFailed, Error: err.Error(),
 		})
@@ -148,14 +149,14 @@ func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*
 	s.markVectorState(ctx, documentID, storage.DocumentVectorState{
 		Model: model, Status: storage.VectorStatusReady, Count: len(rows),
 	})
-	log.Infof("[Absorb] chunk vectors built | doc=%s count=%d model=%s dur=%s",
-		documentID, len(rows), model, time.Since(start).Round(time.Millisecond))
+	slog.Info("[Absorb] chunk vectors built",
+		"doc", documentID, "count", len(rows), "model", model, "dur", time.Since(start).Round(time.Millisecond))
 }
 
 // markVectorState 向量域状态落库（失败仅告警——状态记录本身不中断主流程）。
 func (s *Service) markVectorState(ctx context.Context, documentID string, vs storage.DocumentVectorState) {
 	if err := s.st.UpdateDocumentVectorState(ctx, s.app, s.user, documentID, vs); err != nil {
-		log.Warnf("[Absorb] vector state update failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] vector state update failed", "doc", documentID, "err", err)
 	}
 }
 
@@ -176,12 +177,12 @@ func embeddingInput(c *storage.DocumentChunk) string {
 // 一致，结构只进元数据层；F3b 软边界切块两轮评测 -5pp 未达标已回滚，
 // 见 design/5.md）。marks 为空时不赋值（HTML/旧文档不变）。
 func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*storage.DocumentChunk, error) {
-	a := SharedAnalyzer()
-	pieces := ChunkText(text)
-	assignMarkSectionPaths(pieces, marks)
+	a := pkgdoc.SharedAnalyzer()
+	pieces := pkgdoc.ChunkText(text)
+	pkgdoc.AssignSectionPaths(pieces, marks)
 	out := make([]*storage.DocumentChunk, 0, len(pieces))
 	for i, p := range pieces {
-		trimmed := strings.TrimSpace(p.Content)
+		trimmed := strings.TrimSpace(p.Text)
 		if trimmed == "" {
 			continue
 		}
@@ -190,14 +191,14 @@ func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*stor
 			DocumentID:       "",
 			ChunkIndex:       i,
 			SectionPath:      p.SectionPath,
-			Content:          p.Content,
+			Content:          p.Text,
 			SearchText:       a.SearchText(trimmed),
-			StartOffset:      p.StartOffset,
-			EndOffset:        p.EndOffset,
+			StartOffset:      p.CharFrom,
+			EndOffset:        p.CharTo,
 			TokenCount:       utf8.RuneCountInString(trimmed),
 			ContentHash:      hex.EncodeToString(sum[:]),
-			ChunkerVersion:   ChunkerVersion,
-			TokenizerVersion: TokenizerVersion,
+			ChunkerVersion:   pkgdoc.ChunkerVersion,
+			TokenizerVersion: pkgdoc.TokenizerVersion,
 		})
 	}
 	return out, nil
@@ -212,44 +213,11 @@ func parseHeadingMarks(s string) []extract.HeadingMark {
 	}
 	var marks []extract.HeadingMark
 	if err := json.Unmarshal([]byte(s), &marks); err != nil {
-		log.Warnf("[Absorb] heading_marks parse failed (ignored): %v", err)
+		slog.Warn("[Absorb] heading_marks parse failed, ignored", "err", err)
 		return nil
 	}
 	sort.SliceStable(marks, func(i, j int) bool { return marks[i].Offset < marks[j].Offset })
 	return marks
-}
-
-// assignMarkSectionPaths F3a/F3c 定稿形态（2026-11-18 评审契约）：chunk 的
-// SectionPath = 满足 mark.Offset ≤ chunk.Start + chunkLen/2 的最后一个 mark
-// 的面包屑——标题命名其后内容，取中点让「标题后内容占块多数」的块归新章节。
-// 只补元数据不动块边界：Content/StartOffset/EndOffset 均为 ChunkText 原样
-// 产物，与 plain 基线逐位一致。marks 为空不赋值（HTML 路径走 chunker v4）；
-// 中点在首个标题前（导语区）保持空面包屑。（F3b 软边界切块曾替代本函数，
-// 两轮 -5pp 未达标回滚——F3b 实验记录见 design/5.md。）
-func assignMarkSectionPaths(pieces []textChunk, marks []extract.HeadingMark) {
-	if len(pieces) == 0 || len(marks) == 0 {
-		return
-	}
-	for i := range pieces {
-		c := &pieces[i]
-		mid := c.StartOffset + (c.EndOffset-c.StartOffset)/2
-		j := sort.Search(len(marks), func(k int) bool { return marks[k].Offset > mid }) - 1
-		if j < 0 {
-			continue
-		}
-		c.SectionPath = markBreadcrumb(marks[j])
-	}
-}
-
-// markBreadcrumb mark 面包屑拼接：Path 链（含自身标题）逐级截断（v4 同款
-// 单级 40 rune）后以 " > " 连接，总长截断（v4 同款 96 rune 自最老一级丢弃，
-// 深层标题更具区分度）——与 HTML 路径 breadcrumbPaths 产物同形态。
-func markBreadcrumb(m extract.HeadingMark) string {
-	parts := make([]string, 0, len(m.Path))
-	for _, t := range m.Path {
-		parts = append(parts, truncateRunes(t, headingTitleMax))
-	}
-	return truncatePath(strings.Join(parts, " > "))
 }
 
 // refreshSectionPaths 存量文档章节导航原地刷新（撤销门控后）：词法索引已就绪、
@@ -267,11 +235,11 @@ func (s *Service) refreshSectionPaths(ctx context.Context, documentID string, dc
 	if err != nil || len(chunks) == 0 {
 		return
 	}
-	pieces := make([]textChunk, len(chunks))
+	pieces := make([]pkgdoc.Chunk, len(chunks))
 	for i, c := range chunks {
-		pieces[i] = textChunk{Content: c.Content, StartOffset: c.StartOffset, EndOffset: c.EndOffset}
+		pieces[i] = pkgdoc.Chunk{Text: c.Content, CharFrom: c.StartOffset, CharTo: c.EndOffset}
 	}
-	assignMarkSectionPaths(pieces, marks)
+	pkgdoc.AssignSectionPaths(pieces, marks)
 	updates := make(map[string]string)
 	for i, c := range chunks {
 		if pieces[i].SectionPath != c.SectionPath {
@@ -282,8 +250,8 @@ func (s *Service) refreshSectionPaths(ctx context.Context, documentID string, dc
 		return
 	}
 	if err := s.st.UpdateSectionPaths(ctx, s.app, s.user, documentID, updates); err != nil {
-		log.Warnf("[Absorb] section_path refresh failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] section_path refresh failed", "doc", documentID, "err", err)
 		return
 	}
-	log.Infof("[Absorb] section_path refreshed in place | doc=%s chunks=%d (no re-embed)", documentID, len(updates))
+	slog.Info("[Absorb] section_path refreshed in place, no re-embed", "doc", documentID, "chunks", len(updates))
 }

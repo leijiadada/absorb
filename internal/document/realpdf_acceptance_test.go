@@ -12,6 +12,7 @@ package document
 //	go test ./internal/document/ -run TestRealDocumentRetrievalAcceptance -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ func TestRealDocumentRetrievalAcceptance(t *testing.T) {
 		{"中间", len(rs) / 2},
 		{"末尾", len(rs) - 2000},
 	}
-	a := SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	for _, p := range positions {
 		target := pickSentence(rs, p.at)
 		if target == "" {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseCode, mapUpdateError, sanitizeError, UPDATE_MESSAGES } from '../../src/lib/messages'
+import { MODEL_MESSAGES, parseCode, mapUpdateError, sanitizeError, UPDATE_MESSAGES } from '../../src/lib/messages'
 
 // 用户可见文案不得泄漏后端技术串——这是本次"提示词友好化"的回归红线。
 const BANNED = ['malformed', 'unexpected status', '404 Not Found', 'Error:', 'connection refused']
@@ -44,6 +44,43 @@ describe('sanitizeError', () => {
       for (const b of BANNED) expect(out).not.toContain(b)
     })
   }
+})
+
+describe('sanitizeError 稳定码与中文透出', () => {
+  it('model.* 稳定码前缀直查映射表，英文原文不透出', () => {
+    const out = sanitizeError(new Error('model.auth_invalid: API key invalid or unauthorized'))
+    expect(out).toBe(MODEL_MESSAGES['model.auth_invalid'])
+    expect(out).not.toContain('unauthorized')
+    for (const b of BANNED) expect(out).not.toContain(b)
+  })
+  it('agent.internal 映射中文兜底文案', () => {
+    expect(sanitizeError(new Error('agent.internal: internal error'))).toBe(MODEL_MESSAGES['agent.internal'])
+  })
+  it('未知稳定码回退兜底文案，不泄漏原始串', () => {
+    const out = sanitizeError(new Error('model.some_future_code: whatever raw text'))
+    expect(out.length).toBeGreaterThan(0)
+    expect(out).not.toContain('whatever')
+    expect(out).not.toContain('some_future_code')
+  })
+  it('后端中文报错原样透出，不再被兜底吞成空话', () => {
+    const msg = '该模型配置不存在'
+    expect(sanitizeError(new Error(msg))).toBe(msg)
+  })
+  it('空串/非 Error 输入不抛异常，返回兜底文案', () => {
+    expect(sanitizeError('')).toContain('操作失败')
+    expect(sanitizeError(undefined)).toContain('操作失败')
+  })
+})
+
+describe('MODEL_MESSAGES 稳定码映射表', () => {
+  it('全部为中文文案且不含禁用技术串', () => {
+    for (const [code, text] of Object.entries(MODEL_MESSAGES)) {
+      expect(/[\u4e00-\u9fff]/.test(text), `code=${code} 应为中文文案`).toBe(true)
+      for (const b of BANNED) {
+        expect(text, `code=${code}`).not.toContain(b)
+      }
+    }
+  })
 })
 
 describe('UPDATE_MESSAGES 不泄漏技术串', () => {

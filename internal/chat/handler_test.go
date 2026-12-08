@@ -40,3 +40,48 @@ func TestValidateImage(t *testing.T) {
 		})
 	}
 }
+
+// TestRunRegistryConcurrencyGuard 覆盖会话级并发互斥语义：
+// trySet 同会话互斥、CAS 删除只清自己的注册、跨会话互不影响。
+func TestRunRegistryConcurrencyGuard(t *testing.T) {
+	rr := NewRunRegistry()
+
+	// 同会话第二个 run 被拒：不覆盖首个注册
+	if !rr.trySet("s1", "r1") {
+		t.Fatal("首次 trySet 应成功")
+	}
+	if rr.trySet("s1", "r2") {
+		t.Fatal("同会话在途时 trySet 应拒绝")
+	}
+	if got := rr.get("s1"); got != "r1" {
+		t.Fatalf("拒绝后应保留首个注册: got %q", got)
+	}
+
+	// 先结束的 run 用错误 ID 删除：不得误删后启动 run 的注册
+	rr.del("s1", "r-wrong")
+	if got := rr.get("s1"); got != "r1" {
+		t.Fatalf("CAS 不匹配时映射应保留: got %q", got)
+	}
+
+	// 正确 ID 删除后，新 run 可注册
+	rr.del("s1", "r1")
+	if got := rr.get("s1"); got != "" {
+		t.Fatalf("CAS 匹配后应清空映射: got %q", got)
+	}
+	if !rr.trySet("s1", "r2") {
+		t.Fatal("删除后同会话 trySet 应成功")
+	}
+
+	// 跨会话互不影响
+	if !rr.trySet("s2", "r3") {
+		t.Fatal("另一会话 trySet 应成功")
+	}
+
+	// 空参数防御：放行但不登记（取消路径按 get 空值短路）
+	if !rr.trySet("", "rx") || !rr.trySet("sx", "") {
+		t.Fatal("空参数应放行")
+	}
+	if rr.get("") != "" || rr.get("sx") != "" {
+		t.Fatal("空参数不应产生注册")
+	}
+}

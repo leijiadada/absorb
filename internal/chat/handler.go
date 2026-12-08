@@ -1,11 +1,9 @@
 package chat
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -55,22 +53,32 @@ func NewRunRegistry() *RunRegistry {
 	return &RunRegistry{bySession: make(map[string]string)}
 }
 
-func (rr *RunRegistry) set(sessionID, requestID string) {
+// trySet 登记在途 run：同会话已有在途 run 时不覆盖、返回 false（会话级并发互斥，
+// 双击/重试/旧卡片续答在入口即被拒）。空参数为防御分支，放行但不登记（与旧 set 一致）。
+func (rr *RunRegistry) trySet(sessionID, requestID string) bool {
 	if sessionID == "" || requestID == "" {
-		return
+		return true
 	}
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
+	if _, busy := rr.bySession[sessionID]; busy {
+		return false
+	}
 	rr.bySession[sessionID] = requestID
+	return true
 }
 
-func (rr *RunRegistry) del(sessionID string) {
+// del 按请求比对删除：仅当映射仍指向本请求时才清除。并发下先结束的请求不得
+// 误删后启动 run 的注册（否则 /api/cancel 定位不到仍存活的 run）。
+func (rr *RunRegistry) del(sessionID, requestID string) {
 	if sessionID == "" {
 		return
 	}
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
-	delete(rr.bySession, sessionID)
+	if rr.bySession[sessionID] == requestID {
+		delete(rr.bySession, sessionID)
+	}
 }
 
 func (rr *RunRegistry) get(sessionID string) string {
@@ -105,10 +113,33 @@ func validateImage(im ImageInput) error {
 	return nil
 }
 
+// maxImagesPayloadBytes 请求图片总预算（base64 计入；URL 形态远端大小无法预检，
+// 只按其地址长度近似计入）。32MiB 为设计定案（design/multimodal-input-tasks.md G4）：
+// 视觉端点普遍限制请求体大小，客户端绕过前端限制时由后端硬拒。
+const maxImagesPayloadBytes = 32 * 1024 * 1024
+
+// validateImageBudget 校验图片总预算：数量上限沿用既有 9 张，总量按本轮请求
+// 全部图片实际字节计（base64 的 DataURL 长度 + URL 地址长度）。超限返回明确的
+// 总量语义文案，与单图校验文案区分，便于前端提示用户删图而非整体失败困惑。
+func validateImageBudget(images []ImageInput) error {
+	if len(images) > 9 {
+		return fmt.Errorf("图片数量过多（最多 9 张）")
+	}
+	total := 0
+	for _, im := range images {
+		total += len(im.DataURL) + len(im.URL)
+	}
+	if total > maxImagesPayloadBytes {
+		return fmt.Errorf("图片总大小超限（≤ 32MB），请删除部分图片后重试")
+	}
+	return nil
+}
+
 // AskHandler 处理 /api/ask：调 runner 跑 agent，把流式 chunk 包成 SSE 推给扩展；
 // sessionSvc 用于追问时查询历史参考材料重申；app/user 是会话定位维度。
-// ks 是 M3.1 关联检索依赖（nil = 关闭关联提示）：回答完成后检索相关个人知识，
-// 有命中在 done 前下发 associations 事件（低干扰增量，失败/零命中均静默）。
+// ks 是 M3.2 个人知识服务（nil = 关闭）：组装阶段（PrepareInvocation）生成前
+// 召回一次，结果同时供 Prompt 注入与回答后的 associations 事件复用
+// （失败/零命中均静默，关联绝不影响问答主链路）。
 // wsFn 返回工作集上下文配置（运行时经闭包读取，支持配置热切换）；传 nil 视为默认启用。
 // 请求体到 runner 入参的组装统一走 PrepareInvocation（评估链路共用同一实现）。
 func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionService, app, user string, reg *RunRegistry, wsFn func() conf.WorkingSetConfig, ks *knowledge.Service) http.HandlerFunc {
@@ -145,9 +176,9 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 		// 多模态前置校验（仅携带图片时）：数量 / 格式 / 大小 / 模型视觉能力。
 		// 不在此预检 GLM——GLM 端点会返回 1210，由下方模型调用错误统一提示。
 		if len(body.Images) > 0 {
-			if len(body.Images) > 9 {
-				span.SetStatus(codes.Error, "too many images")
-				writeSSE(w, map[string]any{"type": "error", "message": "图片数量过多（最多 9 张）"})
+			if err := validateImageBudget(body.Images); err != nil {
+				span.SetStatus(codes.Error, err.Error())
+				writeSSE(w, map[string]any{"type": "error", "message": err.Error()})
 				return
 			}
 			for _, im := range body.Images {
@@ -202,6 +233,7 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 			SessionSvc: sessionSvc,
 			PS:         ps,
 			WSFn:       wsFn,
+			Knowledge:  ks,
 		})
 		if perr != nil {
 			span.SetStatus(codes.Error, perr.Error())
@@ -213,8 +245,12 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 			attribute.String("request_id", requestID),
 			attribute.String("session_id", prep.SessionID),
 		)
-		reg.set(prep.SessionID, requestID)
-		defer reg.del(prep.SessionID)
+		if !reg.trySet(prep.SessionID, requestID) {
+			span.SetStatus(codes.Error, "session busy")
+			writeSSE(w, map[string]any{"type": "error", "message": "上一轮回答仍在生成，请等待完成或先停止后再提问"})
+			return
+		}
+		defer reg.del(prep.SessionID, requestID)
 
 		eventChan, err := r.Run(prep.RunCtx, user, prep.SessionID, prep.Message, prep.RunOpts...)
 		if err != nil {
@@ -235,8 +271,7 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 		// append 完成事件期间不会被取消，避免
 		// "Failed to append runner completion event to session: context canceled"。
 		sentDone := false
-		sentError := false    // 是否已因异常 finish_reason 下发错误提示（防止重复下发）
-		var answerText string // 最终回答全文（M3.1 关联检索用，取自 assistant 完整 message）
+		sentError := false // 是否已因异常 finish_reason 下发错误提示（防止重复下发）
 		var pendingAsk *askuser.PendingOutput
 		for evt := range eventChan {
 			if evt.Error != nil {
@@ -260,18 +295,16 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 			if evt.Response != nil && len(evt.Response.Choices) > 0 {
 				c := evt.Response.Choices[0]
 				// ask_user pending 检测：工具结果为 pending JSON 即提问挂起点
-				if pendingAsk == nil && c.Message.Role == model.RoleTool && c.Message.Content != "" {
-					if p := askuser.ParsePending(c.Message.Content); p != nil {
+				if pendingAsk == nil {
+					if p := detectPendingAsk(c); p != nil {
 						pendingAsk = p
 						span.SetAttributes(
 							attribute.String("ask_user_ticket", p.TicketID),
-							attribute.Int("ask_user_options", len(p.Options)),
+							attribute.Int("ask_user_questions", len(p.Questions)),
 						)
-						log.Infof("[Absorb] ask_user pending (session=%s ticket=%s)", sessionID, p.TicketID)
-						writeSSE(w, map[string]any{"type": "ask_user", "ticketId": p.TicketID, "question": p.Question, "options": p.Options, "requestId": requestID})
-						if flusher != nil {
-							flusher.Flush()
-						}
+						log.Infof("[Absorb] ask_user pending (session=%s ticket=%s questions=%d)",
+							sessionID, p.TicketID, len(p.Questions))
+						emitAskCard(w, flusher, p, requestID)
 						continue
 					}
 				}
@@ -306,7 +339,6 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 				// 记录 LLM 完整回答（assistant message event 的 Choices[0].Message.Content 是合并后的全文）
 				if evt.Response != nil && len(evt.Response.Choices) > 0 {
 					if c := evt.Response.Choices[0].Message.Content; c != "" {
-						answerText = c
 						log.Debugf("[Absorb] [%s] LLM answer:\n%s\n---", ps.ID(), c)
 					}
 				}
@@ -329,13 +361,11 @@ func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionSer
 				}
 				// requestId 随 done 下发：前端保存知识时作为 originEventId 回传
 				// （与 sessionId 组成 origin 二元组，服务端据此算幂等键）
-				// M3.1 关联提示（低干扰增量）：回答完成后用规则关键词检索个人知识，
-				// 有命中才在 done 前下发 associations（前端流内同步拿到，无需续读）；
-				// 失败/零命中均静默——关联绝不影响问答主链路，也不强行制造联系。
-				if ks != nil {
-					aq := associationQuery(body, answerText)
-					emitAssociationsIfAny(ctx, ks, app, user, aq, requestID, w, flusher)
-				}
+				// M3.2 关联提示：直接复用生成前召回结果下发 associations
+				// （PrepareInvocation 单次检索，Prompt 消费与 UI 展示同源）；
+				// 零命中/未启用静默，UI 文案为「可能相关的历史理解」而非
+				// 「本次回答使用了这些知识」（模型可能选择不使用某一条）。
+				emitAssociations(prep.KnowledgeResult, requestID, w, flusher)
 				writeSSE(w, map[string]any{"done": true, "requestId": requestID})
 				if flusher != nil {
 					flusher.Flush()
@@ -362,14 +392,7 @@ func finishReason(fr *string) string {
 	return *fr
 }
 
-// assocAnswerRunes 关联检索 query 中回答全文的截断长度（rune）：
-// 只取摘要开头核心论点，避免长回答稀释关键词。
-const assocAnswerRunes = 300
-
-// assocPlaceholderRe 引用占位符 [[n]]：问题里的 chip 占位对检索是噪声，剥掉。
-var assocPlaceholderRe = regexp.MustCompile(`\[\[\d+\]\]`)
-
-// truncateRunes rune 安全截断（associationQuery 的回答摘录用）。
+// truncateRunes rune 安全截断（span 属性与 Prompt 知识块的字段截断共用）。
 func truncateRunes(s string, n int) string {
 	rs := []rune(strings.TrimSpace(s))
 	if len(rs) <= n {
@@ -378,53 +401,18 @@ func truncateRunes(s string, n int) string {
 	return string(rs[:n])
 }
 
-// associationQuery 从问答请求 + 最终回答构造 M3.1 检索上下文。
-// kind 判定：带划词上下文（Context.Text 非空）→ selection，否则 summary；
-// selection 的检索输入由关键词源按 SelectedText → UserQuestion 优先级取词，
-// summary 用「问题 + 回答核心开头」；页面标题始终作为兜底补充。
-func associationQuery(in InvocationInput, answer string) knowledge.RetrievalQuery {
-	question := strings.TrimSpace(assocPlaceholderRe.ReplaceAllString(in.Question, " "))
-	q := knowledge.RetrievalQuery{Kind: knowledge.RetrievalKindSummary, Query: question}
-	if in.Context != nil && strings.TrimSpace(in.Context.Text) != "" {
-		q.Kind = knowledge.RetrievalKindSelection
-		q.SelectedText = in.Context.Text
-		q.UserQuestion = question
-	} else if answer != "" {
-		q.Query = question + "\n" + truncateRunes(answer, assocAnswerRunes)
-	}
-	if in.Page != nil {
-		q.PageTitle = in.Page.Title
-	}
-	return q
-}
-
-// emitAssociationsIfAny 执行 M3.1 关联检索并按需下发 associations 事件：
-// 检索子 span（挂 ask 根下）记录关键词与命中规模，零命中也可观测；
-// 检索失败仅告警静默，命中才写 SSE。
-func emitAssociationsIfAny(ctx context.Context, ks *knowledge.Service, app, user string,
-	aq knowledge.RetrievalQuery, requestID string, w http.ResponseWriter, flusher http.Flusher) {
-	rctx, rspan := otel.Tracer("absorb/chat").Start(ctx, "retrieval.associations")
-	cands, kws, serr := ks.SearchRelevant(rctx, app, user, aq, knowledge.RetrievalOptions{})
-	if serr != nil {
-		rspan.SetStatus(codes.Error, serr.Error())
-		rspan.End()
-		log.Warnf("[Absorb] knowledge association search failed: %v", serr)
+// emitAssociations 下发 associations 事件（M3.2 起不再执行检索，仅复用
+// PreparedInvocation 中的生成前召回结果）；零命中静默，不写 SSE。
+func emitAssociations(res KnowledgeRetrievalResult, requestID string, w http.ResponseWriter, flusher http.Flusher) {
+	if len(res.Candidates) == 0 {
 		return
 	}
-	rspan.SetAttributes(
-		attribute.StringSlice("keywords", kws),
-		attribute.String("kind", string(aq.Kind)),
-		attribute.Int("candidate_count", len(cands)),
-	)
-	rspan.End()
-	if len(cands) > 0 {
-		writeSSE(w, map[string]any{
-			"type": "associations", "requestId": requestID,
-			"kind": string(aq.Kind), "candidates": cands,
-		})
-		if flusher != nil {
-			flusher.Flush()
-		}
+	writeSSE(w, map[string]any{
+		"type": "associations", "requestId": requestID,
+		"kind": string(res.Kind), "candidates": res.Candidates,
+	})
+	if flusher != nil {
+		flusher.Flush()
 	}
 }
 
@@ -498,7 +486,7 @@ func CancelHandler(r runner.Runner, reg *RunRegistry) http.HandlerFunc {
 		}
 		if !managed.Cancel(requestID) {
 			// 命中了 registry 但 Cancel 未找到对应 run（可能刚好结束），按无事发生返回
-			reg.del(body.SessionID)
+			reg.del(body.SessionID, requestID)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 0, "canceled": false})
 			return
 		}

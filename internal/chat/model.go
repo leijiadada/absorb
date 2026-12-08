@@ -13,7 +13,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/model/openai"
 
-	fetch "absorb-agent/tool/fetch_page"
+	"absorb-agent/internal/netproxy"
 
 	"absorb-agent/internal/errs"
 	"absorb-agent/internal/kind"
@@ -24,11 +24,11 @@ import (
 // errNoModel 尚未配置任何模型时的统一错误（问答/蒸馏均会收到）。
 var errNoModel = errors.New("还没有可用模型，请先在桌面端“模型”页添加并设为默认")
 
-// providerVariant 查服务商对应的 openai 协议变体（空=由框架按 base_url 自动推断）。
-// 映射集中维护在 kind.Provider.Variant，避免散落多份真相源。
-// 变体影响思考字段格式等厂商差异（如 GLM 的嵌套 thinking 结构）。
-func providerVariant(provider string) string {
-	return string(kind.Provider(provider).Variant())
+// providerVariant 查服务商+模型名对应的 openai 协议变体（空=由框架按 base_url
+// 自动推断）。映射集中维护在 kind.VariantFor，避免散落多份真相源。变体影响
+// 思考字段格式等厂商差异（GLM 的嵌套 thinking 结构、Qwen 系的 enable_thinking）。
+func providerVariant(provider, modelID string) string {
+	return string(kind.VariantFor(kind.Provider(provider), modelID))
 }
 
 // effectiveBaseURL 计算传给 openai 客户端的 base URL：
@@ -66,14 +66,14 @@ func buildOpenAIModel(mc *store.ModelConfig, proxyFn func() string) model.Model 
 			log.Debugf("[Absorb] request body sent to model:\n%s", string(body))
 		}),
 	}
-	v := providerVariant(mc.Provider)
+	v := providerVariant(mc.Provider, mc.ModelID)
 	if v != "" {
 		opts = append(opts, openai.WithVariant(openai.Variant(v)))
 		opts = append(opts, variantOptions(kind.Variant(v))...)
 	}
 	if proxyFn != nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.Proxy = fetch.ProxyResolver(proxyFn)
+		tr.Proxy = netproxy.ProxyResolver(proxyFn)
 		opts = append(opts, openai.WithHTTPClientOptions(openai.WithHTTPClientTransport(tr)))
 	}
 	return openai.New(mc.ModelID, opts...)
@@ -121,7 +121,7 @@ func (d *DynamicModel) Current(ctx context.Context) (model.Model, *store.ModelCo
 	if mc == nil {
 		return nil, nil, errNoModel
 	}
-	key := mc.ModelID + "|" + mc.APIKey + "|" + providerVariant(mc.Provider) + "|" + effectiveBaseURL(mc) + "|" + strconv.FormatBool(mc.ImageSupport)
+	key := mc.ModelID + "|" + mc.APIKey + "|" + providerVariant(mc.Provider, mc.ModelID) + "|" + effectiveBaseURL(mc) + "|" + strconv.FormatBool(mc.ImageSupport)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if m, ok := d.cache[key]; ok {
@@ -155,9 +155,12 @@ func applyModelGenConfig(req *model.Request, mc *store.ModelConfig) {
 }
 
 // TestResult 连通性测试结果（App 绑定层返回给前端）。
+// Code 为 errs 稳定错误码（如 model.auth_invalid），前端按码映射中文文案；
+// 消息文案本身保持英文兜底，仅进日志，不给用户。
 type TestResult struct {
 	OK        bool   `json:"ok"`
 	LatencyMs int64  `json:"latencyMs"`
+	Code      string `json:"code,omitempty"`
 	Error     string `json:"error"`
 }
 
@@ -184,7 +187,7 @@ func TestModelConn(mc *store.ModelConfig, proxyFn func() string) TestResult {
 		ne := errs.FromError(err, mcCtx)
 		log.Errorf("[Absorb] model test failed | provider=%s model=%s base_url=%s code=%s cause=%v",
 			mc.Provider, mc.ModelID, mc.BaseURL, ne.Code, ne.Cause)
-		return TestResult{Error: ne.Message}
+		return TestResult{Code: string(ne.Code), Error: ne.Message}
 	}
 	done := false
 	for resp := range ch {
@@ -195,7 +198,7 @@ func TestModelConn(mc *store.ModelConfig, proxyFn func() string) TestResult {
 			ne := errs.FromModel(resp.Error, mcCtx)
 			log.Errorf("[Absorb] model test failed | provider=%s model=%s base_url=%s code=%s cause=%v",
 				mc.Provider, mc.ModelID, mc.BaseURL, ne.Code, ne.Cause)
-			return TestResult{LatencyMs: elapsedMs(start), Error: ne.Message}
+			return TestResult{LatencyMs: elapsedMs(start), Code: string(ne.Code), Error: ne.Message}
 		}
 		if resp.Done {
 			done = true

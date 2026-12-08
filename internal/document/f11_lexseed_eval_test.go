@@ -24,6 +24,7 @@ package document_test
 //	go test ./internal/document/ -run TestF11Book2 -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,11 +36,12 @@ import (
 	"testing"
 	"time"
 
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch "absorb-agent/tool/fetch_page"
 )
 
@@ -111,7 +113,7 @@ func f11Pool(fused, vecTop, lexTop []storage.DocumentChunkHit, lexN int) ([]stor
 // （与 f4cRunCase 同类错误处理一致）。
 func f11RunCase(t *testing.T, ctx context.Context, env *f11Env, name, query, anchor string) f11CaseResult {
 	t.Helper()
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	lex50, err := env.st.SearchDocumentChunks(ctx, env.app, env.user, a.QueryExpression(query), env.docScope(), 50)
 	if err != nil {
 		t.Fatalf("f11 lex search failed (case=%s): %v", name, err)
@@ -340,9 +342,9 @@ func TestF11Book2(t *testing.T) {
 		http.ServeFile(w, r, bookPath)
 	})
 	go http.Serve(ln, mux)
-	ex := extract.NewPDFExtractor(fetch.NewFetchPageService(func() string { return "" },
+	ex := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetch.NewFetchPageService(func() string { return "" },
 		func() int64 { return 200 << 20 }), func() string { return "" },
-		func() int64 { return 200 << 20 })
+		func() int64 { return 200 << 20 }))
 	xctx, xcancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer xcancel()
 	res, err := ex.Extract(xctx, "http://"+ln.Addr().String()+"/book.pdf")

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 )
 
 // 存量文档章节导航原地刷新（撤销门控 v7）不变式：正文/块边界/chunk_id/向量

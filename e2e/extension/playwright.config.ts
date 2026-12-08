@@ -11,8 +11,9 @@ export default defineConfig({
   // scope-isolation 等用例依赖固定端口与顺序状态，单 worker 顺序执行
   workers: 1,
   fullyParallel: false,
-  // CI runner 慢且偶发环境级 flake（如 #askBtn click 挂满超时），CI 允许重试一次；本地保持 0 便于调试
-  retries: process.env.CI ? 1 : 0,
+  // CI runner 慢且偶发环境级 flake（#askBtn click 挂满超时、图片缩略图管线超 10s），
+  // CI 允许重试两次吸收慢机抖动；本地保持 0 便于调试
+  retries: process.env.CI ? 2 : 0,
   reporter: [
     ['list'],
     ['html', { open: 'never', outputFolder: path.join(here, 'playwright-report') }],

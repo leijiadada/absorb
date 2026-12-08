@@ -27,6 +27,7 @@ package document_test
 // ABSORB_PDFTOTEXT，缺失 Skip）。
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -43,11 +44,13 @@ import (
 	"time"
 	"unicode"
 
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch_page "absorb-agent/tool/fetch_page"
 	searchdoc "absorb-agent/tool/search_document"
 )
@@ -80,7 +83,7 @@ func fetchBytesForTest(ctx context.Context, proxyFn func() string, url string, m
 		return nil, err
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = fetch_page.ProxyResolver(proxyFn)
+	tr.Proxy = netproxy.ProxyResolver(proxyFn)
 	client := &http.Client{Transport: tr, Timeout: 180 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -202,7 +205,7 @@ func TestPopplerRescueBooks(t *testing.T) {
 			t.Fatalf("%s 索引未就绪: %+v", book.file, state)
 		}
 		// 检索可达性冒烟：probe 词必须能从索引召回
-		a := document.SharedAnalyzer()
+		a := pkgdoc.SharedAnalyzer()
 		hits, err := st.SearchDocumentChunks(ctx, app, user, a.QueryExpression(book.probe), []string{doc.ID}, 10)
 		if err != nil {
 			t.Fatalf("search %s: %v", book.file, err)
@@ -344,7 +347,7 @@ func scoreSynonymCases(ctx context.Context, t *testing.T, st storage.Storage,
 	app, user, docID string, hybrid bool, emb retrieval.Embedder, reranker retrieval.Reranker,
 ) (float64, float64, float64) {
 	t.Helper()
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	var (
 		recallAt5, recallAt10 float64
 		mrrSum                float64
@@ -469,7 +472,7 @@ func TestSynonymRetrievalStructAB(t *testing.T) {
 	// 生产端到端：双跑择优（乱序项判切）+ 结构进元数据（含两次下载与 docling 解析）。
 	// v7 撤销门控：本书主路切 poppler 后正文不注入标题（injected==0），但仍生成 marks。
 	fetchSvc := fetch_page.NewFetchPageService(proxyFn, nil)
-	prod, err := extract.NewPDFExtractor(fetchSvc, proxyFn, func() int64 { return 50 << 20 }).Extract(ctx, bookURL)
+	prod, err := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetchSvc, proxyFn, func() int64 { return 50 << 20 })).Extract(ctx, bookURL)
 	if err != nil {
 		t.Fatalf("生产提取器失败: %v", err)
 	}

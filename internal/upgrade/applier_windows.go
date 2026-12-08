@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 )
 
@@ -29,8 +30,11 @@ func (windowsApplier) Install(ctx context.Context, pkgPath string, _ Release) er
 	if _, err := os.Stat(pkgPath); err != nil {
 		return fmt.Errorf("installer not found: %w", err)
 	}
+	// 单引号转义（''）为防御纵深：artifact 名已在 feed 层白名单拒绝引号，此处
+	// 兜底下载目录等非 feed 来源路径中的单引号（PowerShell 单引号串内 '' = 字面 '）。
+	quoted := strings.ReplaceAll(pkgPath, "'", "''")
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-		"-Command", fmt.Sprintf(`Start-Process -FilePath '%s'`, pkgPath))
+		"-Command", fmt.Sprintf(`Start-Process -FilePath '%s'`, quoted))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("install launcher: %w", err)

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"absorb-agent/internal/document/extract"
+	"absorb-agent/pkg/document/extract"
 )
 
 // toFileURL 本地路径 → 标准三斜杠 file URL（file:///D:/x/y.pdf）。
@@ -155,7 +155,7 @@ func TestPrepareLocalFileReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex := extract.NewPDFExtractor(nil, nil, nil) // ExtractLocal 不经 Fetch，nil 即可
+	ex := extract.NewPDFExtractor(nil) // ExtractLocal 不经 Fetch，nil 即可
 	res, err := filePrepareFixture(t, ex).Prepare(context.Background(), toFileURL(t, abs), "样书")
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)

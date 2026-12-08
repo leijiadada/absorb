@@ -80,12 +80,25 @@ func resumeIfDangling(
 		return false
 	}
 	env.span.SetAttributes(attribute.Bool("resume_pending_tools", true))
-	reqIDA := resumePhase(ctx, r, sessionSvc, app, user, sessionID, reg, env)
+	// 恢复轮可能触发 ask_user pending（补执行后模型重新提问）。卡片是否下发由输入
+	// 类型决定：继续类 → 尊重提问，下发卡片并以 done(pending) 终结；新问题 → pending
+	// 静默（新问题优先级高于挂起提问），照常进入正常轮，正常轮 drain 会拦截模型重新
+	// 发起的提问——避免"用户的问题没送达模型、卡片却弹出来"的断链。
+	continueLike := isContinueLike(question)
+	reqIDA, pendingSeen := resumePhase(ctx, r, sessionSvc, app, user, sessionID, reg, env, continueLike)
 	if reqIDA == "" {
 		// 恢复失败：SSE error 已下发。悬挂仍在，带着残缺历史跑新问题可能 400，不降级
 		return true
 	}
-	if isContinueLike(question) {
+	if pendingSeen && continueLike {
+		// 恢复轮以提问挂起收尾：卡片帧已随流下发，done 带 pending 让前端进入作答流程
+		writeSSE(env.w, map[string]any{"done": true, "requestId": reqIDA, "resumed": true, "pending": true})
+		if env.flusher != nil {
+			env.flusher.Flush()
+		}
+		return true
+	}
+	if continueLike {
 		// "继续"类输入：恢复轮续答即完成本轮；requestId 随 done 下发（知识入口挂恢复轮）
 		writeSSE(env.w, map[string]any{"done": true, "requestId": reqIDA, "resumed": true})
 		if env.flusher != nil {
@@ -104,7 +117,8 @@ func resumeIfDangling(
 // resumePhase 恢复轮（Phase A）：空消息 + WithResume(true)，框架在 LLM cycle 前补执行
 // 悬挂 tool_calls（确定性补执行：沿用落库参数与同一套工具/回调），结果落库后自动续答。
 // token/reasoning 照常经 SSE 流式下发；IsFinalResponse 不发 done（本轮不结束请求）。
-// 返回恢复轮 requestID（continue-like 路径随 done 下发，作知识保存 originEventId）；
+// 恢复轮触发 ask_user pending 时按 emitPendingCard 决定下发卡片或静默（新问题路径），
+// pending 后的收尾输出一律静默丢弃。返回恢复轮 requestID 与是否出现 pending；
 // 失败返回空串（SSE error 已下发）——恢复失败时悬挂仍在，带着残缺历史跑新问题可能
 // 直接 400，故不降级继续 Phase B。
 func resumePhase(
@@ -114,7 +128,8 @@ func resumePhase(
 	app, user, sessionID string,
 	reg *RunRegistry,
 	env *sseEnv,
-) string {
+	emitPendingCard bool,
+) (string, bool) {
 	// 工具状态注入与被中断轮对齐（恢复轮可能补执行 expand_context / recall_history）：
 	// scope 按会话历史继承，页面缓存与参考材料按该 scope 读回，recall 拿同一套摘要 cutoff。
 	scopeURL, _ := sessionSvc.RecentPageURL(ctx, app, user, sessionID)
@@ -130,8 +145,17 @@ func resumePhase(
 	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, nil)
 
 	requestID := uuid.NewString()
-	reg.set(sessionID, requestID)
-	defer reg.del(sessionID)
+	if !reg.trySet(sessionID, requestID) {
+		// 会话忙（另一请求在途）：跳过恢复轮。不登记本请求，后续正常轮的 trySet
+		// 若仍忙会以明确提示终止整轮，不会与在途 run 重叠。
+		log.Warnf("[Absorb] resume skipped: session busy (session=%s)", sessionID)
+		writeSSE(env.w, map[string]any{"type": "error", "message": "上一轮回答仍在生成，请等待完成或先停止后再提问"})
+		if env.flusher != nil {
+			env.flusher.Flush()
+		}
+		return "", false
+	}
+	defer reg.del(sessionID, requestID)
 
 	_, span := otel.Tracer("absorb/chat").Start(ctx, "ask.resume")
 	defer span.End()
@@ -151,21 +175,40 @@ func resumePhase(
 		if env.flusher != nil {
 			env.flusher.Flush()
 		}
-		return ""
+		return "", false
 	}
 
+	var pendingSeen bool
 	for evt := range eventChan {
 		if evt.Error != nil {
 			norm := emitModelErr(env.w, env.flusher, span, evt.Error, env.appCtx)
 			log.Errorf("[Absorb] resume model error | provider=%s code=%s session=%s",
 				env.appCtx.Provider, norm.Code, sessionID)
-			return ""
+			return "", false
 		}
 		if evt.Response != nil && len(evt.Response.Choices) > 0 {
-			forwardDelta(env.w, env.flusher, evt.Response.Choices[0])
+			c := evt.Response.Choices[0]
+			if pendingSeen {
+				// 提问挂起后的收尾输出静默丢弃
+				continue
+			}
+			if p := detectPendingAsk(c); p != nil {
+				pendingSeen = true
+				span.SetAttributes(
+					attribute.String("ask_user_ticket", p.TicketID),
+					attribute.Int("ask_user_questions", len(p.Questions)),
+				)
+				if emitPendingCard {
+					emitAskCard(env.w, env.flusher, p, requestID)
+				} else {
+					log.Infof("[Absorb] resume pending swallowed (session=%s ticket=%s)", sessionID, p.TicketID)
+				}
+				continue
+			}
+			forwardDelta(env.w, env.flusher, c)
 		}
 		// IsFinalResponse 不发 done：恢复轮只是 Phase A，后续还有用户问题轮
 		//（continue-like 由调用方补发 done）。继续 drain 到 runner 落库关流。
 	}
-	return requestID
+	return requestID, pendingSeen
 }

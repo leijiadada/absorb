@@ -61,8 +61,9 @@ type KnowledgeSource struct {
 }
 
 // Document documents 表行：按 URL 聚合的原始资料锚点（M2.5）。
-// summary_* 是阅读摘要第一版落点（AI 对文章的概括，不代表用户观点）；
-// created/updated 由存储层填充。
+// summary_* 三列已废弃（原M2.5阅读摘要落点，写入链路已下线），仅保留列与
+// 结构体字段维持 scan 对齐，读取旧库时恒为既有值或空串；created/updated
+// 由存储层填充。
 type Document struct {
 	ID               string    `json:"id"`
 	AppName          string    `json:"-"`

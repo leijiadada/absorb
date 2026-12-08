@@ -2,7 +2,7 @@
 // callAgent SSE 流解析（token/reasoning/session/done/断流/错误事件）与 payload 构造。
 // net.js 为 ESM，静态导入即可；其依赖 i18n.js 在无 chrome 环境回退 zh-CN → 断言用中文文案。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { bridgeRuntimeStub } from './fixtures/chrome-stub'
+import { bridgeRuntimeStub, healthBridgeResponse, withHealthFetch } from './fixtures/chrome-stub'
 import { fetchWithRetry, classifyNetError, callAgent, getBridgePort } from '../../../extension/sidepanel/js/net.js'
 
 function abortError() {
@@ -22,7 +22,7 @@ describe('fetchWithRetry — 重试分类', () => {
   it('连接类错误（TypeError）重试至多 attempts 次后抛出，退避间隔生效', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
 
     const p = fetchWithRetry('http://x/api', {}, { attempts: 3, delays: [1000, 2000] })
     const assertion = expect(p).rejects.toThrow(TypeError)
@@ -45,7 +45,7 @@ describe('fetchWithRetry — 重试分类', () => {
           opts.signal!.addEventListener('abort', () => reject(abortError()))
         }))
       .mockImplementationOnce(() => Promise.resolve({ ok: true, status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
 
     const p = fetchWithRetry('http://x/api', {}, { attempts: 3, delays: [1000, 2000], connectTimeoutMs: 5000 })
     const assertion = expect(p).resolves.toMatchObject({ ok: true })
@@ -57,7 +57,7 @@ describe('fetchWithRetry — 重试分类', () => {
 
   it('非连接类错误（HTTP 逻辑错误）不重试，直接抛出', async () => {
     const fetchMock = vi.fn(() => Promise.reject(new Error('boom')))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     await expect(fetchWithRetry('http://x/api', {}, { attempts: 3 })).rejects.toThrow('boom')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -65,7 +65,7 @@ describe('fetchWithRetry — 重试分类', () => {
   it('外部主动中止后不再重试（区分"停止"与"真错误"）', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     const ext = new AbortController()
 
     const p = fetchWithRetry('http://x/api', {}, { attempts: 3, delays: [1000], externalSignal: ext.signal })
@@ -80,7 +80,7 @@ describe('fetchWithRetry — 重试分类', () => {
   it('HTTP 状态码错误不在此层重试：原样返回响应交调用方分类', async () => {
     const resp = { ok: false, status: 500 }
     const fetchMock = vi.fn(() => Promise.resolve(resp))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     await expect(fetchWithRetry('http://x/api', {})).resolves.toBe(resp)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -123,6 +123,28 @@ describe('getBridgePort — 桥端口发现', () => {
     })
     await expect(getBridgePort()).resolves.toBe(0)
   })
+
+  it('端口存在但 /health 不可达时返回 0（陈旧端口）', async () => {
+    vi.stubGlobal('chrome', bridgeRuntimeStub(7788))
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    await expect(getBridgePort()).resolves.toBe(0)
+  })
+
+  it('端口存在且 /health 返回 Absorb 特征时返回端口', async () => {
+    vi.stubGlobal('chrome', bridgeRuntimeStub(7788))
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(healthBridgeResponse())))
+    await expect(getBridgePort()).resolves.toBe(7788)
+  })
+
+  it('端口存在但 /health 服务特征不匹配时返回 0', async () => {
+    vi.stubGlobal('chrome', bridgeRuntimeStub(7788))
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+    })))
+    await expect(getBridgePort()).resolves.toBe(0)
+  })
 })
 
 // ---------- callAgent ----------
@@ -153,15 +175,24 @@ describe('callAgent — 桥端口与 HTTP 前置', () => {
   it('端口未知（0）时直接按桌面端未就绪抛出，不发请求', async () => {
     stubChromePort(0)
     const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     await expect(callAgent('问题', [], '', vi.fn(), vi.fn())).rejects.toThrow('桌面端未就绪')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('端口存在但健康探测失败时按桌面端未就绪抛出，不发 /api/ask', async () => {
+    stubChromePort(8901)
+    const fetchMock = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(callAgent('问题', [], '', vi.fn(), vi.fn())).rejects.toThrow('桌面端未就绪')
+    expect(fetchMock).toHaveBeenCalledTimes(1) // 仅健康探测
+    expect(fetchMock.mock.calls[0][0]).toContain('/health')
   })
 
   it('HTTP 500 不重试，抛服务端错误文案', async () => {
     stubChromePort(8901)
     const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 500 }))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     await expect(callAgent('问题', [], '', vi.fn(), vi.fn())).rejects.toThrow('助手服务出错了')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -176,7 +207,7 @@ describe('callAgent — SSE 流解析', () => {
         'data: {"type":"token","content":"答"}\n\ndata: {"type":"session","sessionId":"s9"}\n\n',
         'data: {"done":true}\n\n',
       ])))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
 
     const onToken = vi.fn()
     const onReasoning = vi.fn()
@@ -192,12 +223,12 @@ describe('callAgent — SSE 流解析', () => {
 
   it('associations 事件（done 前下发）被捕获并随 done 返回', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() =>
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
       Promise.resolve(sseResponse([
         'data: {"type":"token","content":"答"}\n\n',
         'data: {"type":"associations","requestId":"r7","kind":"summary","candidates":[{"itemId":"k1"}]}\n\n',
         'data: {"done":true,"requestId":"r7"}\n\n',
-      ]))))
+      ])))))
     const r = await callAgent('问题', [], '', vi.fn(), vi.fn())
     expect(r).toEqual({
       sessionId: '',
@@ -209,53 +240,57 @@ describe('callAgent — SSE 流解析', () => {
     })
   })
 
-  it('ask_user 卡片帧被捕获，done 携带 pending:true（官方 HITL 挂起）', async () => {
+  it('ask_user 卡片帧被捕获（含 kind/questions），done 携带 pending:true（官方 HITL 挂起）', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() =>
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
       Promise.resolve(sseResponse([
-        'data: {"type":"ask_user","ticketId":"t1","question":"你想了解哪种？","options":["B+ 树","LSM 树"]}\n\n',
+        'data: {"type":"ask_user","ticketId":"t1","kind":"clarify","requestId":"r8","questions":[{"id":"q1","question":"你想了解哪种？","options":["B+ 树","LSM 树"]}]}\n\n',
         'data: {"done":true,"requestId":"r8","pending":true}\n\n',
-      ]))))
+      ])))))
     const r = await callAgent('问题', [], '', vi.fn(), vi.fn())
     expect(r).toEqual({
       sessionId: '',
       requestId: 'r8',
       associations: null,
       pending: true,
-      askUser: { ticketId: 't1', question: '你想了解哪种？', options: ['B+ 树', 'LSM 树'] },
+      askUser: {
+        ticketId: 't1',
+        kind: 'clarify',
+        questions: [{ id: 'q1', question: '你想了解哪种？', options: ['B+ 树', 'LSM 树'] }],
+      },
       broken: false,
     })
   })
 
   it('流结束未收到 done → broken=true（断流信号）', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(sseResponse(['data: {"type":"token","content":"半"}\n\n']))))
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() => Promise.resolve(sseResponse(['data: {"type":"token","content":"半"}\n\n'])))))
     const r = await callAgent('问题', [], '', vi.fn(), vi.fn())
     expect(r).toEqual({ sessionId: '', broken: true })
   })
 
   it('error 事件带稳定错误码 → 走本地化码表', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() =>
-      Promise.resolve(sseResponse(['data: {"type":"error","code":"model.auth_invalid"}\n\n']))))
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
+      Promise.resolve(sseResponse(['data: {"type":"error","code":"model.auth_invalid"}\n\n'])))))
     await expect(callAgent('问题', [], '', vi.fn(), vi.fn())).rejects.toThrow('API 密钥无效或未授权')
   })
 
   it('error 事件无码 → 回退 evt.message（后端自带中文提示）', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() =>
-      Promise.resolve(sseResponse(['data: {"type":"error","message":"预检：模型未配置"}\n\n']))))
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
+      Promise.resolve(sseResponse(['data: {"type":"error","message":"预检：模型未配置"}\n\n'])))))
     await expect(callAgent('问题', [], '', vi.fn(), vi.fn())).rejects.toThrow('预检：模型未配置')
   })
 
   it('非法 JSON 的 data 行被跳过不中断流', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() =>
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
       Promise.resolve(sseResponse([
         'data: {broken json}\n\n',
         'data: {"type":"token","content":"答"}\n\n',
         'data: {"done":true}\n\n',
-      ]))))
+      ])))))
     const onToken = vi.fn()
     const r = await callAgent('问题', [], '', onToken, vi.fn())
     expect(r.broken).toBe(false)
@@ -267,7 +302,7 @@ describe('callAgent — payload 构造', () => {
   it('单条引用：[[1]] 占位替换为材料摘要锚点，context 携带单元素 quoteTexts', async () => {
     stubChromePort(8901)
     const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
 
     await callAgent('这句话什么意思？[[1]]', [{ seq: 1, text: '一二三四五六七八九十一二三四五六七八九十（超长文本）', url: 'http://a', contentStatus: 'full' }], 's1', vi.fn(), vi.fn())
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
@@ -283,7 +318,7 @@ describe('callAgent — payload 构造', () => {
   it('多条引用：question 无材料拼接，材料以 quoteTexts 数组随 context 上送', async () => {
     stubChromePort(8901)
     const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
 
     await callAgent('对比 [[1]] 和 [[2]]', [
       { seq: 1, text: '第一条', url: 'http://a', pageMd: '页面A', contentStatus: 'full' },
@@ -300,13 +335,49 @@ describe('callAgent — payload 构造', () => {
   it('无划词但采集到当前页 → 构造纯页面 context 并附 page', async () => {
     stubChromePort(8901)
     const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
 
     const page = { url: 'http://p', title: 'T', pageMd: '页面正文', contentStatus: 'full' }
     await callAgent('总结这一页', [], '', vi.fn(), vi.fn(), undefined, undefined, page)
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body.context).toEqual({ text: '', paragraph: '', pageContext: '', url: 'http://p', pageMd: '页面正文', contentStatus: 'full' })
     expect(body.page).toEqual(page)
+  })
+
+  // F8：payload images 增 id/source/alt——后端 G2 按 [[absorb-image:id]] 关联产出有序 ContentParts
+  it('图片 payload 携带 id/source/alt 与尺寸，占位符原样保留', async () => {
+    stubChromePort(8901)
+    const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
+
+    const images = [{ id: 'img-1', source: 'clipboard', alt: '架构图', dataUrl: 'data:image/jpeg;base64,X', mime: 'image/jpeg', w: 100, h: 50 }]
+    await callAgent('看[[absorb-image:img-1]]这张图', [], 's2', vi.fn(), vi.fn(), undefined, undefined, null, images)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.images).toEqual([images[0]]) // 全字段透传：id/source/alt/dataUrl/mime/w/h
+    expect(body.question).toContain('[[absorb-image:img-1]]') // 图片占位符不做替换（替换仅针对划词 [[n]]）
+  })
+
+  // W9：source=page 的附件派生 context.pageImages 元数据，后端据此渲染 <page_images> 块
+  it('source=page 附件派生 context.pageImages；手动附件与无 context 场景不产生', async () => {
+    stubChromePort(8901)
+    const fetchMock = vi.fn(() => Promise.resolve(sseResponse(['data: {"done":true}\n\n'])))
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
+
+    const images = [
+      { id: 'img-manual', source: 'clipboard', alt: '粘贴图', dataUrl: 'data:image/jpeg;base64,X', mime: 'image/jpeg', w: 10, h: 10 },
+      { id: 'page-img-1', source: 'page', alt: '架构图', dataUrl: 'data:image/png;base64,Y', mime: 'image/png', w: 20, h: 20 },
+    ]
+    const page = { url: 'http://p', title: 'T', pageMd: '页面正文', contentStatus: 'full' }
+    await callAgent('总结这一页', [], '', vi.fn(), vi.fn(), undefined, undefined, page, images)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.context.pageImages).toEqual([{ id: 'page-img-1', alt: '架构图', order: 1 }]) // 手动附件不进元数据，order=附件数组下标
+
+    await callAgent('问文字', [], '', vi.fn(), vi.fn(), undefined, undefined, page, [images[0]])
+    const body2 = JSON.parse(fetchMock.mock.calls[1][1].body)
+    expect(body2.context.pageImages).toBeUndefined() // 全手动附件：无元数据
+
+    await callAgent('裸问题', [], '', vi.fn(), vi.fn())
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).context).toBeNull() // 无 context 不凭空构造
   })
 })
 
@@ -315,33 +386,63 @@ describe('callAgent — payload 构造', () => {
 import { callAgentAnswer } from '../../../extension/sidepanel/js/net.js'
 
 describe('callAgentAnswer — 续答流解析', () => {
-  it('token 分发回调，done 返回 requestId', async () => {
+  it('token 分发回调，done 返回 requestId（pending 恒 false），body 为批量 answers', async () => {
     stubChromePort(8901)
     const fetchMock = vi.fn(() =>
       Promise.resolve(sseResponse([
         'data: {"type":"token","content":"续"}\n\n',
         'data: {"done":true,"requestId":"r9"}\n\n',
       ])))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', withHealthFetch(fetchMock))
     const onToken = vi.fn()
-    const r = await callAgentAnswer('s1', 't1', 'LSM 树', onToken, vi.fn())
-    expect(r).toEqual({ requestId: 'r9', broken: false })
+    const answers = [{ questionId: 'q1', answer: 'LSM 树' }]
+    const r = await callAgentAnswer('s1', 't1', answers, onToken, vi.fn())
+    expect(r).toEqual({ requestId: 'r9', pending: false, askUser: null, broken: false })
     expect(onToken).toHaveBeenCalledWith('续')
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
-    expect(body).toEqual({ sessionId: 's1', ticketId: 't1', answer: 'LSM 树' })
+    expect(body).toEqual({ sessionId: 's1', ticketId: 't1', answers })
+  })
+
+  it('续答流内 ask_user 帧（连环追问）与 done.pending 透传到返回值', async () => {
+    stubChromePort(8901)
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
+      Promise.resolve(sseResponse([
+        'data: {"type":"ask_user","ticketId":"t2","kind":"confirm","requestId":"r10","questions":[{"id":"q1","question":"确认发布？","options":["发布","取消"]}]}\n\n',
+        'data: {"done":true,"requestId":"r10","pending":true}\n\n',
+      ])))))
+    const r = await callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '发布' }], vi.fn(), vi.fn())
+    expect(r).toEqual({
+      requestId: 'r10',
+      pending: true,
+      askUser: {
+        ticketId: 't2',
+        kind: 'confirm',
+        questions: [{ id: 'q1', question: '确认发布？', options: ['发布', '取消'] }],
+      },
+      broken: false,
+    })
+  })
+
+  it('端口存在但健康探测失败时按桌面端未就绪抛出', async () => {
+    stubChromePort(8901)
+    const fetchMock = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '答案' }])).rejects.toThrow('桌面端未就绪')
+    expect(fetchMock).toHaveBeenCalledTimes(1) // 仅健康探测
+    expect(fetchMock.mock.calls[0][0]).toContain('/health')
   })
 
   it('4xx 校验错误取 message 抛出（非 SSE）', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() =>
-      Promise.resolve({ ok: false, status: 400, json: async () => ({ code: 1, message: '会话不存在或已清理，无法继续回答' }) })))
-    await expect(callAgentAnswer('s1', 't1', '答案')).rejects.toThrow('会话不存在或已清理')
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() =>
+      Promise.resolve({ ok: false, status: 400, json: async () => ({ code: 1, message: '会话不存在或已清理，无法继续回答' }) }))))
+    await expect(callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '答案' }])).rejects.toThrow('会话不存在或已清理')
   })
 
   it('流结束未收到 done → broken=true', async () => {
     stubChromePort(8901)
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(sseResponse(['data: {"type":"token","content":"半"}\n\n']))))
-    const r = await callAgentAnswer('s1', 't1', '答案', vi.fn(), vi.fn())
-    expect(r).toEqual({ requestId: '', broken: true })
+    vi.stubGlobal('fetch', withHealthFetch(vi.fn(() => Promise.resolve(sseResponse(['data: {"type":"token","content":"半"}\n\n'])))))
+    const r = await callAgentAnswer('s1', 't1', [{ questionId: 'q1', answer: '答案' }], vi.fn(), vi.fn())
+    expect(r).toEqual({ requestId: '', pending: false, askUser: null, broken: true })
   })
 })

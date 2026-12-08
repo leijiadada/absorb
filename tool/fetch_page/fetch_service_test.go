@@ -42,10 +42,31 @@ func buildMinimalPDF(text string) []byte {
 
 // ===== FetchPageService 直测 =====
 
+// allowAllValidator 测试放行校验器：httptest 夹具服务监听 127.0.0.1，
+// 默认公网校验会拦截，注入此函数绕过。
+func allowAllValidator(string) error { return nil }
+
+// TestFetchService_RejectsPrivateURL 回归（P1-02）：默认构造必须拒绝环回/
+// 私网目标，防止 SSRF 防线被无意移除。
+func TestFetchService_RejectsPrivateURL(t *testing.T) {
+	svc := NewFetchPageService(func() string { return "" }, nil) // 默认严格校验器
+	for _, u := range []string{
+		"http://127.0.0.1:1/",
+		"http://localhost:1/",
+		"http://10.0.0.1/",
+		"http://169.254.169.254/latest/meta-data/",
+		"file:///etc/passwd",
+	} {
+		if _, err := svc.Fetch(context.Background(), u); err == nil {
+			t.Errorf("非公网地址应被拒绝: %s", u)
+		}
+	}
+}
+
 func TestFetchService_HTML(t *testing.T) {
 	srv := withBody(t, "text/html; charset=utf-8", pageFixture())
 	defer srv.Close()
-	svc := NewFetchPageService(func() string { return "" }, nil)
+	svc := NewFetchPageService(func() string { return "" }, nil, WithURLValidator(allowAllValidator))
 	doc, err := svc.Fetch(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatalf("Fetch 失败: %v", err)
@@ -69,7 +90,7 @@ func TestFetchService_PDF(t *testing.T) {
 		w.Write(buildMinimalPDF("Hello PDF Service"))
 	}))
 	defer srv.Close()
-	svc := NewFetchPageService(func() string { return "" }, nil)
+	svc := NewFetchPageService(func() string { return "" }, nil, WithURLValidator(allowAllValidator))
 	doc, err := svc.Fetch(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatalf("PDF Fetch 失败: %v", err)
@@ -87,7 +108,7 @@ func TestFetchService_HTTPError(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(code)
 		}))
-		svc := NewFetchPageService(func() string { return "" }, nil)
+		svc := NewFetchPageService(func() string { return "" }, nil, WithURLValidator(allowAllValidator))
 		_, err := svc.Fetch(context.Background(), srv.URL)
 		srv.Close()
 		if err == nil {
@@ -106,7 +127,7 @@ func TestFetchService_HTTPError(t *testing.T) {
 func TestFetchService_EmptyContent(t *testing.T) {
 	srv := withBody(t, "text/html; charset=utf-8", "<html><body></body></html>")
 	defer srv.Close()
-	svc := NewFetchPageService(func() string { return "" }, nil)
+	svc := NewFetchPageService(func() string { return "" }, nil, WithURLValidator(allowAllValidator))
 	_, err := svc.Fetch(context.Background(), srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "未包含可读文本") {
 		t.Fatalf("空内容应报可读错误, got: %v", err)
@@ -114,7 +135,7 @@ func TestFetchService_EmptyContent(t *testing.T) {
 }
 
 func TestFetchService_EmptyURL(t *testing.T) {
-	svc := NewFetchPageService(func() string { return "" }, nil)
+	svc := NewFetchPageService(func() string { return "" }, nil, WithURLValidator(allowAllValidator))
 	_, err := svc.Fetch(context.Background(), "  ")
 	if err == nil || !strings.Contains(err.Error(), "URL 不能为空") {
 		t.Fatalf("空 URL 应报错, got: %v", err)
@@ -131,7 +152,7 @@ func TestFetchService_OverLimit(t *testing.T) {
 	}))
 	defer pdfSrv.Close()
 	maxBytes := int64(1024)
-	svc := NewFetchPageService(func() string { return "" }, func() int64 { return maxBytes })
+	svc := NewFetchPageService(func() string { return "" }, func() int64 { return maxBytes }, WithURLValidator(allowAllValidator))
 	if _, err := svc.Fetch(context.Background(), pdfSrv.URL); err == nil {
 		t.Fatal("PDF 超限应报错")
 	}
@@ -167,7 +188,7 @@ func TestFetchService_FullContentWhileToolTruncates(t *testing.T) {
 	srv := withBody(t, "text/plain; charset=utf-8", long)
 	defer srv.Close()
 
-	svc := NewFetchPageService(func() string { return "" }, nil)
+	svc := NewFetchPageService(func() string { return "" }, nil, WithURLValidator(allowAllValidator))
 	doc, err := svc.Fetch(context.Background(), srv.URL)
 	if err != nil {
 		t.Fatalf("服务层应返回完整正文: %v", err)

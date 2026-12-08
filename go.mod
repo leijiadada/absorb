@@ -5,11 +5,10 @@ go 1.27.4
 // 评测链路专用：evaluation v1.11.0 自身 pin 的 model/* 子模块 v0.8.0 与核心 v1.11.2
 // 不兼容（缺 imodel.DefaultOutputTokensFloor），此处显式升到与核心同代的 v1.11.0（MVS 取高者）。
 require (
+	absorb-agent/pkg/document v0.0.0
 	github.com/energye/systray v1.0.3
-	github.com/go-ego/gse v1.0.0
 	github.com/google/uuid v1.6.0
 	github.com/openai/openai-go v1.12.0
-	github.com/unitedrhino/docling v1.6.3
 	github.com/wailsapp/wails/v2 v2.16.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.29.0
@@ -17,6 +16,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0
 	go.uber.org/goleak v1.3.0
 	go.uber.org/zap v1.27.0
+	go.uber.org/zap/exp v0.3.0
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.62.0
 	golang.org/x/sys v0.50.0
@@ -49,8 +49,9 @@ require (
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/dkrisman/gobig2 v0.0.0-20260513123937-51e39052fde6 // indirect
 	github.com/dslipak/pdf v0.0.2 // indirect
-	github.com/dustin/go-humanize v1.0.1 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
+	github.com/go-ego/gse v1.0.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
@@ -76,10 +77,10 @@ require (
 	github.com/mailru/easyjson v0.9.0 // indirect
 	github.com/mattetti/filebuffer v1.0.1 // indirect
 	github.com/mattn/go-colorable v0.1.13 // indirect
-	github.com/mattn/go-isatty v0.0.20 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.27 // indirect
 	github.com/mrjoshuak/go-jpeg2000 v1.5.12 // indirect
-	github.com/ncruces/go-strftime v0.1.9 // indirect
+	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/neurosnap/sentences v1.1.2 // indirect
 	github.com/nkiri/xls v0.0.4 // indirect
 	github.com/ollama/ollama v0.17.1 // indirect
@@ -103,6 +104,7 @@ require (
 	github.com/tidwall/sjson v1.2.5 // indirect
 	github.com/tiendc/go-deepcopy v1.7.2 // indirect
 	github.com/tkrajina/go-reflector v0.5.8 // indirect
+	github.com/unitedrhino/docling v1.6.3 // indirect
 	github.com/unitedrhino/go-cad v0.0.0-20261001090957-ddd91eea9618 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
@@ -157,3 +159,7 @@ require (
 //require trpc.group/trpc-go/trpc-agent-go/memory/sqlite v1.11.2
 
 //replace trpc.group/trpc-go/trpc-agent-go/memory/sqlite => ../../trpc-agent-go-main/memory/sqlite
+
+// 文档/检索库嵌套 module（Phase 3 拆库）：库自带 go.mod 可独立编译发版，
+// 宿主经本地 replace 引用——import 路径不变，eval 台架装配零 diff。
+replace absorb-agent/pkg/document => ./pkg/document

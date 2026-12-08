@@ -81,4 +81,33 @@ func TestErrorsByCodeCoversAllCodes(t *testing.T) {
 			}
 		}
 	}
+
+	// 5) 桌面端（frontend/src/lib/messages.ts）的 MODEL_MESSAGES 同样必须覆盖全部稳定码：
+	//    模型测试/保存链路的错误按码映射中文，缺码会回退英文原文。
+	fePath := "../../frontend/src/lib/messages.ts"
+	fe, err := os.ReadFile(fePath)
+	if err != nil {
+		t.Fatalf("read %s: %v（桌面端文案路径可能变动）", fePath, err)
+	}
+	mb := regexp.MustCompile(`MODEL_MESSAGES[^=]*=\s*\{([\s\S]*?)\n\}`)
+	feBlock := mb.FindStringSubmatch(string(fe))
+	if feBlock == nil {
+		t.Fatal("未从 messages.ts 解析到 MODEL_MESSAGES 块，检查解析逻辑")
+	}
+	desktop := map[string]bool{}
+	for _, k := range keyRe.FindAllString(feBlock[1], -1) {
+		desktop[strings.Trim(k, `'`)] = true
+	}
+	if len(desktop) == 0 {
+		t.Fatal("MODEL_MESSAGES 块未解析到任何稳定码，检查解析逻辑")
+	}
+	var feMissing []string
+	for c := range backend {
+		if !desktop[c] {
+			feMissing = append(feMissing, c)
+		}
+	}
+	if len(feMissing) > 0 {
+		t.Fatalf("桌面端 MODEL_MESSAGES 缺失以下后端稳定码（会导致对应错误回退英文）: %v", feMissing)
+	}
 }

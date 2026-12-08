@@ -41,9 +41,10 @@ func truncateRunes(s string, n int) string {
 }
 
 // NewFetchPageTool 注册 fetch_page 工具。代理地址、单请求超时、内容上限均由
-// fn 在每次调用时实时读取（设置保存即时生效，无需重启）。
-func NewFetchPageTool(proxyFn func() string, timeoutFn func() time.Duration, maxBytesFn func() int64) (tool.CallableTool, error) {
-	svc := NewFetchPageService(proxyFn, maxBytesFn)
+// fn 在每次调用时实时读取（设置保存即时生效，无需重启）。opts 透传给底层
+// FetchPageService（测试经 WithURLValidator 放行 httptest 夹具地址）。
+func NewFetchPageTool(proxyFn func() string, timeoutFn func() time.Duration, maxBytesFn func() int64, opts ...FetchOption) (tool.CallableTool, error) {
+	svc := NewFetchPageService(proxyFn, maxBytesFn, opts...)
 	fn := function.NewFunctionTool(
 		func(ctx context.Context, in fetchPageInput) (fetchPageOutput, error) {
 			// 单次调用动态超时：每次执行读取当前配置，≤0 = 不限

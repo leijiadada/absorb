@@ -24,10 +24,6 @@ function queryBridge() {
   return _portInflight;
 }
 
-export function getBridgePort() {
-  return queryBridge().then((r) => r.port);
-}
-
 // 宿主连接分类（installed/not-installed/unknown）："未安装引导卡片"判定源。
 // unknown 时不定性（权限被禁等），宁漏报不误报。
 export async function getHostStatus() {
@@ -35,10 +31,57 @@ export async function getHostStatus() {
   return hostStatus;
 }
 
-// 桥 base URL：端口未知时返回空串。
+// 健康探测超时：本地 /health 正常在毫秒级返回，超时视为端口已失效。
+const HEALTH_PROBE_TIMEOUT_MS = 1000;
+
+// 桌面端错误：code 供调用方区分未安装与未启动。
+function desktopUnavailableError(hostStatus) {
+  const missing = hostStatus === 'not-installed';
+  const err = new Error(missing ? t('errors.desktopMissing') : t('errors.desktopNotReady'));
+  err.code = missing ? 'desktop.not_installed' : 'desktop.not_ready';
+  return err;
+}
+
+// 确认端口仍由 Absorb 桌面端提供：bridge.port 可能残留自已退出的实例，
+// 直接请求会把内容发给复用该端口的其他本机进程。
+async function probeDesktopHealth(port) {
+  if (!port) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), HEALTH_PROBE_TIMEOUT_MS);
+  try {
+    const resp = await fetch(`http://localhost:${port}/health`, {
+      signal: ctrl.signal,
+      cache: 'no-store'
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json().catch(() => null);
+    return !!(data && data.service === 'absorb-agent' && data.ok === true);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 桥端口：健康探测失败时返回 0，调用方按桌面端未就绪处理。
+export async function getBridgePort() {
+  const { port } = await queryBridge();
+  if (!port) return 0;
+  return (await probeDesktopHealth(port)) ? port : 0;
+}
+
+// 桥 base URL：端口未知或健康探测失败时返回空串。
 async function desktopBase() {
   const port = await getBridgePort();
   return port > 0 ? `http://localhost:${port}` : '';
+}
+
+// 提问/续答前解析 base：端口缺失区分未安装，端口存在但探测失败按未启动处理。
+async function resolveAskBase() {
+  const probe = await queryBridge();
+  if (!probe.port) throw desktopUnavailableError(probe.hostStatus);
+  if (!(await probeDesktopHealth(probe.port))) throw desktopUnavailableError('installed');
+  return `http://localhost:${probe.port}`;
 }
 
 // ---------- 网络重试（静默版） ----------
@@ -166,6 +209,14 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
     pageMd: page.pageMd,
     contentStatus: page.contentStatus || ''
   } : null);
+  // 页面配图元数据（W9）：source=page 的资产对应 <page_images> 块，向模型声明
+  // "当前网页实际发送了哪些视觉材料与编号"。仅当轮消费不落页面缓存；order
+  // 后端会按附件数组实际顺序重排，此处仅占位
+  const pageImageMetas = (Array.isArray(images) ? images : [])
+    .map((m, i) => (m && m.source === 'page' ? { id: m.id, alt: m.alt || '', order: i } : null))
+    .filter(Boolean);
+  if (context && pageImageMetas.length) context.pageImages = pageImageMetas;
+
   const payload = {
     question,
     context,
@@ -173,21 +224,15 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   };
   // 当前浏览页（getActivePage 已过滤非 http(s)，采集失败为 null 静默降级）
   if (page && page.url) payload.page = page;
-  // 图片附件：随请求发送（后端 v2 接入 images 字段；数据已在侧栏压缩为 dataURL）
+  // 图片附件：随请求发送（后端按 images[].id 关联 question 中的 [[absorb-image:id]]
+  // 占位符产出有序 ContentParts，F8；dataURL 侧栏已压至单张 ≤20MB）
   if (Array.isArray(images) && images.length) {
-    payload.images = images.map((m) => ({ dataUrl: m.dataUrl, mime: m.mime, w: m.w, h: m.h }));
+    payload.images = images.map((m) => ({ id: m.id, source: m.source, alt: m.alt, dataUrl: m.dataUrl, mime: m.mime, w: m.w, h: m.h }));
   }
   // 提交 payload 含用户问题与页面全文，仅 DEBUG 时打印（评估用）
   if (DEBUG) console.log('[Absorb] 提交 agent:', payload);
-  // 先发现桥端口：未知（桌面端未启动/宿主未连接）时直接按未就绪提示，不进入重试；
-  // 宿主注册缺失（未安装）单独文案，与引导卡片口径一致
-  const probe = await queryBridge();
-  if (!probe.port) {
-    throw new Error(probe.hostStatus === 'not-installed'
-      ? t('errors.desktopMissing')
-      : t('errors.desktopNotReady'));
-  }
-  const base = `http://localhost:${probe.port}`;
+  // 先解析桥地址：端口缺失按未安装/未启动区分，端口存在但探测失败按陈旧端口处理
+  const base = await resolveAskBase();
   // 连接类错误(服务未启动/超时)自动重试 3 次;HTTP 状态码错误已到达服务端,不自动重试
   const resp = await fetchWithRetry(base + '/api/ask', {
     method: 'POST',
@@ -233,11 +278,12 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
         // 调用方据此切换到新消息气泡，恢复续答与问题回答分两条消息渲染。
         onPhase && onPhase();
       } else if (evt.type === 'ask_user') {
-        // ask_user 挂起（官方 HITL）：模型提问卡片，done 带 pending:true
+        // ask_user 挂起（官方 HITL）：批量提问卡片帧，done 带 pending:true。
+        // kind 区分语义（clarify 澄清 / confirm 发布确认），交互形状同构不特判
         askUser = {
           ticketId: evt.ticketId || '',
-          question: evt.question || '',
-          options: Array.isArray(evt.options) ? evt.options : []
+          kind: evt.kind || 'clarify',
+          questions: Array.isArray(evt.questions) ? evt.questions : []
         };
       } else if (evt.type === 'associations') {
         associations = {
@@ -275,21 +321,16 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   return { sessionId: gotSessionId, broken: true };
 }
 
-// ask_user 续答（官方 HITL）：POST /api/ask/answer，用户回答由后端组装成
+// ask_user 续答（官方 HITL）：POST /api/ask/answer，批量回答由后端组装成
 // 更新 JSON 发起续答 Run，SSE 流式返回（token/reasoning/done）。
-// 返回 { requestId, broken }；错误语义与 callAgent 相同。
-export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onReasoning, externalSignal) {
-  const probe = await queryBridge();
-  if (!probe.port) {
-    throw new Error(probe.hostStatus === 'not-installed'
-      ? t('errors.desktopMissing')
-      : t('errors.desktopNotReady'));
-  }
-  const base = `http://localhost:${probe.port}`;
+// 续答轮模型再次提问（连环追问）时捕获 ask_user 卡片帧，done 带 pending:true。
+// 返回 { requestId, pending, askUser, broken }；错误语义与 callAgent 相同。
+export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal) {
+  const base = await resolveAskBase();
   const resp = await fetchWithRetry(base + '/api/ask/answer', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId, ticketId, answer })
+    body: JSON.stringify({ sessionId, ticketId, answers })
   }, { externalSignal });
   // 4xx 为校验类错误（JSON body），非 SSE：直接取 message 抛出
   if (resp.status >= 400 && resp.status < 500) {
@@ -304,6 +345,7 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
   const decoder = new TextDecoder();
   let buf = '';
   let requestId = '';
+  let askUser = null; // 续答轮内再次提问（连环）：卡片数据（ticketId/kind/questions）
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -320,9 +362,16 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
         onReasoning && onReasoning(evt.content || '');
       } else if (evt.type === 'token') {
         onToken(evt.content || '');
+      } else if (evt.type === 'ask_user') {
+        askUser = {
+          ticketId: evt.ticketId || '',
+          kind: evt.kind || 'clarify',
+          questions: Array.isArray(evt.questions) ? evt.questions : []
+        };
       } else if (evt.done) {
         requestId = evt.requestId || '';
-        return { requestId, broken: false };
+        // pending:true 表示续答轮以再次提问终止（连环追问），前端据此继续弹卡
+        return { requestId, pending: !!evt.pending, askUser, broken: false };
       } else if (evt.type === 'error') {
         console.error('[Absorb] 续答错误事件:', evt);
         const err = new Error(evt.code ? (errorByCode(evt.code) || t('errors.agentError')) : (evt.message || t('errors.agentError')));
@@ -331,7 +380,31 @@ export async function callAgentAnswer(sessionId, ticketId, answer, onToken, onRe
       }
     }
   }
-  return { requestId, broken: true };
+  return { requestId, pending: false, askUser: null, broken: true };
+}
+
+// ---------- 可视化解析告警上报 ----------
+
+// reportVisualErrors 终帧可视化解析告警批量上报（fire-and-forget）：桥不在
+// （桌面端未启动/CLI 模式）或网络失败一律静默——上报永不影响渲染主链路。
+// 服务端对 component/message 做白名单与截断，这里只做最基本的形态收敛。
+export async function reportVisualErrors(errors) {
+  if (!Array.isArray(errors) || !errors.length) return;
+  try {
+    const base = await desktopBase();
+    if (!base) return;
+    const events = errors.slice(0, 50).map((e) => ({
+      line: Number(e && e.line) || 0,
+      component: String((e && e.component) || '').slice(0, 60),
+      message: String((e && e.message) || '').slice(0, 300),
+      repaired: !!(e && e.repaired),
+    }));
+    await fetch(base + '/api/telemetry/visual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events }),
+    });
+  } catch { /* 静默：观测通道不构成功能依赖 */ }
 }
 
 // ---------- 知识保存（M2 吸收闭环） ----------
@@ -417,25 +490,4 @@ export async function prepareDocument(url, title, externalSignal) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-// 保存阅读摘要（POST /api/reading-summary，M2.5 层次A）：回答全文直接落到
-// URL 文档锚点，幂等（同回答重复提交 created=false）。返回 {created, documentId}。
-// 轻操作路径：不弹面板，调用方以按钮 morph + toast 反馈结果。
-export async function saveReadingSummary(payload) {
-  const base = await desktopBase();
-  if (!base) throw new Error(t('errors.desktopNotReady'));
-  const resp = await fetchWithRetry(base + '/api/reading-summary', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  if (!resp.ok) {
-    let msg = '';
-    try { msg = (await resp.json())?.message || ''; } catch { /* body 非 JSON，用通用文案 */ }
-    const err = new Error(msg || t('knowledge.summarySaveFailed'));
-    err.status = resp.status;
-    throw err;
-  }
-  return await resp.json();
 }

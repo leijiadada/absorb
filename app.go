@@ -22,11 +22,11 @@ import (
 	"absorb-agent/internal/desktop"
 	"absorb-agent/internal/extension"
 	"absorb-agent/internal/log"
+	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/obs"
 	"absorb-agent/internal/store"
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/upgrade"
-	fetch "absorb-agent/tool/fetch_page"
 )
 
 // App 桌面 UI 绑定层：状态/设置/模型/目录打开/升级。
@@ -100,6 +100,7 @@ func (a *App) onSecondInstance(data options.SecondInstanceData) {
 
 func (a *App) shutdown(ctx context.Context) {
 	a.bridge.Stop()
+	removeBridgePort(a.dataRoot, a.bridge.Port())
 	obs.Close() // flush 剩余 span（幂等；未开启为 no-op）
 }
 
@@ -187,7 +188,7 @@ func (a *App) GetSettings() Settings {
 		DataRoot:      a.dataRoot,
 		Version:       versionDisplay(),
 	}
-	if server, override, ok := fetch.SystemProxySnapshot(); ok {
+	if server, override, ok := netproxy.SystemProxySnapshot(); ok {
 		s.SystemProxy = server
 		s.ProxyOverride = override
 	}

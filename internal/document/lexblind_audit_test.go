@@ -33,6 +33,7 @@ package document_test
 //	go test ./internal/document/ -run TestLexBlindSpotAudit -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"os"
 	"path/filepath"
@@ -170,7 +171,7 @@ func TestLexBlindSpotAudit(t *testing.T) {
 		}
 	}
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	var (
 		synHits, synMissD, synMissC int
 		synMissCLexTop10            int // C 中词法前 10（词法种子 top10 可直接覆盖）

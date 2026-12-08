@@ -1,0 +1,4 @@
+# Windows 贡献者与 CI runner（core.autocrlf=true）检出时保持行尾一致：
+# 语料/testdata 的 \r 会混入切块文本导致 golden 比对漂移，源码由 gofmt 统一 LF
+*.go text eol=lf
+**/testdata/** text eol=lf

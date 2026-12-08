@@ -13,13 +13,14 @@
 package document
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"fmt"
 	"sort"
 
-	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
+	"log/slog"
 )
 
 // 组句模板与条数约束（按通道选择：书中/文中，语义由素材来源决定）。
@@ -48,7 +49,7 @@ func buildSuggestions(ctx context.Context, app, user, documentID string, dc *sto
 	// 通道 B：chunk section_path 平铺素材（索引未就绪/加载失败时为空）
 	sections, err := load(ctx, app, user, documentID)
 	if err != nil {
-		log.Warnf("[Absorb] doc suggestions: load sections failed (doc=%s): %v", documentID, err)
+		slog.Warn("[Absorb] doc suggestions: load sections failed", "doc", documentID, "err", err)
 		return nil
 	}
 	titles := suggestTitlesFromSections(sections)
@@ -91,7 +92,7 @@ func suggestFromMarks(marks []extract.HeadingMark, total int) []string {
 			continue
 		}
 		seen[idx] = true
-		picked = append(picked, fmt.Sprintf(suggestBookTpl, truncateRunes(levels[idx].Title, headingTitleMax)))
+		picked = append(picked, fmt.Sprintf(suggestBookTpl, pkgdoc.TruncateRunes(levels[idx].Title, pkgdoc.HeadingTitleMax)))
 	}
 	if len(picked) < suggestMin {
 		return nil
@@ -105,7 +106,7 @@ func suggestTitlesFromSections(sections []string) []string {
 	out := make([]string, 0, suggestMax)
 	for _, sp := range sections {
 		if leaf := lastSegment(sp); leaf != "" {
-			out = append(out, truncateRunes(leaf, headingTitleMax))
+			out = append(out, pkgdoc.TruncateRunes(leaf, pkgdoc.HeadingTitleMax))
 		}
 		if len(out) >= suggestMax {
 			break

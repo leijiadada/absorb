@@ -26,9 +26,6 @@ const zh = {
   // 知识保存面板（M2 吸收闭环）
   knowledge: {
     entry: '把这次理解留下来',
-    entrySummary: '保存这次摘要',
-    summarySaved: '摘要已保存',
-    summarySaveFailed: '摘要保存失败，请重试。',
     title: '吸收这次理解',
     subtitle: '将值得保留的内容变成自己的知识',
     titleLabel: '标题',
@@ -83,10 +80,21 @@ const zh = {
     thinkingDone: '思考过程',
     testing: '测试中…',
   },
-  // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答）
+  // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答；
+  // 逐题向导：单题呈现、前进/回退、末题统一提交，kind=confirm 为发布确认形态）
   ask: {
     placeholder: '输入你的回答…',
-    send: '发送',
+    questionN: '第 {n} 题',
+    confirmTitle: '发布确认',
+    cardTitle: 'Absorb 想确认一些信息',
+    modifyHint: '可随时返回修改',
+    progressLabel: '问题进度',
+    requiredBadge: '必答',
+    prev: '上一题',
+    next: '下一题',
+    submitAnswer: '提交回答',
+    skipHint: '可留空跳过，提交时记为未回答',
+    chainLimit: '连环提问已达上限，请直接输入新消息继续',
   },
   // 可视化解释
   visual: {
@@ -204,7 +212,6 @@ const zh = {
   ui: {
     docTitle: 'Absorb 阅读助手',
     historyTip: '查看历史',
-    restoreHistory: '拉取历史会话',
     remoteLoadFailed: '加载失败，请确认桌面端已启动',
     newTip: '新对话',
     historyTitle: '历史对话',
@@ -223,7 +230,12 @@ const zh = {
     imagePaste: '粘贴图片',
     imageRemove: '移除图片',
     imageCompressing: '处理中…',
+    pageImagesAttached: '已附带 {n} 张页面配图',
     imageCropHint: '拖拽选择区域，或按 Esc 取消',
+    pasteImageDegraded: '无法确认图片在文中的位置，已按粘贴顺序放到末尾。',
+    imageRefLabel: '图片',
+    refOpenLink: '打开链接',
+    imageRefLost: '图片需重新粘贴',
   },
 };
 
@@ -248,9 +260,6 @@ const en = {
   },
   knowledge: {
     entry: 'Keep this insight',
-    entrySummary: 'Save this summary',
-    summarySaved: 'Summary saved',
-    summarySaveFailed: 'Failed to save summary. Try again.',
     title: 'Absorb this insight',
     subtitle: 'Turn what is worth keeping into your own knowledge',
     titleLabel: 'Title',
@@ -305,7 +314,17 @@ const en = {
   },
   ask: {
     placeholder: 'Type your answer…',
-    send: 'Send',
+    questionN: 'Question {n}',
+    confirmTitle: 'Publish confirmation',
+    cardTitle: 'Absorb needs a few confirmations',
+    modifyHint: 'Go back anytime to edit',
+    progressLabel: 'Progress',
+    requiredBadge: 'Required',
+    prev: 'Previous',
+    next: 'Next',
+    submitAnswer: 'Submit answer',
+    skipHint: 'Leave blank to skip — recorded as unanswered',
+    chainLimit: 'Too many follow-up questions. Type a new message to continue',
   },
   visual: {
     generating: 'Rendering visual explanation…',
@@ -417,7 +436,6 @@ const en = {
   ui: {
     docTitle: 'Absorb Reading Assistant',
     historyTip: 'View history',
-    restoreHistory: 'Pull history',
     remoteLoadFailed: 'Load failed. Make sure the desktop app is running',
     newTip: 'New conversation',
     historyTitle: 'History',
@@ -436,7 +454,12 @@ const en = {
     imagePaste: 'Paste image',
     imageRemove: 'Remove image',
     imageCompressing: 'Processing…',
+    pageImagesAttached: 'Attached {n} page image(s)',
     imageCropHint: 'Drag to select an area, or press Esc to cancel',
+    pasteImageDegraded: "Couldn't match image positions; added at the end in paste order.",
+    imageRefLabel: 'image',
+    refOpenLink: 'Open link',
+    imageRefLost: 'Image needs re-pasting',
   },
 };
 

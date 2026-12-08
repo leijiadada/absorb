@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>W9 纯图标页 fixture</title>
+</head>
+<body>
+  <article>
+    <h1>只有图标的一页</h1>
+    <p>本页唯一的图片是站点 logo（src 与 alt 均命中装饰词），评分应在门槛之下：提问时不应附带任何页面配图。这一页用于验证装饰图过滤逻辑——图标、雪碧图与横幅在页面里无处不在，若不过滤，每次提问都会附上一堆无信息量的位图，白白消耗视觉 token 预算，还会稀释真正有价值的正文配图在提示词里的权重。</p>
+    <img src="/img/logo.png" alt="site logo" width="88" height="24">
+    <p>结尾段落：补充正文长度，保证结构化提取有内容可抓。与内容图页相反，本页的预期行为是完全静默：payload 不携带 images 字段，上下文也不渲染页面配图元数据块，模型只收到纯文本正文。若该用例失败，说明评分过滤的门槛设置或装饰词匹配出现了回归，需要检查 pageconvert 评分表与选择器逻辑的一致性。</p>
+  </article>
+</body>
+</html>

@@ -187,5 +187,25 @@ test.describe('图卡片工具栏', () => {
     const html = await tab.content();
     expect(html).toContain('<svg');
     expect(html).toContain('开始'); // 节点文本原样保留（矢量打开，非栅格截图）
+
+    // 视觉级断言（防"HTML 在但白屏"）：图形元素有包围盒、文本有内部样式填充
+    //（blob 文档继承扩展 CSP，曾怀疑内部 <style> 被拦导致白屏—— painted 才算通过）
+    const painted = await tab.evaluate(() => {
+      const svg = document.querySelector('svg');
+      if (!svg) return { hasSvg: false } as Record<string, unknown>;
+      const shape = svg.querySelector('rect, path, circle, polygon');
+      const b = shape ? shape.getBBox() : null;
+      const text = svg.querySelector('text');
+      return {
+        hasSvg: true,
+        svgW: Math.round(svg.getBoundingClientRect().width),
+        painted: !!b && b.width > 0 && b.height > 0,
+        textFill: text ? getComputedStyle(text).fill : '',
+      };
+    });
+    expect(painted.hasSvg).toBe(true);
+    expect(painted.painted).toBe(true);
+    expect(painted.svgW).toBeGreaterThan(0);
+    expect(String(painted.textFill)).not.toBe('rgba(0, 0, 0, 0)');
   });
 });

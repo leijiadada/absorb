@@ -17,6 +17,7 @@ package document_test
 //	go test ./internal/document/ -run TestF4CProbeBook2   -count=1 -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"encoding/json"
 	"net"
@@ -27,11 +28,12 @@ import (
 	"testing"
 	"time"
 
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch "absorb-agent/tool/fetch_page"
 	searchdoc "absorb-agent/tool/search_document"
 )
@@ -67,7 +69,7 @@ type f4cCaseResult struct {
 func f4cRunCase(t *testing.T, ctx context.Context, env *f4cEnv, name, query, anchor string) f4cCaseResult {
 	t.Helper()
 	out := f4cCaseResult{name: name}
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 
 	lex, err := env.st.SearchDocumentChunks(ctx, env.app, env.user, a.QueryExpression(query), []string{env.docID}, 50)
 	if err != nil {
@@ -254,9 +256,9 @@ func TestF4CProbeBook2(t *testing.T) {
 		http.ServeFile(w, r, bookPath)
 	})
 	go http.Serve(ln, mux)
-	ex := extract.NewPDFExtractor(fetch.NewFetchPageService(func() string { return "" },
+	ex := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetch.NewFetchPageService(func() string { return "" },
 		func() int64 { return 200 << 20 }), func() string { return "" },
-		func() int64 { return 200 << 20 })
+		func() int64 { return 200 << 20 }))
 	xctx, xcancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer xcancel()
 	res, err := ex.Extract(xctx, "http://"+ln.Addr().String()+"/book.pdf")

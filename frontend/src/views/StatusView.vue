@@ -53,6 +53,19 @@ function fmtTokens(n: number): string {
 // 今日缓存命中率百分比（0-1 → 整数百分数）
 const cacheHitPct = computed(() => Math.round((tokenStats.value?.cacheHitRate ?? 0) * 100))
 
+// 扩展最后心跳：已连接且有过心跳时给一行相对时间。状态 5s 轮询，不必自己计时。
+const lastSeenLabel = computed(() => {
+  const sec = status?.value?.extLastSeen ?? 0
+  if (!sec || status?.value?.extState !== 'connected') return ''
+  const delta = Math.max(0, Math.floor(Date.now() / 1000 - sec))
+  if (delta < 45) return '最后活动 刚刚'
+  const mins = Math.floor(delta / 60)
+  if (mins < 60) return `最后活动 ${mins} 分钟前`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `最后活动 ${hours} 小时前`
+  return `最后活动 ${Math.floor(hours / 24)} 天前`
+})
+
 // 扩展连接检查窗口：桌面端刚启动时心跳可能尚未到达（never ≠ 未安装），先展示
 // "检查中…"；10s 后仍无心跳才按未安装展示安装引导。窗口期内状态切走立即退出。
 const CHECK_MS = 10_000
@@ -127,12 +140,12 @@ async function gotoExtensions() {
 </script>
 
 <template>
-  <div>
+  <div class="@container">
     <h1 class="mb-4 text-lg font-semibold">状态</h1>
 
-    <div class="grid grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 gap-4 @min-[640px]:grid-cols-2">
       <!-- 浏览器扩展（四态） -->
-      <div class="card flex flex-col">
+      <div class="card flex h-full flex-col">
         <div class="mb-3 text-sm font-medium">浏览器扩展</div>
 
         <template v-if="status?.extState === 'connected'">
@@ -141,6 +154,7 @@ async function gotoExtensions() {
             <span class="text-[15px]">已连接</span>
           </div>
           <div class="mt-1 text-xs text-muted">在网页里划词提问即可使用。</div>
+          <div v-if="lastSeenLabel" class="mt-1 text-xs text-muted">{{ lastSeenLabel }}</div>
         </template>
 
         <template v-else-if="status?.extState === 'disconnected'">
@@ -149,12 +163,12 @@ async function gotoExtensions() {
             <span class="text-[15px]">扩展已断开</span>
           </div>
           <div class="mt-1 text-xs text-muted">浏览器开着，但收不到扩展消息，扩展可能已被卸载。</div>
-          <div class="mt-auto flex flex-wrap items-center gap-3 pt-3">
+          <div class="mt-auto flex flex-wrap items-center gap-2 pt-3">
             <button class="btn btn-ghost whitespace-nowrap" @click="openStore">
               重新安装扩展
               <ExternalLink :size="14" />
             </button>
-            <button class="text-xs text-muted hover:text-txt hover:underline" @click="openGuide">无法访问商店？尝试手动安装</button>
+            <button class="btn btn-ghost whitespace-nowrap" @click="openGuide">手动安装</button>
           </div>
         </template>
 
@@ -171,9 +185,9 @@ async function gotoExtensions() {
             <span class="status-dot inline-block h-2.5 w-2.5 animate-pulse rounded-full border border-muted" />
             <span class="text-[15px] text-txt2">检查中…</span>
           </div>
-          <div class="mt-auto flex flex-wrap items-center gap-3 pt-3">
+          <div class="mt-auto flex flex-wrap items-center gap-2 pt-3">
             <button class="btn btn-ghost whitespace-nowrap" disabled>检查中…</button>
-            <button class="text-xs text-muted hover:text-txt hover:underline" @click="openGuide">无法访问商店？尝试手动安装</button>
+            <button class="btn btn-ghost whitespace-nowrap" @click="openGuide">手动安装</button>
           </div>
         </template>
 
@@ -182,18 +196,19 @@ async function gotoExtensions() {
             <span class="status-dot inline-block h-2.5 w-2.5 rounded-full border border-muted" />
             <span class="text-[15px] text-txt2">未连接</span>
           </div>
-          <div class="mt-auto flex flex-wrap items-center gap-3 pt-3">
+          <div class="mt-1 text-xs text-muted">还没有检测到浏览器扩展。</div>
+          <div class="mt-auto flex flex-wrap items-center gap-2 pt-3">
             <button class="btn btn-primary whitespace-nowrap" @click="openStore">
               安装扩展
               <ExternalLink :size="14" />
             </button>
-            <button class="text-xs text-muted hover:text-txt hover:underline" @click="openGuide">无法访问商店？尝试手动安装</button>
+            <button class="btn btn-ghost whitespace-nowrap" @click="openGuide">手动安装</button>
           </div>
         </template>
       </div>
 
       <!-- 模型服务 -->
-      <div class="card flex flex-col">
+      <div class="card flex h-full flex-col">
         <div class="mb-3 text-sm font-medium">模型服务</div>
         <template v-if="status?.modelName && status?.keyConfigured">
           <div class="flex items-center gap-2">
@@ -283,7 +298,7 @@ async function gotoExtensions() {
               <div>
                 <div class="text-sm font-medium">拖拽安装</div>
                 <div class="mt-0.5 text-xs text-muted">
-                  点击「打开浏览器」，在地址栏粘贴进入扩展管理页（Chrome 地址为 chrome://extensions），再将「absorb-extension」文件夹拖入页面即可自动安装。
+                  点击「打开浏览器」，在地址栏粘贴以下地址 edge://extensions，再将「absorb-extension」文件夹拖入页面即可自动安装。
                 </div>
                 <button
                   class="mt-1.5 inline-flex items-center gap-1 rounded border border-brd px-1.5 py-0.5 font-mono text-xs text-muted hover:text-txt1"

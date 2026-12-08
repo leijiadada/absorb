@@ -14,6 +14,7 @@ import { getBridgePort } from './net.js';
 import { refreshRemoteIndex } from './sync.js';
 import { submitQuestion, stopStreaming, consumeAndRenderChips } from './conversation.js';
 import { initImageUI, setImageGate } from './image.js';
+import { initClipboard } from './clipboard/index.js';
 import { handleFigAction } from './figToolbar.js';
 import { initDesktopGuide } from './desktop-guide.js';
 import { initDocCard } from './doccard.js';
@@ -26,13 +27,7 @@ els.questionInput.addEventListener('input', () => {
   updateAskBtn();
   syncDraft();
 });
-// 粘贴净化:强制按纯文本插入。剪贴板里的 URL 常带富文本格式(text/html 是 <a href>标题</a>)，
-// 默认粘贴会插入链接元素——显示标题文字、URL 藏在 href 里，序列化后丢失导致 agent 拿不到链接
-els.questionInput.addEventListener('paste', (e) => {
-  e.preventDefault();
-  const text = e.clipboardData?.getData('text/plain') || '';
-  if (text) document.execCommand('insertText', false, text);
-});
+// 粘贴净化已并入 clipboard/index.js 统一入口（图片落附件、文本强制纯文本）
 els.questionInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
@@ -83,24 +78,18 @@ els.newSession.addEventListener('click', () => {
 els.toggleHistory.addEventListener('click', (e) => {
   e.stopPropagation();
   els.historyDrawer.hidden = !els.historyDrawer.hidden;
-  if (!els.historyDrawer.hidden) renderHistoryList();
+  if (!els.historyDrawer.hidden) {
+    renderHistoryList();
+    // 打开抽屉即自动拉远端索引（TTL 内用缓存）：覆盖面板先开、桌面端晚启动
+    // 与索引中途变更的场景，拉到数据才重渲列表；失败静默保持本地模式
+    refreshRemoteIndex().then((idx) => {
+      if (idx && idx.length) renderHistoryList();
+    });
+  }
 });
 els.closeHistory.addEventListener('click', (e) => {
   e.stopPropagation();
   els.historyDrawer.hidden = true;
-});
-
-// 从桌面恢复（手动入口兜底）：强制跳过 TTL 全量拉索引，完成后刷新归并列表。
-// 自动恢复在 init 已做首次拉取，此入口覆盖桌面端晚启动/索引中途变更的场景。
-els.restoreHistory.addEventListener('click', async () => {
-  const btn = els.restoreHistory;
-  btn.disabled = true;
-  try {
-    await refreshRemoteIndex(true);
-  } finally {
-    btn.disabled = false;
-  }
-  renderHistoryList();
 });
 
 // 点击抽屉外区域（面板其他部分）时关闭历史侧边栏
@@ -218,7 +207,9 @@ els.reconnectBtn.addEventListener('click', async () => {
     }
   } catch (e) {
     bar.classList.add('error');
-    els.reconnectMsg.textContent = t('errors.testConnFailed');
+    els.reconnectMsg.textContent = (e instanceof TypeError || (e && e.name === 'AbortError'))
+      ? t('errors.desktopNotReady')
+      : t('errors.testConnFailed');
   }
   btn.disabled = false;
 });
@@ -271,6 +262,7 @@ async function init() {
   renderHistoryList();
   updateAskBtn();
   initImageUI();
+  initClipboard();
   // 桌面端未安装引导：异步探测宿主注册状态，未安装时空态区显示下载卡片（不阻塞 init）
   initDesktopGuide();
   // 文档卡（PDF 解读）：识别活动 PDF 标签页渲染三态卡片；建议问题经 ask 落

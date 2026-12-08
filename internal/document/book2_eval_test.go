@@ -37,6 +37,7 @@ package document_test
 //	$env:ABSORB_EMB_MODEL="Qwen/Qwen3-Embedding-4B"; $env:ABSORB_RR_MODEL="Qwen/Qwen3-Reranker-4B"
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"encoding/json"
 	"net"
@@ -47,11 +48,12 @@ import (
 	"testing"
 	"time"
 
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/retrieval"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 	fetch "absorb-agent/tool/fetch_page"
 	searchdoc "absorb-agent/tool/search_document"
 )
@@ -115,9 +117,9 @@ func TestBook2RetrievalGeneralization(t *testing.T) {
 	})
 	go http.Serve(ln, mux)
 	// 内容上限放宽到 200MB（与 absorb-m2verify 同理由）；代理直连
-	ex := extract.NewPDFExtractor(fetch.NewFetchPageService(func() string { return "" },
+	ex := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetch.NewFetchPageService(func() string { return "" },
 		func() int64 { return 200 << 20 }), func() string { return "" },
-		func() int64 { return 200 << 20 })
+		func() int64 { return 200 << 20 }))
 	xctx, xcancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer xcancel()
 	res, err := ex.Extract(xctx, "http://"+ln.Addr().String()+"/book.pdf")
@@ -179,7 +181,7 @@ func TestBook2RetrievalGeneralization(t *testing.T) {
 		t.Fatalf("index not ready: %+v", state)
 	}
 
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	// 锚点自检：必须在提取正文中真实存在（防锚点笔误假 miss）
 	for _, c := range book2Cases {
 		if !strings.Contains(dc.ContentText, c.anchor) {

@@ -1,4 +1,4 @@
-// Absorb 阅读助手 - 划词上下文采集脚本
+﻿// Absorb 阅读助手 - 划词上下文采集脚本
 // 以 chrome.scripting.executeScript({files:[...]}) 注入页面隔离世界执行，
 // 依赖同批注入的 vendor/defuddle.min.js（Defuddle 主内容提取）、html-pruner.js
 // （噪声剪枝，负选择）与 pageconvert.js（HTML → 结构化文本）提供的全局。
@@ -158,34 +158,37 @@ function pruneNoise(rawHtml) {
   }
 }
 
-// 整页 HTML → 结构化文本（pageMd），grabContextInPage 与 grabPageOnly 共用。
-// 转换器缺失/异常/产出为空均返回空串（本次无页面缓存，宁缺勿错）。
+// 整页 HTML → 结构化文本（pageMd）+ 图片 Manifest，grabContextInPage 与 grabPageOnly
+// 共用。转换器缺失/异常/产出为空均返回空串（本次无页面缓存，宁缺勿错）。
+// W2（C4 同源）：转换与 Manifest 在 pageconvert 同一次 DOM walk 产出，grab 不重复扫描。
 function convertPageHtml(rawHtml) {
-  if (!rawHtml) return { md: '', capture: '' };
+  if (!rawHtml) return { md: '', capture: '', images: [] };
   rawHtml = pruneNoise(rawHtml);
   if (typeof globalThis.__absorbPageConvert === 'object' && globalThis.__absorbPageConvert) {
     try {
-      let md = globalThis.__absorbPageConvert.extractPageText(rawHtml) || '';
+      const conv = globalThis.__absorbPageConvert.extractPageContent(rawHtml, location.href) || {};
+      let md = conv.markdown || '';
+      const images = Array.isArray(conv.images) ? conv.images : [];
       if (md.length > MAX_PAGE_TEXT_CHARS) {
         console.log('[Absorb] pageMd 超限截断:', md.length, '→', MAX_PAGE_TEXT_CHARS);
         md = md.slice(0, MAX_PAGE_TEXT_CHARS);
-        return { md, capture: 'partial' };
+        return { md, capture: 'partial', images };
       }
-      return { md, capture: 'full' };
+      return { md, capture: 'full', images };
     } catch (e) {
       console.warn('[Absorb] 页面转换失败，本次无页面缓存:', e);
-      return { md: '', capture: '' };
+      return { md: '', capture: '', images: [] };
     }
   }
   console.warn('[Absorb] pageconvert 未注入，本次无页面缓存');
-  return { md: '', capture: '' };
+  return { md: '', capture: '', images: [] };
 }
 
 // 无划词形态的页面采集（sidepanel 无划词提问时注入执行）：
-// 仅取整页结构化文本，无选区/段落上下文。grabPageHtml(null) 走 Defuddle/选择器/body 链。
+// 仅取整页结构化文本 + 图片 Manifest，无选区/段落上下文。grabPageHtml(null) 走 Defuddle/选择器/body 链。
 function grabPageOnly() {
   const r = convertPageHtml(grabPageHtml(null));
-  return { url: location.href, pageMd: r.md, contentStatus: r.capture };
+  return { url: location.href, pageMd: r.md, contentStatus: r.capture, images: r.images };
 }
 
 // 判定划词是否已是完整语句/段落
@@ -229,7 +232,7 @@ function grabContextInPage() {
   if (DEBUG) console.log('[Absorb] 选中句:', JSON.stringify(text), '长度', text.length, 'isComplete =', complete);
   if (complete) {
     console.log('[Absorb] 判定完整，不抓段落');
-    return { text: finalText, paragraph: '', pageContext, url, pageMd: conv.md, contentStatus: conv.capture, isComplete: true };
+    return { text: finalText, paragraph: '', pageContext, url, pageMd: conv.md, contentStatus: conv.capture, images: conv.images, isComplete: true };
   }
 
   // 找选区所在的块级元素：每轮必向上走，避免死循环
@@ -244,13 +247,13 @@ function grabContextInPage() {
       if (full && full !== text) {
         const para = full.length < 1200 ? full : windowSlice(full, text, 300, 300);
         if (DEBUG) console.log('[Absorb] 采用作段落上下文，para:', para);
-        return { text: finalText, paragraph: para, pageContext, url, pageMd: conv.md, contentStatus: conv.capture, isComplete: false };
+        return { text: finalText, paragraph: para, pageContext, url, pageMd: conv.md, contentStatus: conv.capture, images: conv.images, isComplete: false };
       }
     }
     el = el.parentElement; // 必向上，最终 el=null 退出
   }
   console.log('[Absorb] 向上遍历', depth, '层未找到更大块级元素，paragraph 为空');
-  return { text: finalText, paragraph: '', pageContext, url, pageMd: conv.md, contentStatus: conv.capture, isComplete: true };
+  return { text: finalText, paragraph: '', pageContext, url, pageMd: conv.md, contentStatus: conv.capture, images: conv.images, isComplete: true };
 }
 
 // 注入即执行（executeScript 的 result）：

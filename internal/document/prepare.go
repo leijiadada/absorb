@@ -10,28 +10,39 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	neturl "net/url"
 	"strings"
 	"time"
 
-	"absorb-agent/internal/document/extract"
-	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	pkgdoc "absorb-agent/pkg/document"
+	"absorb-agent/pkg/document/extract"
+	"absorb-agent/pkg/document/fetchhttp"
 )
 
 // Service 文档准备服务：SSRF 校验 → 提取 → 状态分类 → documents 锚点 +
 // document_contents 正文落库。归属维度与问答链路同值（app/user）。
+// 提取编排经库管线（pipe.Process：策略终审 → Extractor 融合提取 → 切块 →
+// Bundle），本服务只做产品语义（状态分类/落库/状态标记/建议提问）。
 type Service struct {
 	app, user string
 	st        storage.Storage
 	extractor extract.Extractor
 	embedder  retrieval.Embedder // M3：nil = 语义向量禁用（纯词法）
+	pipe      *pkgdoc.Pipeline   // 摄入管线（提取编排 + 公网策略终审）
 }
 
 // NewService 构建文档准备服务。extractor 为 PDF 提取器（未来格式经同一接缝注入）。
 func NewService(st storage.Storage, ex extract.Extractor, app, user string) *Service {
-	return &Service{app: app, user: user, st: st, extractor: ex}
+	return &Service{
+		app: app, user: user, st: st, extractor: ex,
+		pipe: pkgdoc.New(
+			pkgdoc.WithExtractor(ex),
+			pkgdoc.WithFetchPolicy(fetchhttp.DefaultFetchPolicy()),
+		),
+	}
 }
 
 // extractionVersion 提取器版本：升级提取逻辑（如换 PDF 解析库）后 +1，
@@ -105,12 +116,9 @@ func (s *Service) Prepare(ctx context.Context, rawURL, title string) (*PrepareRe
 	if u, perr := neturl.Parse(url); perr == nil && u.Scheme == "file" {
 		return s.prepareLocalFile(ctx, url, title, start, base)
 	}
-	if err := ValidatePublicURL(url); err != nil {
-		base.Status, base.Message = extract.StatusInvalidURL, err.Error()
-		return &base, nil
-	}
-
-	res, err := s.extractor.Extract(ctx, url)
+	// 远程路径经库管线：策略终审 → Extractor 融合提取 → 切块 → Bundle。
+	// 失败以错误返回，按分类映射产品状态（失败状态不落库）。
+	bundle, err := s.pipe.Process(ctx, pkgdoc.Input{URL: url, Title: title})
 	if err != nil {
 		var ee *extract.Error
 		if errors.As(err, &ee) {
@@ -118,12 +126,13 @@ func (s *Service) Prepare(ctx context.Context, rawURL, title string) (*PrepareRe
 		} else {
 			base.Status, base.Message = extract.StatusNetworkError, err.Error()
 		}
-		log.Warnf("[Absorb] document prepare failed | url=%q status=%s dur=%s msg=%q",
-			url, base.Status, time.Since(start).Round(time.Millisecond), base.Message)
+		slog.Warn("[Absorb] document prepare failed",
+			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
 		return &base, nil
 	}
-
-	return s.persist(ctx, res, url, title, start, base)
+	d := bundle.Doc
+	return s.persist(ctx, bundle.Text, d.MIME, d.FinalURL, d.Truncated,
+		bundle.Marks, bundle.Diagnostics, url, title, start, base)
 }
 
 // localExtractor 本地文件提取接缝：extract.Extractor 的可选扩展能力，仅
@@ -138,8 +147,8 @@ type localExtractor interface {
 func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start time.Time, base PrepareResult) (*PrepareResult, error) {
 	if err := validateFileURL(url); err != nil {
 		base.Status, base.Message = extract.StatusInvalidURL, err.Error()
-		log.Warnf("[Absorb] local document rejected | url=%q status=%s dur=%s msg=%q",
-			url, base.Status, time.Since(start).Round(time.Millisecond), base.Message)
+		slog.Warn("[Absorb] local document rejected",
+			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
 		return &base, nil
 	}
 	lex, ok := s.extractor.(localExtractor)
@@ -155,20 +164,23 @@ func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start
 		} else {
 			base.Status, base.Message = extract.StatusNetworkError, err.Error()
 		}
-		log.Warnf("[Absorb] local document prepare failed | url=%q status=%s dur=%s msg=%q",
-			url, base.Status, time.Since(start).Round(time.Millisecond), base.Message)
+		slog.Warn("[Absorb] local document prepare failed",
+			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
 		return &base, nil
 	}
-	return s.persist(ctx, res, url, title, start, base)
+	return s.persist(ctx, res.Content, res.ContentType, res.FinalURL, res.Truncated,
+		res.Marks, res.Diagnostics, url, title, start, base)
 }
 
-// persist 提取产物落库段（远程与本地路径共用）：空文本守卫 → 正文库 +
-// documents 锚点 + 索引 → 组装 ready 结果（含动态建议提问）。
-func (s *Service) persist(ctx context.Context, res *extract.Result, url, title string, start time.Time, base PrepareResult) (*PrepareResult, error) {
-	text := res.Content
+// persist 提取产物落库段（远程 Bundle 与本地 ExtractLocal 两路共用）：空文本
+// 守卫 → 正文库 + documents 锚点 + 索引 → 组装 ready 结果（含动态建议提问）。
+func (s *Service) persist(ctx context.Context, content, contentType, finalURL string, truncated bool,
+	marks []extract.HeadingMark, diagnostics string, url, title string, start time.Time, base PrepareResult) (*PrepareResult, error) {
+	text := content
 	if strings.TrimSpace(text) == "" {
 		base.Status, base.Message = extract.StatusNoText, "未提取到文本内容（可能是扫描件或图片型 PDF）"
-		log.Warnf("[Absorb] document prepare empty text | url=%q dur=%s", url, time.Since(start).Round(time.Millisecond))
+		slog.Warn("[Absorb] document prepare empty text",
+			"url", url, "dur", time.Since(start).Round(time.Millisecond))
 		return &base, nil
 	}
 
@@ -177,7 +189,7 @@ func (s *Service) persist(ctx context.Context, res *extract.Result, url, title s
 	// 超过 PageTextMaxLen 属上下文交付限制（注入时截断、缓存只存开头），
 	// 不再混入提取状态——全文完整落库的文档不应被判为 partial。
 	status := extract.StatusReady
-	if res.Truncated {
+	if truncated {
 		status = extract.StatusPartial
 	}
 	sum := sha256.Sum256([]byte(text))
@@ -185,13 +197,13 @@ func (s *Service) persist(ctx context.Context, res *extract.Result, url, title s
 		URL:               url,
 		ContentText:       text,
 		CharCount:         charCount,
-		ContentType:       res.ContentType,
+		ContentType:       contentType,
 		ByteSize:          int64(len(text)),
 		ContentHash:       hex.EncodeToString(sum[:]),
 		ExtractionStatus:  status,
 		ExtractionVersion: extractionVersion,
-		Truncated:         res.Truncated,
-		HeadingMarks:      encodeHeadingMarks(res.Marks),
+		Truncated:         truncated,
+		HeadingMarks:      encodeHeadingMarks(marks),
 		FetchedAt:         time.Now(),
 	}
 	// documents 锚点（知识来源回链 / 未来 chunks 关联复用）+ 正文缓存；
@@ -207,15 +219,16 @@ func (s *Service) persist(ctx context.Context, res *extract.Result, url, title s
 	// M1：构建检索索引（分块+分词+FTS）。索引是派生数据，失败只标 failed
 	// 不影响本次准备结果；重建由下次读取或 index_state 调度触发。
 	s.BuildIndex(ctx, base.DocumentID, dc)
-	log.Infof("[Absorb] document prepared | url=%q status=%s type=%q chars=%d bytes=%d dur=%s extract{%s}",
-		url, status, res.ContentType, charCount, dc.ByteSize, time.Since(start).Round(time.Millisecond), res.Diagnostics)
+	slog.Info("[Absorb] document prepared",
+		"url", url, "status", status, "type", contentType, "chars", charCount,
+		"bytes", dc.ByteSize, "dur", time.Since(start).Round(time.Millisecond), "extractor", diagnostics)
 
-	base.FinalURL = res.FinalURL
-	base.ContentType = res.ContentType
+	base.FinalURL = finalURL
+	base.ContentType = contentType
 	base.Status = status
 	base.CharCount = charCount
 	base.ByteSize = dc.ByteSize
-	base.Truncated = res.Truncated
+	base.Truncated = truncated
 	// 动态建议提问（doc-suggestions）：BuildIndex 已同步完成（或幂等快路径
 	// chunks 已在库），双通道素材在此时点可查；失败/为空不产出字段。
 	base.Suggestions = buildSuggestions(ctx, s.app, s.user, base.DocumentID, dc, s.st.LoadDocumentSections)
@@ -230,7 +243,7 @@ func encodeHeadingMarks(marks []extract.HeadingMark) string {
 	}
 	b, err := json.Marshal(marks)
 	if err != nil {
-		log.Warnf("[Absorb] heading_marks encode failed (ignored): %v", err)
+		slog.Warn("[Absorb] heading_marks encode failed, ignored", "err", err)
 		return ""
 	}
 	return string(b)

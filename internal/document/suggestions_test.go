@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"absorb-agent/internal/document/extract"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 )
 
 // mkMarks 构造等距一级章：n 章，均分 total 长度。

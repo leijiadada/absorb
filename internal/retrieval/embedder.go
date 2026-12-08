@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	fetch "absorb-agent/tool/fetch_page"
+	"absorb-agent/internal/netproxy"
 )
 
 // 共享实例（与 document.SharedAnalyzer 同模式）：embedding 配置进程级不变
@@ -48,7 +48,7 @@ type Embedder interface {
 }
 
 // OpenAICompatEmbedder OpenAI 兼容 /v1/embeddings 客户端（硅基流动等）。
-// 复用升级链路的代理解析（ProxyResolver），保证全应用出网代理一致。
+// 代理经 netproxy.ProxyResolver 统一解析，保证全应用出网代理一致。
 type OpenAICompatEmbedder struct {
 	baseURL string
 	apiKey  string
@@ -68,14 +68,12 @@ func NewOpenAICompatEmbedder(baseURL, apiKey, model string, batchSize int, proxy
 	if batchSize <= 0 {
 		batchSize = 32
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = fetch.ProxyResolver(proxyFn)
 	return &OpenAICompatEmbedder{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		apiKey:  apiKey,
 		model:   model,
 		batch:   batchSize,
-		hc:      &http.Client{Transport: tr, Timeout: 60 * time.Second},
+		hc:      netproxy.NewOutboundClient(60*time.Second, netproxy.WithProxy(proxyFn)),
 	}
 }
 

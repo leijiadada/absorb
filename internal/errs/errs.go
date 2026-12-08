@@ -185,7 +185,10 @@ func fallback(re *model.ResponseError, mc ModelContext, cause error) *Norm {
 		return norm(CodeBadRequest, cause)
 	case contains(msg, "timeout", "deadline", "context deadline") || code == "timeout":
 		return norm(CodeTimeout, cause)
-	case contains(msg, "connection refused", "no such host", "dial tcp", "proxyconnect", "network is unreachable"):
+	// ": eof"：Go http 客户端在服务端/中转未读完整请求或中途断开时的
+	// url.Error 尾缀（Post "https://...": EOF）——连接级故障，按网络错误提示
+	// （用户可重试），不再落到"内部错误"误导排查方向（e2e 实测 tokenplus 中转）
+	case contains(msg, "connection refused", "no such host", "dial tcp", "proxyconnect", "network is unreachable", ": eof", "unexpected eof"):
 		return norm(CodeNetwork, cause)
 	case contains(msg, "internal server error", "service unavailable", "bad gateway", "gateway timeout"):
 		return norm(CodeUnavailable, cause)

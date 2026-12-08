@@ -8,8 +8,10 @@ package searchdoc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,10 +22,11 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 	"trpc.group/trpc-go/trpc-agent-go/tool/function"
 
-	"absorb-agent/internal/document"
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document"
 )
 
 // Searcher 检索依赖：storage.Storage 的方法子集（测试可替身）。
@@ -62,33 +65,41 @@ type ContentReader interface {
 
 // searchState 单次 /api/ask 请求内的检索上下文。
 type searchState struct {
-	searcher      Searcher
-	app, user     string
-	documentIDs   []string           // 空 = 当前用户全部已索引文档
-	embedder      retrieval.Embedder // M3：nil = 纯词法（配置未启用/失败降级）
-	vectors       VectorSource       // M3：与 embedder 同时注入
-	contentReader ContentReader      // 页号推导与读页模式；nil = 页能力不可用
-	docText       *docTextIndex      // 惰性构建的正文页索引（单请求生命周期）
-	mu            sync.Mutex
-	calls         atomic.Int32 // 调用计数观测（模型是否反复检索）
+	pipeline         *document.Pipeline // 检索编排管线（编排已迁库，Phase 0）
+	rerankConfigured bool               // 精排是否配置（观测口径 off/fallback 区分）
+	app, user        string
+	documentIDs      []string      // 空 = 当前用户全部已索引文档
+	contentReader    ContentReader // 页号推导与读页模式；nil = 页能力不可用
+	docText          *docTextIndex // 惰性构建的正文页索引（单请求生命周期）
+	mu               sync.Mutex
+	calls            atomic.Int32 // 调用计数观测（模型是否反复检索）
 }
 
 type searchStateKey struct{}
 
+// newSearchState 组装检索状态：宿主依赖经 docadapter 适配成库管线。
+// 精排取共享单例（装配层启动时注入；未配置 = off）。
+func newSearchState(searcher Searcher, embedder retrieval.Embedder, vectors VectorSource, content ContentReader, app, user string, documentIDs []string) *searchState {
+	rr := retrieval.SharedReranker()
+	return &searchState{
+		pipeline:         docadapter.NewSearchPipeline(searcher, vectors, app, user, embedder, rr),
+		rerankConfigured: rr != nil,
+		app:              app,
+		user:             user,
+		documentIDs:      documentIDs,
+		contentReader:    content,
+	}
+}
+
 // WithDocumentSearchState 纯词法检索状态（M2 语义保留）。
 func WithDocumentSearchState(ctx context.Context, searcher Searcher, app, user string, documentIDs []string) context.Context {
-	return context.WithValue(ctx, searchStateKey{}, &searchState{
-		searcher: searcher, app: app, user: user, documentIDs: documentIDs,
-	})
+	return context.WithValue(ctx, searchStateKey{}, newSearchState(searcher, nil, nil, nil, app, user, documentIDs))
 }
 
 // WithDocumentQueryState 检索 + 页级阅读统一状态：contentReader 提供完整正文
 // 读取（页号推导与读页模式依赖），nil 时页能力不可用、检索行为不变。
 func WithDocumentQueryState(ctx context.Context, searcher Searcher, embedder retrieval.Embedder, vectors VectorSource, content ContentReader, app, user string, documentIDs []string) context.Context {
-	return context.WithValue(ctx, searchStateKey{}, &searchState{
-		searcher: searcher, app: app, user: user, documentIDs: documentIDs,
-		embedder: embedder, vectors: vectors, contentReader: content,
-	})
+	return context.WithValue(ctx, searchStateKey{}, newSearchState(searcher, embedder, vectors, content, app, user, documentIDs))
 }
 
 // WithHybridSearchState 双路检索状态（M3）：embedder/vectors 非空时启用语义路，
@@ -165,7 +176,7 @@ func (d *docTextIndex) pageText(p int) (string, bool) {
 func NewSearchDocumentTool() tool.CallableTool {
 	fn := func(ctx context.Context, in searchDocumentInput) (searchDocumentOutput, error) {
 		st := stateFromContext(ctx)
-		if st == nil || st.searcher == nil {
+		if st == nil || st.pipeline == nil {
 			return searchDocumentOutput{Success: false, Message: "文档检索状态不可用"}, nil
 		}
 		_, span := otel.Tracer("absorb/searchdoc").Start(ctx, "search_document")
@@ -196,52 +207,35 @@ func NewSearchDocumentTool() tool.CallableTool {
 		if limit > 10 {
 			limit = 10
 		}
-		// 查询与索引共用同一分析器（分词不一致即检索失效）
-		match := document.SharedAnalyzer().QueryExpression(q)
-		if match == "" {
-			return searchDocumentOutput{Success: false, Message: "检索词无效（无可索引词项）"}, nil
-		}
 		started := time.Now()
-		// M3 双路召回：词法（FTS5+BM25）+ 语义（余弦 topK），RRF 融合后进
-		// M2 多样性管线。语义路失败静默降级——词法路永远完整可用。
-		lexical, err := st.searcher.SearchDocumentChunks(ctx, st.app, st.user, match, st.documentIDs, RawRecallLimit)
+		// 检索编排已迁入库管线（prep→双路→RRF→精排池，Phase 0）：词法路错误
+		// 上抛，语义路失败库内静默降级。M2 多样性裁剪留在宿主工具层。
+		res, err := st.pipeline.SearchWithStats(ctx, document.Query{
+			Text:   q,
+			TopK:   limit,
+			Recall: RawRecallLimit,
+			DocIDs: st.documentIDs,
+		})
 		callIdx := st.calls.Add(1)
 		if err != nil {
+			if errors.Is(err, document.ErrInvalidInput) {
+				return searchDocumentOutput{Success: false, Message: "检索词无效（无可索引词项）"}, nil
+			}
 			log.Warnf("[Absorb] search_document query failed (q=%q): %v", q, err)
 			return searchDocumentOutput{Success: false, Message: "检索失败，请稍后重试或基于已有材料回答"}, nil
 		}
-		var vectorHits []storage.DocumentChunkHit
-		if st.embedder != nil && st.vectors != nil {
-			if qv, qerr := st.embedder.EmbedQuery(ctx, q); qerr == nil {
-				if vhits, vrows, verr := st.vectors.LoadVectorHits(ctx, st.app, st.user, st.embedder.Model(), st.documentIDs); verr == nil {
-					vectorHits = retrieval.TopKByCosine(vhits, vrows, qv, RawRecallLimit)
-				} else {
-					log.Warnf("[Absorb] search_document vector load failed: %v", verr)
-				}
-			} else {
-				log.Warnf("[Absorb] search_document query embedding failed (lexical-only): %v", qerr)
-			}
-		}
-		fused := retrieval.FuseRRF(lexical, vectorHits, RawRecallLimit)
-		// 精排（F4b 池 + F11 词法种子）：池 = 融合 topN ∪ 向量种子 ∪ 词法种子
-		// （默认 A 档 25，rerank_lex_seed 可配 B 档 50；0 视为未配置走默认）。
-		// rerankState 供 span/日志观测：off=未配置 / applied=生效 /
-		// fallback=调用失败降级（降级时内部已记 Warn 日志）
-		rr := retrieval.SharedReranker()
-		lexSeed := retrieval.SharedRerankLexSeed()
-		fused, rerankApplied := retrieval.RerankPoolCandidates(ctx, fused, vectorHits, lexical, q, rr, retrieval.RerankPoolSpec{
-			TopN:    retrieval.SharedRerankTopN(),
-			VecSeed: retrieval.RerankSeedTopN,
-			LexSeed: lexSeed,
-		})
+		// 精排观测：off=未配置 / applied=生效 / fallback=调用失败降级
+		//（降级时库内已记 Warn 日志）
 		rerankState := "off"
-		if rr != nil {
-			if rerankApplied {
+		if st.rerankConfigured {
+			if len(res.Hits) > 0 && res.Hits[0].Reranked {
 				rerankState = "applied"
 			} else {
 				rerankState = "fallback"
 			}
 		}
+		// 库命中 → 宿主命中桥接：M2 裁剪、页号标注与渲染继续消费既有结构
+		fused := hitsToStorage(res.Hits)
 		// 范围感知的结果裁剪：单文档范围（当前阅读的资料）只去重 + 总量控制，
 		// per-doc 配额会把 top_k 硬性压到 3（Recall@5/10 失真）；跨文档范围才
 		// 按 M2 多样性轮转（防长文垄断、短文无曝光）。
@@ -265,10 +259,11 @@ func NewSearchDocumentTool() tool.CallableTool {
 		if len(st.documentIDs) > 0 {
 			scope = "scoped"
 		}
+		lexSeed := retrieval.SharedRerankLexSeed()
 		span.SetAttributes(
 			attribute.String("query", q),
-			attribute.Int("lexical_hits", len(lexical)),
-			attribute.Int("vector_hits", len(vectorHits)),
+			attribute.Int("lexical_hits", res.LexicalCount),
+			attribute.Int("vector_hits", res.VectorCount),
 			attribute.Int("final_hits", len(final)),
 			attribute.Int("docs_covered", docsCovered),
 			attribute.String("scope", scope),
@@ -277,7 +272,7 @@ func NewSearchDocumentTool() tool.CallableTool {
 			attribute.Int("call_index", int(callIdx)),
 		)
 		log.Infof("[Absorb] search_document call#%d: q=%q lex=%d vec=%d final=%d docs=%d scope=%s rerank=%s lex_seed=%d dur=%s",
-			callIdx, q, len(lexical), len(vectorHits), len(final), docsCovered, scope, rerankState, lexSeed, dur)
+			callIdx, q, res.LexicalCount, res.VectorCount, len(final), docsCovered, scope, rerankState, lexSeed, dur)
 		if len(fused) == 0 {
 			return searchDocumentOutput{
 				Success: true,
@@ -394,6 +389,28 @@ func (st *searchState) readPages(ctx context.Context, in searchDocumentInput) (s
 		}
 	}
 	return searchDocumentOutput{Success: true, Content: b.String()}, stats
+}
+
+// hitsToStorage 库命中 → storage 命中桥接：M2 裁剪/页号标注/渲染继续消费
+// 既有宿主结构。ChunkID 形如 "docID#index"，索引号取 # 后缀。
+func hitsToStorage(hits []document.Hit) []storage.DocumentChunkHit {
+	out := make([]storage.DocumentChunkHit, len(hits))
+	for i, h := range hits {
+		_, idx, _ := strings.Cut(h.ChunkID, "#")
+		ci, _ := strconv.Atoi(idx)
+		out[i] = storage.DocumentChunkHit{
+			DocumentID:  h.DocID,
+			ChunkIndex:  ci,
+			Title:       h.Title,
+			SectionPath: h.SectionPath,
+			Content:     h.Text,
+			StartOffset: h.CharFrom,
+			EndOffset:   h.CharTo,
+			Page:        h.Page,
+			Score:       h.Score,
+		}
+	}
+	return out
 }
 
 // renderHits 命中渲染（M2 分组版）：按资料聚合，组内列片段——跨文档回答时

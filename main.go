@@ -17,8 +17,8 @@ import (
 	"absorb-agent/internal/bridge"
 	"absorb-agent/internal/chat"
 	"absorb-agent/internal/conf"
+	"absorb-agent/internal/docadapter"
 	"absorb-agent/internal/document"
-	docextract "absorb-agent/internal/document/extract"
 	"absorb-agent/internal/extsync"
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/knowledge"
@@ -30,6 +30,7 @@ import (
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/telemetry/tokentracker"
 	"absorb-agent/internal/upgrade"
+	docextract "absorb-agent/pkg/document/extract"
 	fetch_page "absorb-agent/tool/fetch_page"
 
 	"github.com/wailsapp/wails/v2"
@@ -51,6 +52,26 @@ func versionDisplay() string {
 		return desktopVersion
 	}
 	return desktopVersion + " (" + builtAt + ")"
+}
+
+// bridgePortPath 桌面端桥端口文件路径（Native Host 按同一路径读取）。
+func bridgePortPath(dataRoot string) string {
+	return filepath.Join(dataRoot, "bridge.port")
+}
+
+// removeBridgePort 清理由当前实例写入的端口文件；内容不是当前端口时保留，
+// 避免退出流程误删新实例覆盖后的端口。
+func removeBridgePort(dataRoot string, port int) {
+	path := bridgePortPath(dataRoot)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || n != port {
+		return
+	}
+	_ = os.Remove(path)
 }
 
 func main() {
@@ -191,7 +212,7 @@ func runCLI() {
 func newDocumentAPI(sessionSvc *store.SessionService, proxyFn func() string, maxBytesFn func() int64) *document.API {
 	return document.NewAPI(document.NewService(
 		sessionSvc.Storage(),
-		docextract.NewPDFExtractor(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn),
+		docextract.NewPDFExtractor(docadapter.NewPDFFetch(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn)),
 		chat.AppName, chat.UserID,
 	).WithEmbedder(retrieval.SharedEmbedder()))
 }
@@ -269,6 +290,8 @@ func runDesktop() {
 			// ask_user 提问的用户回答端点（官方 HITL 续答）
 			mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg))
 			mux.HandleFunc("OPTIONS /api/ask/answer", bridge.CorsPreflight)
+			// 面板可视化解析告警上报（降级率/错误类型分布观测；telemetry 关闭时仅结构化日志）
+			obs.NewVisualEventHTTP().Register(mux)
 			if th := obs.TraceHTTP(); th != nil { // 链路查看器（telemetry.sqlite 形态才有值）
 				th.Register(mux)
 			}
@@ -277,7 +300,7 @@ func runDesktop() {
 	br.Start()
 	if err := br.StartErr(); err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
-	} else if werr := os.WriteFile(filepath.Join(dataRoot, "bridge.port"),
+	} else if werr := os.WriteFile(bridgePortPath(dataRoot),
 		[]byte(strconv.Itoa(br.Port())), 0o644); werr != nil {
 		log.Warnf("write bridge port file failed (extension cannot discover port automatically): %v", werr)
 	}

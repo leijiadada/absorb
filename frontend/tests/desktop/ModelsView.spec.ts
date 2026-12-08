@@ -190,16 +190,16 @@ describe('删除确认', () => {
 })
 
 describe('切换默认', () => {
-  it('点击非默认行调用 SetDefaultModel，点击默认行不调用', async () => {
+  it('非默认行点「设为当前」调用 SetDefaultModel，默认行没有该按钮', async () => {
     const setDefault = vi.fn().mockResolvedValue(undefined)
     const w = await mountModels({ SetDefaultModel: setDefault }, [
       makeModelConfig({ id: 'mc1', isDefault: true }),
       makeModelConfig({ id: 'mc2', modelId: 'deepseek-chat', provider: 'deepseek', isDefault: false }),
     ])
     const rows = w.findAll('tbody tr')
-    await rows[1].trigger('click')
+    expect(rows[0].text()).not.toContain('设为当前')
+    await rows[1].findAll('button').find((b) => b.text() === '设为当前')!.trigger('click')
     expect(setDefault).toHaveBeenCalledWith('mc2')
-    await rows[0].trigger('click')
     expect(setDefault).toHaveBeenCalledTimes(1)
     w.unmount()
   })
@@ -240,6 +240,61 @@ describe('连通性测试三态', () => {
     resolve({ ok: true, latencyMs: 10, error: '' })
     await settle()
     expect(w.text()).toContain('连接成功')
+    w.unmount()
+  })
+
+  it('失败带稳定码：按码映射中文，英文原文不透出', async () => {
+    const test = vi.fn().mockResolvedValue({
+      ok: false, latencyMs: 88, code: 'model.auth_invalid', error: 'API key invalid or unauthorized',
+    })
+    const w = await mountModels({ TestModelConnection: test })
+    await w.find('button[title="编辑"]').trigger('click')
+    await settle()
+    await w.findAll('button').find((b) => b.text() === '测试')!.trigger('click')
+    await settle()
+    expect(w.text()).toContain('API 密钥无效或未授权')
+    expect(w.text()).not.toContain('unauthorized')
+    w.unmount()
+  })
+
+  it('失败无稳定码（旧后端）：sanitizeError 兜底中文', async () => {
+    const test = vi.fn().mockResolvedValue({ ok: false, latencyMs: 88, error: 'dial tcp: connection refused' })
+    const w = await mountModels({ TestModelConnection: test })
+    await w.find('button[title="编辑"]').trigger('click')
+    await settle()
+    await w.findAll('button').find((b) => b.text() === '测试')!.trigger('click')
+    await settle()
+    expect(w.text()).toContain('网络连接失败')
+    expect(w.text()).not.toContain('dial tcp')
+    w.unmount()
+  })
+})
+
+describe('保存失败报错文案', () => {
+  async function saveExpecting(rejection: Error) {
+    const add = vi.fn().mockRejectedValue(rejection)
+    const w = await mountModels({ AddModelConfig: add })
+    await w.find('button.btn-primary').trigger('click')
+    await w.findAll('.grid button').find((b) => b.text().includes('DeepSeek'))!.trigger('click')
+    await settle()
+    const keyInput = w.find('input[placeholder="粘贴服务商的 API 密钥"]')
+    ;(keyInput.element as HTMLInputElement).value = 'sk-test'
+    await keyInput.trigger('input')
+    await w.findAll('button').find((b) => b.text() === '添加')!.trigger('click')
+    await settle()
+    return w
+  }
+
+  it('后端中文报错原样透出', async () => {
+    const w = await saveExpecting(new Error('该模型配置不存在'))
+    expect(w.text()).toContain('该模型配置不存在')
+    w.unmount()
+  })
+
+  it('带稳定码的英文报错映射为中文', async () => {
+    const w = await saveExpecting(new Error('model.not_found: model not found'))
+    expect(w.text()).toContain('模型不存在，请检查模型配置')
+    expect(w.text()).not.toContain('model not found')
     w.unmount()
   })
 })

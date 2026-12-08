@@ -146,11 +146,62 @@ variant：`tip`（默认 `info`）｜`warn`。体内为 Markdown。
 - 降级纪律：单行畸形（缺分隔符/数值无效/负数）→ 丢弃该行并记 errors，其余照常渲染；
   **零条有效数据** → 整块退化为原文（markdown），不渲染空图。
 
+### diagram — LLM 直出 SVG 示意图
+
+    ```diagram
+    <svg viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrow" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4" markerUnits="userSpaceOnUse">
+          <path class="arr-head" d="M1 1L7 4L1 7z"/>
+        </marker>
+      </defs>
+      <rect class="c-neutral" x="40" y="40" width="160" height="56" rx="8"/>
+      <text class="t" x="60" y="72">客户端</text>
+      <path class="arr" d="M200 68 H 320" marker-end="url(#arrow)"/>
+    </svg>
+    ```
+
+与 mermaid 的分工：mermaid 兜底标准图（结构便宜可靠），diagram 承担 mermaid
+表达不了的自定义视觉（自由布局、双栏对比、带样式标注的架构图）。选型规则见
+`skills/visual-explanation/SKILL.md` 的选型表。
+
+- 解析层契约：body 必须含 `<svg` 根元素（大小写不敏感），缺失 → 整块退化为原文并记
+  errors；SVG 体原样透传，**解析器不理解、不校验 SVG 语法**。
+- 渲染层消毒（renderer.js `sanitizeDiagramSvg`，DOMPurify 3.4.14 实测校准）：
+  - `USE_PROFILES svg + svgFilters` 白名单，`ADD_TAGS: ['use']`（use 不在 profile，
+    其 href 由后置规则限片段引用）；显式禁 `foreignObject` / `script` / `style` /
+    `image` / `iframe` / `embed` / `object` / `audio` / `video`（image 连 data: URI
+    一起禁，模型只画形状不贴图；禁 style 是 class 契约的守卫——模型内嵌 CSS 会覆盖
+    统一色板）；
+  - 事件属性与 `javascript:` URI 由 DOMPurify 默认规则剥除；
+  - 后置两条规则只作用于消毒产物：① `href`/`xlink:href` 仅放行片段引用（`#id`），
+    剥除外链请求面（跟踪像素）；② `style` 与 paint 类属性（fill/stroke/clip-path/
+    mask/filter/marker-*）里的 `url()` 仅放行片段引用——style 值不做 URI 校验，
+    外链背景图可被拉取，其余一律换 `none`。
+- 主题接入：**class 契约优先**（2026-11-29）——节点 `class="c-neutral"`（焦点 `c-brand`、
+  显式状态 `c-warn`）、文字 `class="t|th|ts"`、连线 `class="arr"`、marker 路径
+  `class="arr-head"`，色板由 visual.css 的 `.av-diagram` 作用域统一注入；class 写错
+  自动退化中性灰（不会黑块），且模型接触不到色值。`fill/stroke="var(--av-diagram-*)"`
+  属性形态仍兼容作逃生舱。加新色先加 token 再进 class，禁止在 SVG 里写死色值。
+- 布局：`viewBox` 必写（推荐 `0 0 900 560`），CSS 按 viewBox 等比缩放（宽随容器、
+  高按比例），窄面板不横向溢出；文字字体由 `.av-diagram text { font-family: inherit }`
+  接住，模型不写 font-family。
+- 交互：figure 带 `mermaid-figure` 类复用既有 lightbox 点击委托与图工具栏
+  （复制/下载 PNG/新窗口，render.js 胶水层挂载）。
+- 降级纪律：消毒清空 / 结构非法 / 消毒异常 → 整块降级为 ```` ```svg ```` 代码块
+  （源码可读）并记 errors，永不吞内容、不阻塞消息流。
+- 动画纪律（2026-11-29 更新）：入场动画仅限状态澄清——diagram 整图与面板卡片 180ms
+  fade+4px 上移（`prefers-reduced-motion: no-preference` 包裹，仅 transform/opacity，
+  面板逐卡 stagger ≤280ms，见 visual.css）；不做节点级 stagger 与连线 draw-in（dashoffset
+  需 path 长度，无法纯 CSS 通用化），不加循环/装饰动画。
+
 ### mermaid — 图表
 
 直接在容器内写 ```mermaid 代码块（只用 flowchart / sequenceDiagram /
-stateDiagram-v2 / classDiagram / erDiagram），由既有 Mermaid 管线渲染；
-语法非法时自动保留为代码块。语言名不是组件名（也不在 mermaid 名单）的围栏
+stateDiagram-v2 / classDiagram / erDiagram / gantt / mindmap / timeline 八种），
+由既有 Mermaid 管线渲染（gantt 布局宽锁定 1280；解析失败按类型兜底改写后重试
+一次——mindmap 括号、timeline 时间点冒号）；语法非法时自动保留为代码块，单块
+失败不影响同容器其他块。语言名不是组件名（也不在 mermaid 名单）的围栏
 （`js`、`python` 等）一律按普通代码块渲染。
 
 ## 触发规则（给 LLM 的白名单）
@@ -169,7 +220,7 @@ stateDiagram-v2 / classDiagram / erDiagram），由既有 Mermaid 管线渲染�
 
 - 分段：`parseVisualSegments(content, errors)` → `[{type:'md'|'visual', ...}]`，全程围栏感知。
 - 文档：`parseVisualDocument(raw, errors)` → `{meta, preamble, sections:[{title, blocks}]}`，
-  blocks 为 `{kind:'md'|'callout'|'kv'|'timeline'|'tree'|'chart', ...}`。
+  blocks 为 `{kind:'md'|'callout'|'kv'|'timeline'|'tree'|'chart'|'diagram', ...}`。
 - 错误收集（借鉴 answer-me-with-html）：**全程收集而非 fail-fast**。`errors` 是可选数组参数，
   解析器把非致命问题以 `{line, component, message}` 追加进去，畸形部分照常退化为 markdown，
   渲染不中断。**行号基准按函数区分**：`parseVisualSegments` 的「容器未闭合」用**全文** 1-based
@@ -180,8 +231,9 @@ stateDiagram-v2 / classDiagram / erDiagram），由既有 Mermaid 管线渲染�
   已收集的问题类型：容器未闭合、未知组件名（含 `:::note` 这类非白名单写法，整块保持原文但
   其闭合行不会误关容器）、tree 出现 Mermaid 习惯写法（`A[开始]`）、
   kv 首条缺 ` :: ` 分隔符的残句、chart 的畸形行（缺分隔符/数值无效/负数，逐行丢弃留痕）、
-  chart 无有效数据或类型不支持（整块退化留痕）、缺少 `:::absorb-visual` 容器
-  （组件按隐式容器渲染，见「外层容器」）。
+  chart 无有效数据或类型不支持（整块退化留痕）、diagram 缺 `<svg>` 根元素（解析层退化）、
+  diagram 消毒清空/消毒异常（渲染层降级为 svg 代码块，line 记 0）、
+  缺少 `:::absorb-visual` 容器（组件按隐式容器渲染，见「外层容器」）。
 - 零依赖：parser.js 不引用 DOM 与任何 Absorb 模块，可独立单测、可整体拷贝复用。
 - 分段编排（blocks.js）：把回答切分为 md / visual 并装配节点；`final=false` 时 visual 段
   一律占位（不解析），`final=true` 时交渲染器，抛异常则记录原因并降级为原始 Markdown。

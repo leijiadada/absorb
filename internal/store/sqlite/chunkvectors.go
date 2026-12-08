@@ -81,7 +81,7 @@ func (ss *sqliteStore) LoadDocumentVectors(ctx context.Context, app, user, docum
 
 // LoadVectorHits 查询期加载：当前用户（可选范围限定）全部有效向量，JOIN
 // chunks/documents 直接带回原文与标题——融合层无需二次查询。向量数与命中数
-// 同源同序（按 rowid 稳定对齐），余弦得分按位次回填。
+// 同源同序（按 document_id、chunk_index 显式排序对齐），余弦得分按位次回填。
 func (ss *sqliteStore) LoadVectorHits(ctx context.Context, app, user, model string, documentIDs []string) ([]storage.DocumentChunkHit, []storage.ChunkVectorRow, error) {
 	q := `SELECT v.chunk_id, v.document_id, c.chunk_index, c.section_path,
 			c.content, c.start_offset, c.end_offset, d.title,
@@ -98,6 +98,7 @@ func (ss *sqliteStore) LoadVectorHits(ctx context.Context, app, user, model stri
 			args = append(args, id)
 		}
 	}
+	q += ` ORDER BY v.document_id ASC, c.chunk_index ASC`
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	rows, err := ss.db.QueryContext(ctx, q, args...)

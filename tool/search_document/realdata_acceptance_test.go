@@ -11,6 +11,7 @@ package searchdoc
 //	go test ./tool/search_document/ -run TestRealDataMultiDocDiversity -v
 
 import (
+	pkgdoc "absorb-agent/pkg/document"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,9 +21,9 @@ import (
 	"time"
 
 	"absorb-agent/internal/document"
-	"absorb-agent/internal/document/extract"
 	_ "absorb-agent/internal/store/sqlite"
 	"absorb-agent/internal/store/storage"
+	"absorb-agent/pkg/document/extract"
 )
 
 const realDBCopy = "absorb-m1-check.db"
@@ -86,7 +87,7 @@ func TestRealDataMultiDocDiversity(t *testing.T) {
 	}
 
 	// 主题词查询（三份资料都命中），全部资料范围 + M2 融合管线
-	a := document.SharedAnalyzer()
+	a := pkgdoc.SharedAnalyzer()
 	for _, q := range []string{"软件工程", "智能体", "工程实践"} {
 		raw, err := st.SearchDocumentChunks(ctx, app, user, a.QueryExpression(q), nil, RawRecallLimit)
 		if err != nil {

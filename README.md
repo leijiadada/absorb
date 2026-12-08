@@ -125,12 +125,13 @@ Absorb doesn't aim to replace your browser, note app, or chat AI — it wants to
 
 | Capability | In one line | Status |
 |---|---|---|
-| **Step from a sentence into an article** | Where you stop is where understanding begins | Available |
-| **One reading, one conversation** | Not a summarizer, but a partner you can question to the end | Available |
+| **Step from a sentence into an article** | Start from the selected sentence, interpreted with its paragraph and the full page as context | Available |
+| **One reading, one conversation** | Keep following up on the whole piece; AI asks back when a reference is ambiguous | Available |
 | **When it's hard to see, let it draw** | Flowcharts, charts, visual explanations — screenshots work too | Available |
+| **Illustrations on the page, understood too** | Page images relevant to the question are attached to the request automatically — no manual screenshots needed | Available |
 | **Turn reading into owning** | The source is evidence, AI is distillation, **you are the judgment** | Available |
 | **Read PDF documents** | Once the PDF text is extracted, ask and follow up on the whole document | Available |
-| **Past understanding returns when it matters** | Brought back automatically; compare old and new in one click | Started |
+| **Past understanding returns when it matters** | Relevant past understanding is recalled automatically on each question; compare old and new in one click | Partially available |
 | **Your knowledge doesn't belong to one model** | Nine model providers, switchable; keys and knowledge records stay on your machine, reading content is processed by the model provider you choose | Available |
 | **It remembers where you've read** | Long-term memory, switchable at any time | Available |
 
@@ -176,4 +177,4 @@ This project is open source under the [MIT License](LICENSE). Bundled third-part
 
 ---
 
-Last reviewed: 2026-11-14
+Last reviewed: 2026-12-06

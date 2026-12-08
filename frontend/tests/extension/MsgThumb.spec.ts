@@ -65,3 +65,47 @@ describe('buildMsgNode — 历史缩略图渲染（方案 D）', () => {
     expect(row.classList.contains('tip-once')).toBe(true)
   })
 })
+
+// F7：正文含 [[absorb-image:id]] 标记的消息——缩略图在标记原位行内还原，
+// 不渲染缩略行（两处重复展示）；快照查不到的 marker 兜底文字不留裸标记
+describe('buildMsgNode — 图片标记行内还原（F7）', () => {
+  const IMGS = [
+    { id: 'img-a', alt: '架构图', source: 'clipboard', thumb: 'data:image/jpeg;base64,A', full: 'data:image/jpeg;base64,FA' },
+    { id: 'img-b', alt: '流程图', source: 'page', thumb: 'data:image/jpeg;base64,B' },
+  ]
+
+  it('marker 原位行内还原缩略图，不再渲染缩略行', () => {
+    const node = buildMsgNode('user', '看[[absorb-image:img-a]]这张', false, null, null, false, IMGS)
+    expect(node.querySelector('.msg-thumbs')).toBeNull()
+    const img = node.querySelector('img.msg-thumb-inline') as HTMLImageElement
+    expect(img).not.toBeNull()
+    expect(img.getAttribute('src')).toBe('data:image/jpeg;base64,A')
+    expect(img.getAttribute('alt')).toBe('架构图')
+  })
+
+  it('标记两侧文字保留，bubble 不含裸标记文本', () => {
+    const node = buildMsgNode('user', '前[[absorb-image:img-a]]后', false, null, null, false, IMGS)
+    expect(node.querySelector('.bubble')!.textContent).not.toContain('[[absorb-image')
+    expect(node.querySelector('.bubble')!.textContent).toContain('前')
+    expect(node.querySelector('.bubble')!.textContent).toContain('后')
+  })
+
+  it('无 full（重开面板）行内缩略点击弹提示不开 lightbox', () => {
+    const node = buildMsgNode('user', '[[absorb-image:img-b]]', false, null, null, false, IMGS)
+    ;(node.querySelector('img.msg-thumb-inline') as HTMLElement).click()
+    expect(document.querySelector('.mermaid-lightbox .lightbox-img')).toBeNull()
+  })
+
+  it('快照查不到对应图片：兜底 [图片] 文字，不留裸标记', () => {
+    const node = buildMsgNode('user', 'x[[absorb-image:img-gone]]y', false, null, null, false, IMGS)
+    const bubble = node.querySelector('.bubble')!
+    expect(bubble.textContent).not.toContain('[[absorb-image')
+    expect(bubble.textContent).toContain('[图片]')
+  })
+
+  it('旧消息（正文无标记）：保持缩略行渲染不回归', () => {
+    const node = buildMsgNode('user', '看图', false, null, null, false, IMGS)
+    expect(node.querySelector('.msg-thumbs')).not.toBeNull()
+    expect(node.querySelector('img.msg-thumb-inline')).toBeNull()
+  })
+})

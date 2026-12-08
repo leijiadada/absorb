@@ -19,7 +19,7 @@ function loadGrab(bodyHtml: string, url = 'https://fixture.local/page') {
     url,
     runScripts: 'outside-only',
   })
-  dom.window.__absorbPageConvert = { extractPageText: () => '' }
+  dom.window.__absorbPageConvert = { extractPageContent: () => ({ markdown: '', images: [] }) }
   dom.window.eval(GRAB_SRC)
   return dom
 }
@@ -121,11 +121,13 @@ describe('grab.js — grabPageHtml 三级降级链', () => {
 describe('grab.js — convertPageHtml / grabPageOnly 转换管线', () => {
   const fill = 'x'.repeat(300)
 
-  it('转换器产出超 100K 截断到 MAX_PAGE_TEXT_CHARS', () => {
+  it('转换器产出超 100K 截断到 MAX_PAGE_TEXT_CHARS（Manifest 随行透传）', () => {
     const dom = loadGrab(`<main>${fill}</main>`)
-    dom.window.__absorbPageConvert = { extractPageText: () => 'y'.repeat(100500) }
-    const r = (dom.window as any).grabPageOnly() as { pageMd: string }
+    const imgs = [{ id: 'page-img-1', src: 'https://x.com/a.png', score: 5 }]
+    dom.window.__absorbPageConvert = { extractPageContent: () => ({ markdown: 'y'.repeat(100500), images: imgs }) }
+    const r = (dom.window as any).grabPageOnly() as { pageMd: string; images: unknown[] }
     expect(r.pageMd).toHaveLength(100000)
+    expect(r.images).toEqual(imgs) // W2：Manifest 与 pageMd 同源透传
   })
 
   it('转换器缺失 → pageMd 为空串（本次无页面缓存）', () => {
@@ -141,7 +143,7 @@ describe('grab.js — convertPageHtml / grabPageOnly 转换管线', () => {
     ;(dom.window as any).__absorbPrune = {
       pruneHtml: (h: string) => ({ html: h + 'PRUNED|', removed: [] }),
     }
-    dom.window.__absorbPageConvert = { extractPageText: (h: string) => 'MD[' + h + ']' }
+    dom.window.__absorbPageConvert = { extractPageContent: (h: string) => ({ markdown: 'MD[' + h + ']', images: [] }) }
     const r = (dom.window as any).grabPageOnly() as { pageMd: string }
     expect(r.pageMd).toContain('PRUNED|')
     expect(r.pageMd.startsWith('MD[')).toBe(true)
@@ -152,7 +154,7 @@ describe('grab.js — convertPageHtml / grabPageOnly 转换管线', () => {
     ;(dom.window as any).__absorbPrune = {
       pruneHtml: () => { throw new Error('prune boom') },
     }
-    dom.window.__absorbPageConvert = { extractPageText: (h: string) => 'MD[' + h.length + ']' }
+    dom.window.__absorbPageConvert = { extractPageContent: (h: string) => ({ markdown: 'MD[' + h.length + ']', images: [] }) }
     const r = (dom.window as any).grabPageOnly() as { pageMd: string }
     expect(r.pageMd).not.toContain('PRUNED')
     expect(r.pageMd).toContain('MD[')
@@ -167,7 +169,7 @@ describe('grab.js — 重复注入回归（隔离世界跨 executeScript 调用�
   it('连续注入两次：无 SyntaxError，第二次 grabPageOnly 仍返回有效结果', () => {
     const fill = 'x'.repeat(300)
     const dom = loadGrab(`<main>${fill}</main>`)
-    dom.window.__absorbPageConvert = { extractPageText: () => 'MD2' }
+    dom.window.__absorbPageConvert = { extractPageContent: () => ({ markdown: 'MD2', images: [] }) }
     // 第二次注入：同一隔离世界再次求值整份脚本
     expect(() => (dom.window as any).eval(GRAB_SRC)).not.toThrow()
     const r = (dom.window as any).grabPageOnly() as { url: string; pageMd: string }

@@ -50,7 +50,7 @@
   </div>
 
   <!-- 输入区上方公共区块（dock）：收纳输入框上方的上下文卡片（建议问题块 / 文档卡），
-       灰底内容域，与输入区的边界由 composer 白底 + 上缘分隔线产生；子元素各自携带
+       灰底内容域，和输入区之间靠悬浮卡片的圆角分开；子元素各自携带
        间距，全部隐藏时区块零占位。后续新增卡片组件在此加一个子元素即可 -->
   <div class="dock" id="dock">
     <!-- 网页建议问题块（doc-suggestions §4.4）：普通网页问题块，视觉归属内容区
@@ -93,7 +93,6 @@
     <div class="drawer-header">
       <span data-i18n="ui.historyTitle">历史对话</span>
       <div class="drawer-actions">
-        <button id="restoreHistory" class="text-btn" data-i18n="ui.restoreHistory">拉取历史会话</button>
         <button id="closeHistory" class="icon-btn" aria-label="关闭历史">×</button>
       </div>
     </div>

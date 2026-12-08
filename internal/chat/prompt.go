@@ -8,26 +8,42 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"trpc.group/trpc-go/trpc-agent-go/memory"
 )
 
+// PriorKnowledge 生成前召回的用户历史理解（M3.2）：Prompt 层专用视图，
+// 不泄露数据库模型与检索实现细节。三字段语义严格区分：
+// UserUnderstanding=用户自己的过去认识，AISummary=AI 对原文的提炼，
+// QuoteText=当时保存的原始证据；不得把 AI 提炼包装成用户的个人观点。
+type PriorKnowledge struct {
+	ItemID            string
+	Title             string
+	UserUnderstanding string
+	AISummary         string
+	SourceTitle       string
+	QuoteText         string
+}
+
 // AskContext 划词提问上下文（由 askReq 转换而来，不含会话状态）
 type AskContext struct {
-	SelectedText      string       // 用户划选的句子（首轮非空，追问为空）
-	QuoteTexts        []string     // 多引用全部文本（含第一条，序号=chip 输入顺序；空=旧扩展单引用）
-	Paragraph         string       // 所在段落上下文（可空）
-	PageContext       string       // 页面级上下文：标题/标题路径/meta 描述（可空），锚定术语所属领域
-	URL               string       // 来源 URL
-	PageTitle         string       // 当前浏览页标题（无划词提问时随 URL 注入，可空）
-	PageMd            string       // 当前页整页结构化文本（无划词提问时扩展端采集，非空则注入 <page_content> 并免 fetch_page）
-	DocumentID        string       // /api/page/prepare 产物（PDF 解读）：= documents.id UUID（M0 前为 URL），非空表示 PageMd 为文档正文（划词提问也注入 <page_content>）
-	DocType           kind.DocType // 材料形态（DocTypeWeb/PDF，空=未判定）：PDF 时来源行标注"（PDF 文档）"且工具引导指向 search_document（文档轮 read_page 无页面缓存，必失败）
-	ContentStatus     string       // 页面正文完整度（full/partial/selected_only/unavailable，空=不上报不渲染）
-	Question          string       // 用户提问
-	ReferenceMaterial string       // 会话参考材料：首轮=SelectedText，追问=从历史查得（追问重申机制）
+	SelectedText      string           // 用户划选的句子（首轮非空，追问为空）
+	QuoteTexts        []string         // 多引用全部文本（含第一条，序号=chip 输入顺序；空=旧扩展单引用）
+	Paragraph         string           // 所在段落上下文（可空）
+	PageContext       string           // 页面级上下文：标题/标题路径/meta 描述（可空），锚定术语所属领域
+	URL               string           // 来源 URL
+	PageTitle         string           // 当前浏览页标题（无划词提问时随 URL 注入，可空）
+	PageMd            string           // 当前页整页结构化文本（无划词提问时扩展端采集，非空则注入 <page_content> 并免 fetch_page）
+	DocumentID        string           // /api/page/prepare 产物（PDF 解读）：= documents.id UUID（M0 前为 URL），非空表示 PageMd 为文档正文（划词提问也注入 <page_content>）
+	DocType           kind.DocType     // 材料形态（DocTypeWeb/PDF，空=未判定）：PDF 时来源行标注"（PDF 文档）"且工具引导指向 search_document（文档轮 read_page 无页面缓存，必失败）
+	ContentStatus     string           // 页面正文完整度（full/partial/selected_only/unavailable，空=不上报不渲染）
+	PageImages        []PageImageInput // 当前页自动预选图片元数据（仅当轮，prompt 侧 <page_images> 消费；不进页面缓存）
+	Question          string           // 用户提问
+	ReferenceMaterial string           // 会话参考材料：首轮=SelectedText，追问=从历史查得（追问重申机制）
+	PriorKnowledge    []PriorKnowledge // 生成前召回的个人知识（组装轮填充；空=无召回或不启用，不渲染块）
 }
 
 // PromptStrategy 按模型族差异化的提示词构建策略。
@@ -167,7 +183,7 @@ func (s *glmStrategy) SystemInstruction() string {
 // + L1 相关记忆块（按当前问题检索，服务端预检索替代框架预加载）。两者都在
 // 当前轮 user 消息 = 前缀缓存安全区，历史中的旧块文本冻结不受影响。
 func (s *glmStrategy) BuildUserMessage(c AskContext) string {
-	return s.userProfileBlock() + s.relatedMemoriesBlock(c) + s.buildUserMessageBase(c)
+	return s.userProfileBlock() + s.relatedMemoriesBlock(c) + s.priorKnowledgeBlock(c) + s.buildUserMessageBase(c)
 }
 
 // relatedMemories 预算常量：条数上限 / 检索超时 / 块内总字符兜底（与画像读取侧截断同思路）。
@@ -222,6 +238,76 @@ func (s *glmStrategy) relatedMemoriesBlock(c AskContext) string {
 		b.WriteString(line)
 	}
 	b.WriteString("</related_memories>\n\n")
+	return b.String()
+}
+
+// priorKnowledge 预算常量：条数上限 / 各字段截断 / 块内总字符兜底。
+// 超预算从排名靠后的知识整体删除，不截断单条核心观点。
+const (
+	priorKnowledgeMaxItems = 3
+
+	priorKnowledgeTitleRunes         = 100
+	priorKnowledgeUnderstandingRunes = 350
+	priorKnowledgeSummaryRunes       = 300
+	priorKnowledgeQuoteRunes         = 200
+	priorKnowledgeMaxRunes           = 1800
+)
+
+// priorKnowledgeTagRe 防伪造标签闭合：知识内容（尤其原文摘录）中出现的
+// </prior_knowledge> 序列一律破坏掉，避免原文构造出块外伪上下文。
+var priorKnowledgeTagRe = regexp.MustCompile(`(?i)</prior_knowledge`)
+
+// sanitizePriorKnowledge 去掉知识文本中可能的标签闭合序列。
+func sanitizePriorKnowledge(text string) string {
+	return priorKnowledgeTagRe.ReplaceAllString(text, "< /prior_knowledge")
+}
+
+// priorKnowledgeBlock 渲染 <prior_knowledge> 块：生成前召回的用户历史理解。
+// 三个来源字段严格分节（用户自己的理解 / AI 提炼 / 历史证据摘录），空字段不渲染；
+// 整块超预算时丢弃排名靠后的知识。零召回时不注入（无空块，不干扰正常回答）。
+func (s *glmStrategy) priorKnowledgeBlock(c AskContext) string {
+	if len(c.PriorKnowledge) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<prior_knowledge>\n")
+	b.WriteString("以下是用户过去主动保存的个人知识。它们是历史认识，不是本轮提问的参考材料或页面内容，也不一定代表当前事实；仅在与当前问题真正相关时参考使用，与当前问题无关时不要提及。\n\n")
+	budget := priorKnowledgeMaxRunes
+	rendered := 0
+	for i, pk := range c.PriorKnowledge {
+		if rendered >= priorKnowledgeMaxItems {
+			break
+		}
+		var sec strings.Builder
+		fmt.Fprintf(&sec, "[知识 %d]\n主题：%s\n\n", i+1, sanitizePriorKnowledge(truncateRunes(pk.Title, priorKnowledgeTitleRunes)))
+		if s := strings.TrimSpace(pk.UserUnderstanding); s != "" {
+			sec.WriteString("用户自己的理解：\n" + sanitizePriorKnowledge(truncateRunes(s, priorKnowledgeUnderstandingRunes)) + "\n\n")
+		} else {
+			sec.WriteString("用户自己的理解：\n（未填写）\n\n")
+		}
+		if s := strings.TrimSpace(pk.AISummary); s != "" {
+			sec.WriteString("AI 提炼：\n" + sanitizePriorKnowledge(truncateRunes(s, priorKnowledgeSummaryRunes)) + "\n\n")
+		}
+		if q := strings.TrimSpace(pk.QuoteText); q != "" {
+			sec.WriteString("历史证据：\n")
+			if t := strings.TrimSpace(pk.SourceTitle); t != "" {
+				sec.WriteString("来源：" + sanitizePriorKnowledge(truncateRunes(t, priorKnowledgeTitleRunes)) + "\n")
+			}
+			sec.WriteString("摘录：" + sanitizePriorKnowledge(truncateRunes(q, priorKnowledgeQuoteRunes)) + "\n\n")
+		}
+		text := sec.String()
+		r := []rune(text)
+		if len(r) > budget {
+			break
+		}
+		b.WriteString(text)
+		budget -= len(r)
+		rendered++
+	}
+	if rendered == 0 {
+		return ""
+	}
+	b.WriteString("</prior_knowledge>\n\n")
 	return b.String()
 }
 
@@ -349,6 +435,30 @@ func contentStatusBlock(c AskContext) string {
 	return b.String()
 }
 
+// pageImagesTagRe 防伪造标签闭合：alt 为页面派生文本，可能撞上 </page_images> 序列。
+var pageImagesTagRe = regexp.MustCompile(`(?i)</page_images`)
+
+// pageImagesBlock 渲染 <page_images> 块（W7）：声明随消息实际发送的网页配图清单。
+// 编号已由 numberPageImages 按附件数组顺序重排（= 模型侧 ContentParts 相对顺序），
+// 声明过的图片必然真实在场。核心指令是"看图不要猜"：视觉材料在场时模型不得
+// 仅凭 alt/文件名编造图片内容。元数据为空（无预选/当轮删完）不渲染空块。
+func pageImagesBlock(c AskContext) string {
+	if len(c.PageImages) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "<page_images>\n当前网页的 %d 张配图已随本条消息以图片形式一并发送，按出现顺序编号：\n", len(c.PageImages))
+	for _, pi := range c.PageImages {
+		alt := strings.TrimSpace(pi.Alt)
+		if alt == "" {
+			alt = "（未命名图）"
+		}
+		fmt.Fprintf(&b, "%d. %s\n", pi.Order, pageImagesTagRe.ReplaceAllString(alt, "< /page_images"))
+	}
+	b.WriteString("编号与图片发送顺序一致。回答涉及这些图片的问题时，请以实际图像内容为准，不要仅凭图片名称或上述描述文字推断图片内容。\n</page_images>\n\n")
+	return b.String()
+}
+
 func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	var b strings.Builder
 	// 首轮（带新划词）：完整模板，user message 开头放强指令利用 GLM 的开头偏置
@@ -356,6 +466,7 @@ func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	if strings.TrimSpace(c.SelectedText) != "" {
 		b.WriteString("请基于以下材料解释问题，可补充背景知识、类比或举例帮助理解。\n\n")
 		b.WriteString(contentStatusBlock(c))
+		b.WriteString(pageImagesBlock(c))
 		// 页面级上下文优先注入：标题/章节路径锚定术语所属领域，消除通用词歧义
 		if strings.TrimSpace(c.PageContext) != "" {
 			b.WriteString("<page_context>\n")
@@ -385,6 +496,7 @@ func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	// 追问（无新划词）：重申会话参考材料，让 flash 模型在最新 user message 尾部看到材料
 	if strings.TrimSpace(c.ReferenceMaterial) != "" {
 		b.WriteString(contentStatusBlock(c))
+		b.WriteString(pageImagesBlock(c))
 		b.WriteString(pageContentBlock(c))
 		b.WriteString(pageURLBlock(c))
 		b.WriteString("<reference_material>\n")
@@ -396,6 +508,7 @@ func (s *glmStrategy) buildUserMessageBase(c AskContext) string {
 	}
 	// 无任何参考材料：直接发问题（可能带当前浏览页内容或 URL）
 	b.WriteString(contentStatusBlock(c))
+	b.WriteString(pageImagesBlock(c))
 	b.WriteString(pageContentBlock(c))
 	b.WriteString(pageURLBlock(c))
 	b.WriteString("问题：")

@@ -55,6 +55,9 @@
   // 超过 IMG_MAX_LINES 只计数不输出（渲染收尾补省略行）。
   // 已知边界：label/src 含 ']' 或 ')' 时不转义——Markdown 严格解析会截断占位，
   // LLM 宽容读取下可接受，转义收益低于实现复杂度。
+  // 判定命中时同步产出图片 Manifest（W1，C4 同源）：完整 URL（占位截断不影响
+  // Manifest——截断 URL 被拿去下载会 404）、figure/figcaption 标记供 W2 评分。
+  // 占位行与 Manifest 一一对应：同一套过滤与 IMG_MAX_LINES 上限。
   function emitImage(n, b, st) {
     if (st.imgEmitted >= IMG_MAX_LINES) {
       st.imgOmitted++;
@@ -69,6 +72,30 @@
     if (src.length > IMG_SRC_MAX) src = src.slice(0, IMG_SRC_MAX) + '…';
     st.imgEmitted++;
     b.push('![' + label + '](' + src + ')');
+
+    var full = (n.getAttribute('data-src') || n.getAttribute('data-original') ||
+      n.getAttribute('src') || '').trim();
+    if (st.base) {
+      try { full = new URL(full, st.base).href; } catch (e) { /* 相对路径无 base 保留原样 */ }
+    }
+    var fig = n.closest ? n.closest('figure') : null;
+    st.images.push({
+      id: 'page-img-' + (++st.seq),
+      order: st.seq,
+      src: full,
+      alt: compactSpaces(n.getAttribute('alt') || '').trim(),
+      width: attrNum(n, 'width', 0),
+      height: attrNum(n, 'height', 0),
+      figure: !!fig,
+      figcaption: !!(fig && fig.querySelector('figcaption')),
+      // 段落间近似口径：占位行之前 markdown 已产出过正文/标题内容（存在非空且
+      // 非占位的行，块级分隔空行不计数）——头部 banner 图在同源 walk 中先于正文
+      // 出现，此标志为 false
+      betweenParagraphs: b.some(function (line) {
+        var t = String(line).trim();
+        return t !== '' && t.indexOf('![') !== 0;
+      }),
+    });
   }
 
   // Go compactSpaces：仅折叠 ASCII 空白（' ','\t','\n','\r','\f','\v'）为单空格。
@@ -275,23 +302,50 @@
   // Go ExtractPageText 同构入口：HTML 源码 → 结构化文本。
   // 空输入/解析异常返回空串（调用方按无缓存处理，grab.js 回退原始 HTML）。
   function extractPageText(htmlSrc) {
-    if (typeof htmlSrc !== 'string' || htmlSrc.trim().length === 0) return '';
+    return extractPageContent(htmlSrc).markdown;
+  }
+
+  // W1（C4 同源产出）：转换与图片 Manifest 同一次 DOM walk 产出。
+  // 返回 { markdown, images }——images 为占位行的 Manifest 镜像（一一对应：
+  // 同过滤、同 20 行上限），字段 id/order/src(完整)/alt/width/height/figure/
+  // figcaption；baseURL 用于相对 src 转绝对（无法解析时保留原样，W4 下载器
+  // 仅取 http(s) 会自然跳过）。
+  function extractPageContent(htmlSrc, baseURL) {
+    var empty = { markdown: '', images: [] };
+    if (typeof htmlSrc !== 'string' || htmlSrc.trim().length === 0) return empty;
     var doc;
     try {
       doc = new DOMParser().parseFromString(htmlSrc, 'text/html');
     } catch (e) {
-      return '';
+      return empty;
     }
-    if (!doc) return '';
+    if (!doc) return empty;
     var b = [];
-    var st = { imgEmitted: 0, imgOmitted: 0 };
+    var st = { imgEmitted: 0, imgOmitted: 0, images: [], base: baseURL || null, seq: 0 };
     var title = findTitle(doc);
     if (title) b.push('页面标题: ' + title + '\n\n');
     var body = findFirst(doc, 'body') || doc.documentElement;
     if (body) renderNode(body, b, st);
     // 超上限的图片统一补一行省略说明（与 Go ExtractPageText 收尾同构）
     if (st.imgOmitted > 0) b.push('\n（另省略 ' + st.imgOmitted + ' 张图）\n');
-    return collapseBlankLines(b.join('')).trim();
+    // W2 确定性评分（8.md §3.3）：Manifest 保留全量候选（与占位一一对应），score
+    // 供 W4 selector 取前 4 张；排序规则确定性——同页面同 DOM 永远同结果
+    st.images.forEach(function (img) { img.score = scoreImage(img); });
+    return { markdown: collapseBlankLines(b.join('')).trim(), images: st.images };
+  }
+
+  // 硬过滤后的特征打分：figure+3 / figcaption+3 / 非空 alt+2 / 大图+2 /
+  // 段落间+1 / 装饰词-4（8.md §3.3 评分表）
+  var DECOR_WORDS_RE = /(icon|logo|sprite|spacer|banner|avatar|ads?[._/-])/i;
+  function scoreImage(img) {
+    var s = 0;
+    if (img.figure) s += 3;
+    if (img.figcaption) s += 3;
+    if (img.alt) s += 2;
+    if (img.width > 400 && img.height > 250) s += 2;
+    if (img.betweenParagraphs) s += 1;
+    if (DECOR_WORDS_RE.test(img.src || '') || DECOR_WORDS_RE.test(img.alt || '')) s -= 4;
+    return s;
   }
 
   // 统计辅助（测试/日志用）：标题行数
@@ -299,5 +353,5 @@
     return text.split('\n').filter(function (l) { return /^ {0,3}#{1,6} /.test(l); }).length;
   }
 
-  return { extractPageText: extractPageText, countHeadings: countHeadings };
+  return { extractPageText: extractPageText, extractPageContent: extractPageContent, countHeadings: countHeadings };
 });
