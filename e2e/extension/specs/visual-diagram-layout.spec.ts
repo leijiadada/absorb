@@ -77,9 +77,9 @@ function layoutChecks(): Array<{ id: string; viewBox: string; issues: string[] }
           o.x <= p.x && o.y <= p.y && o.x + o.width >= p.x + p.width && o.y + o.height >= p.y + p.height;
         if (contains(a, b) || contains(b, a)) continue;
         const ix = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-        const iy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-        if (ix <= 0 || iy <= 0) continue;
-        const inter = ix * iy;
+        const ih = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        if (ix <= 0 || ih <= 0) continue;
+        const inter = ix * ih;
         const smaller = Math.min(a.width * a.height, b.width * b.height);
         if (inter > smaller * 0.01 && inter > 16) issues.push(`rect-overlap:${i}+${j}`);
       }
