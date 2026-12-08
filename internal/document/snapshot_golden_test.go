@@ -121,7 +121,7 @@ func snapshotCorpus() []snapshotDoc {
 }
 
 // snapshotQuery 查询集：scope 为 all（多样性轮转路径）或 single:<key>
-//（去重路径；doc3 分页时附加页号标注）。
+// （去重路径；doc3 分页时附加页号标注）。
 type snapshotQuery struct {
 	query string
 	scope string
