@@ -27,6 +27,7 @@ import (
 	"absorb-agent/internal/store"
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/upgrade"
+	"absorb-agent/internal/wpsaddon"
 )
 
 // App 桌面 UI 绑定层：状态/设置/模型/目录打开/升级。
@@ -43,6 +44,7 @@ type App struct {
 	sess      *store.SessionService
 	reg       *chat.RunRegistry
 	bridge    *bridge.Bridge
+	wpsAddon  *wpsaddon.Server // 方案 B：桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
 	upg       *upgrade.Service // 升级服务（配置关闭时为 nil；由 wiring 层装配）
 	startedAt time.Time
 	quitting  atomic.Bool // 托盘「退出」置位：OnBeforeClose 据此放行真实退出（否则转隐藏到托盘）
@@ -99,8 +101,12 @@ func (a *App) onSecondInstance(data options.SecondInstanceData) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	if a.wpsAddon != nil {
+		a.wpsAddon.Stop()
+	}
 	a.bridge.Stop()
 	removeBridgePort(a.dataRoot, a.bridge.Port())
+	bridge.RemoveTokenFile(a.dataRoot)
 	obs.Close() // flush 剩余 span（幂等；未开启为 no-op）
 }
 

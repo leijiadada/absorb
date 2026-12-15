@@ -12,7 +12,7 @@ import (
 // 既不占用真实端口，也不必依赖 Start 的 serve goroutine。
 func newTestBridge(t *testing.T, deps Deps) *Bridge {
 	t.Helper()
-	return New(0, "v-test", deps)
+	return New(0, "v-test", "", deps)
 }
 
 // TestHealth 冒烟探测端点：返回服务特征字段，供外部确认服务就绪。
@@ -91,19 +91,21 @@ func TestExtConnectDisconnect(t *testing.T) {
 	}
 }
 
-// TestCorsPreflight 浏览器扩展跨域预检（OPTIONS）应返回 204 与 CORS 头。
+// TestCorsPreflight 浏览器扩展跨域预检（OPTIONS）应返回 204 与白名单 CORS 头。
 func TestCorsPreflight(t *testing.T) {
 	noop := func(w http.ResponseWriter, r *http.Request) {}
 	b := newTestBridge(t, Deps{Ask: noop})
 
 	rec := httptest.NewRecorder()
-	b.srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/api/ask", nil))
+	req := httptest.NewRequest(http.MethodOptions, "/api/ask", nil)
+	req.Header.Set("Origin", "http://127.0.0.1:3890")
+	b.srv.Handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("OPTIONS /api/ask = %d, want 204", rec.Code)
 	}
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Errorf("CORS Allow-Origin = %q, want *", got)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://127.0.0.1:3890" {
+		t.Errorf("CORS Allow-Origin = %q, want loopback", got)
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "POST") {
 		t.Errorf("CORS Allow-Methods = %q, want 含 POST", got)

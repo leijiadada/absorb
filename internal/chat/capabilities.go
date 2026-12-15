@@ -16,7 +16,6 @@ import (
 func CapabilitiesHandler(sessionSvc *store.SessionService, app string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		// CORS 响应头（GET 简单请求无预检，同 /health）
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 
 		imageSupport := true
 		mc, err := sessionSvc.GetDefaultModelConfig(req.Context(), app)

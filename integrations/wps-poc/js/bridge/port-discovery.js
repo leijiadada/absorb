@@ -49,14 +49,17 @@ var AbsorbPortDiscovery = (function () {
   function readTextFile(path) {
     var f = fs();
     if (!f) throw new Error("Application.FileSystem 不可用");
+    // 绝对路径必须用 ReadFile / readAsBinaryString。
+    // 旧 API readFileString 只接受「文件名」，传含 \ / 的路径会抛：
+    // path cannot contains "/" or "\"
     if (typeof f.Exists === "function" && !f.Exists(path)) return null;
     var raw = null;
-    if (typeof f.readFileString === "function") {
-      raw = f.readFileString(path);
-    } else if (typeof f.ReadFile === "function") {
+    if (typeof f.ReadFile === "function") {
       raw = f.ReadFile(path);
+    } else if (typeof f.readAsBinaryString === "function") {
+      raw = f.readAsBinaryString(path);
     } else {
-      throw new Error("FileSystem 无 ReadFile/readFileString");
+      throw new Error("FileSystem 无 ReadFile（勿用 readFileString 读绝对路径）");
     }
     if (raw == null || raw === "") return null;
     return String(raw);
@@ -182,6 +185,18 @@ var AbsorbPortDiscovery = (function () {
         entry.health = health.ok ? health.kind : (health.kind || health.error || "fail");
         tried.push(entry);
         if (health.ok) {
+          var root = absorbAgentRoot();
+          var tok = AbsorbBridgeAuth.loadToken(root);
+          if (!tok.ok || !tok.token) {
+            entry.health = "no-token";
+            return {
+              ok: false,
+              error: "已找到端口但缺少 bridge.token（请升级/重启 Absorb 桌面端或 CLI）",
+              tried: tried,
+              port: port,
+              source: c.source
+            };
+          }
           var result = {
             ok: true,
             port: port,
@@ -190,6 +205,7 @@ var AbsorbPortDiscovery = (function () {
             healthKind: health.kind,
             version: health.version || "",
             body: health.body,
+            tokenSource: tok.source,
             tried: tried
           };
           remember(result);

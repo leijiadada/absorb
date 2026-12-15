@@ -78,13 +78,14 @@ export class NativeBridge {
     }
   }
 
-  // 向 Native 宿主请求桥端口：宿主读数据根端口文件回 {type:'bridge',port}。
-  // 宿主未连接/应答超时/消息异常时返回 0。
+  // 向 Native 宿主请求桥端口与 token：宿主读 bridge.port / bridge.token，
+  // 回 {type:'bridge',port,token}。未连接/超时返回 {port:0,token:''}。
   requestBridgePort() {
     if (this._portRequest) return this._portRequest;
     this._portRequest = new Promise((resolve) => {
       const port = this.port;
-      if (!port) { resolve(0); return; }
+      const empty = { port: 0, token: '' };
+      if (!port) { resolve(empty); return; }
       let settled = false;
       const finish = (value) => {
         if (settled) return;
@@ -95,16 +96,19 @@ export class NativeBridge {
       };
       const onMsg = (msg) => {
         if (!msg || msg.type !== 'bridge') return; // 只认 get-port 应答，忽略 pong/probe 等其他消息
-        finish(typeof msg.port === 'number' ? msg.port : 0);
+        finish({
+          port: typeof msg.port === 'number' ? msg.port : 0,
+          token: typeof msg.token === 'string' ? msg.token : ''
+        });
       };
       port.onMessage.addListener(onMsg);
       try {
         port.postMessage({ type: 'get-port' });
       } catch (e) {
-        finish(0);
+        finish(empty);
         return;
       }
-      setTimeout(() => finish(0), 1500); // 宿主无应答兜底
+      setTimeout(() => finish(empty), 1500); // 宿主无应答兜底
     });
     return this._portRequest;
   }

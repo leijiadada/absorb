@@ -27,7 +27,6 @@ func (a *API) Register(mux *http.ServeMux) {
 
 // corsPreflight 跨域预检（写端点需要；同 bridge.CorsPreflight 的 POST 集合）。
 func corsPreflight(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 	w.WriteHeader(http.StatusNoContent)
@@ -64,7 +63,6 @@ func (a *API) prepare(w http.ResponseWriter, req *http.Request) {
 }
 
 func setCORS(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 }
 

@@ -10,13 +10,13 @@
 | 问题 | 现状 | 风险级别 |
 |------|------|----------|
 | 监听地址 | **127.0.0.1**（CLI 55478 实测） | 中（仅本机，非「全网卡=安全」） |
-| 鉴权 | **无** Bearer / 无 bridge token | **高**（知端口即可调用） |
-| CORS | `Access-Control-Allow-Origin: *` | **高**（任意 Origin 可读 SSE 响应） |
-| 请求体大小 | handler **无** `MaxBytesReader`；~500KB `pageMd` 仍 200 | 高（DoS / 内存） |
+| 鉴权 | **已落地**：`bridge.token` + `Authorization` / `X-Absorb-Bridge-Token`（`internal/bridge/security.go`） | 无 token → **401** |
+| CORS | **白名单反射**：`chrome-extension://*`、`http(s)://127.0.0.1|localhost`；evil → **403** | 已收紧 |
+| 请求体大小 | `MaxBytesReader` **4MiB**（Protect 中间件） | 超限 → 413 |
 | 频率 / 并发 | 会话级 `RunRegistry` 互斥；**无**全局限流 | 中 |
 | 日志 | 问答内容可进桌面日志 | 中（敏感文档） |
 
-**判定**：绑定 localhost **不够**；本地恶意页面 / 其它本机进程仍可滥用桥接。
+**判定（阶段一后）**：localhost + **token + CORS 白名单 + body 上限** 为 MVP 硬门槛；知端口但无 token 的本机脚本 / 恶意页不得读 SSE。OS 级恶意软件仍不在范围内。
 
 ## 2. 威胁模型
 

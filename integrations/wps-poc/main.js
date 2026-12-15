@@ -4,5 +4,8 @@ document.write("<script language='javascript' src='js/document/reader.js'></scri
 document.write("<script language='javascript' src='js/document/runtime-env.js'></script>");
 document.write("<script language='javascript' src='js/document/events.js'></script>");
 document.write("<script language='javascript' src='js/bridge/context.js'></script>");
+document.write("<script language='javascript' src='js/bridge/auth.js'></script>");
+document.write("<script language='javascript' src='js/bridge/port-discovery.js'></script>");
 document.write("<script language='javascript' src='js/bridge/absorb-client.js'></script>");
+document.write("<script language='javascript' src='js/host/lifecycle.js'></script>");
 document.write("<script language='javascript' src='js/ribbon.js'></script>");

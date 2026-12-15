@@ -329,7 +329,7 @@ func TestHTTPEventsSSE(t *testing.T) {
 // 堵 main.go 装配盲区（单测不覆盖路由装配）。
 func TestBridgeExtraRoutes(t *testing.T) {
 	svc := NewService(newTestStore(t))
-	b := bridge.New(0, "test", bridge.Deps{Extra: NewHTTP(svc, "app", "user").Register})
+	b := bridge.New(0, "test", "", bridge.Deps{Extra: NewHTTP(svc, "app", "user").Register})
 	b.Start()
 	defer b.Stop()
 	if err := b.StartErr(); err != nil {

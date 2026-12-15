@@ -11,17 +11,28 @@ const DEBUG = false;
 // 端口未知（桌面端未启动/宿主未连接）返回 0，调用方按"桌面端未就绪"提示。
 let _portInflight = null;
 
-// 底层查询：{port, hostStatus}（hostStatus 为 SW 的宿主连接分类，见 background.js）
+// 底层查询：{port, token, hostStatus}（hostStatus 为 SW 的宿主连接分类，见 background.js）
 function queryBridge() {
   if (_portInflight) return _portInflight; // 并发调用共享同一次查询
   _portInflight = chrome.runtime.sendMessage({ type: 'get-bridge-port' })
     .then((resp) => ({
       port: resp && typeof resp.port === 'number' ? resp.port : 0,
+      token: (resp && typeof resp.token === 'string') ? resp.token : '',
       hostStatus: (resp && resp.hostStatus) || 'unknown'
     }))
-    .catch(() => ({ port: 0, hostStatus: 'unknown' }))
+    .catch(() => ({ port: 0, token: '', hostStatus: 'unknown' }))
     .finally(() => { _portInflight = null; });
   return _portInflight;
+}
+
+// 桥鉴权头：Bearer + X-Absorb-Bridge-Token（与 WPS / curl 探针一致）
+function authHeaders(token, extra = {}) {
+  const headers = { ...extra };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers['X-Absorb-Bridge-Token'] = token;
+  }
+  return headers;
 }
 
 // 宿主连接分类（installed/not-installed/unknown）："未安装引导卡片"判定源。
@@ -70,18 +81,29 @@ export async function getBridgePort() {
   return (await probeDesktopHealth(port)) ? port : 0;
 }
 
-// 桥 base URL：端口未知或健康探测失败时返回空串。
-async function desktopBase() {
-  const port = await getBridgePort();
-  return port > 0 ? `http://localhost:${port}` : '';
+// 桥凭证：port + token；健康失败返回 null。
+export async function resolveBridgeCreds() {
+  const probe = await queryBridge();
+  if (!probe.port) return null;
+  if (!(await probeDesktopHealth(probe.port))) return null;
+  return { port: probe.port, token: probe.token || '', hostStatus: probe.hostStatus };
 }
 
-// 提问/续答前解析 base：端口缺失区分未安装，端口存在但探测失败按未启动处理。
-async function resolveAskBase() {
+export { authHeaders };
+
+// 桥会话：{base, token}；未就绪返回 null。
+async function desktopSession() {
+  const creds = await resolveBridgeCreds();
+  if (!creds) return null;
+  return { base: `http://localhost:${creds.port}`, token: creds.token || '' };
+}
+
+// 提问/续答前解析 base+token：端口缺失区分未安装，端口存在但探测失败按未启动处理。
+async function resolveAskCreds() {
   const probe = await queryBridge();
   if (!probe.port) throw desktopUnavailableError(probe.hostStatus);
   if (!(await probeDesktopHealth(probe.port))) throw desktopUnavailableError('installed');
-  return `http://localhost:${probe.port}`;
+  return { base: `http://localhost:${probe.port}`, token: probe.token || '' };
 }
 
 // ---------- 网络重试（静默版） ----------
@@ -138,11 +160,11 @@ export function classifyNetError(e) {
 // 无需重试；fire-and-forget，失败/端口未知不影响本地"已停止"展示。
 export function cancelRun(sessionId) {
   if (!sessionId) return;
-  desktopBase().then((base) => {
-    if (!base) return;
-    fetch(base + '/api/cancel', {
+  resolveBridgeCreds().then((creds) => {
+    if (!creds) return;
+    fetch(`http://localhost:${creds.port}/api/cancel`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(creds.token, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ sessionId })
     }).catch((e) => console.error('[Absorb] 取消请求失败:', e));
   });
@@ -152,9 +174,11 @@ export function cancelRun(sessionId) {
 // 返回 imageSupport 布尔值；桌面端未就绪/请求失败返回 null（调用方保持现状不降级）。
 export async function fetchCapabilities() {
   try {
-    const base = await desktopBase();
-    if (!base) return null;
-    const resp = await fetch(base + '/api/capabilities');
+    const creds = await resolveBridgeCreds();
+    if (!creds) return null;
+    const resp = await fetch(`http://localhost:${creds.port}/api/capabilities`, {
+      headers: authHeaders(creds.token)
+    });
     if (!resp.ok) return null;
     const data = await resp.json();
     return typeof data.imageSupport === 'boolean' ? data.imageSupport : null;
@@ -231,12 +255,12 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   }
   // 提交 payload 含用户问题与页面全文，仅 DEBUG 时打印（评估用）
   if (DEBUG) console.log('[Absorb] 提交 agent:', payload);
-  // 先解析桥地址：端口缺失按未安装/未启动区分，端口存在但探测失败按陈旧端口处理
-  const base = await resolveAskBase();
+  // 先解析桥地址与 token：端口缺失按未安装/未启动区分，端口存在但探测失败按陈旧端口处理
+  const { base, token } = await resolveAskCreds();
   // 连接类错误(服务未启动/超时)自动重试 3 次;HTTP 状态码错误已到达服务端,不自动重试
   const resp = await fetchWithRetry(base + '/api/ask', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload)
   }, { externalSignal });
   if (!resp.ok) {
@@ -326,10 +350,10 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
 // 续答轮模型再次提问（连环追问）时捕获 ask_user 卡片帧，done 带 pending:true。
 // 返回 { requestId, pending, askUser, broken }；错误语义与 callAgent 相同。
 export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal) {
-  const base = await resolveAskBase();
+  const { base, token } = await resolveAskCreds();
   const resp = await fetchWithRetry(base + '/api/ask/answer', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ sessionId, ticketId, answers })
   }, { externalSignal });
   // 4xx 为校验类错误（JSON body），非 SSE：直接取 message 抛出
@@ -391,17 +415,17 @@ export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onR
 export async function reportVisualErrors(errors) {
   if (!Array.isArray(errors) || !errors.length) return;
   try {
-    const base = await desktopBase();
-    if (!base) return;
+    const sess = await desktopSession();
+    if (!sess) return;
     const events = errors.slice(0, 50).map((e) => ({
       line: Number(e && e.line) || 0,
       component: String((e && e.component) || '').slice(0, 60),
       message: String((e && e.message) || '').slice(0, 300),
       repaired: !!(e && e.repaired),
     }));
-    await fetch(base + '/api/telemetry/visual', {
+    await fetch(sess.base + '/api/telemetry/visual', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ events }),
     });
   } catch { /* 静默：观测通道不构成功能依赖 */ }
@@ -415,14 +439,14 @@ export async function reportVisualErrors(errors) {
 // 由面板本地兜底——草稿降级不是错误，用户仍可手写后保存。8s 超时防面板久等。
 export async function fetchKnowledgeDraft({ question, answer, quote }) {
   try {
-    const base = await desktopBase();
-    if (!base) return { ok: false, title: '', summary: '' };
+    const sess = await desktopSession();
+    if (!sess) return { ok: false, title: '', summary: '' };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
     try {
-      const resp = await fetch(base + '/api/knowledge/draft', {
+      const resp = await fetch(sess.base + '/api/knowledge/draft', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({ question: question || '', answer: answer || '', quote: quote || '' }),
         signal: ctrl.signal
       });
@@ -442,11 +466,11 @@ export async function fetchKnowledgeDraft({ question, answer, quote }) {
 // 走 fetchWithRetry（POST 幂等，连接类错误重试安全）；HTTP 错误抛出带 message
 // 的 Error（服务端 message 已是中文用户文案），由面板行内展示。
 export async function saveKnowledge(payload) {
-  const base = await desktopBase();
-  if (!base) throw new Error(t('errors.desktopNotReady'));
-  const resp = await fetchWithRetry(base + '/api/knowledge', {
+  const sess = await desktopSession();
+  if (!sess) throw new Error(t('errors.desktopNotReady'));
+  const resp = await fetchWithRetry(sess.base + '/api/knowledge', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload)
   });
   if (!resp.ok) {
@@ -466,8 +490,8 @@ export async function saveKnowledge(payload) {
 // 请求体解析失败 400、内部错误 500。不加连接重试：这是最长 10 分钟的长操作
 // （与服务端 prepareTimeout 对齐），失败重试由用户在文档卡上显式点"重试"。
 export async function prepareDocument(url, title, externalSignal) {
-  const base = await desktopBase();
-  if (!base) throw new Error(t('errors.desktopNotReady'));
+  const sess = await desktopSession();
+  if (!sess) throw new Error(t('errors.desktopNotReady'));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10 * 60 * 1000);
   if (externalSignal) {
@@ -475,9 +499,9 @@ export async function prepareDocument(url, title, externalSignal) {
     else externalSignal.addEventListener('abort', () => ctrl.abort(), { once: true });
   }
   try {
-    const resp = await fetch(base + '/api/page/prepare', {
+    const resp = await fetch(sess.base + '/api/page/prepare', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ url, title: title || '' }),
       signal: ctrl.signal
     });

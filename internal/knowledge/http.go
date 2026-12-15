@@ -50,7 +50,6 @@ func (h *HTTP) Register(mux *http.ServeMux) {
 
 // corsPreflight 知识端点跨域预检：方法集覆盖本组全部动词（区别于 bridge.CorsPreflight 的 POST-only）。
 func corsPreflight(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 	w.WriteHeader(http.StatusNoContent)
@@ -266,7 +265,6 @@ func (h *hub) publish(ev KnowledgeEvent) {
 
 // setCORS 跨域响应头（GET 简单请求浏览器要求响应带头才可读）。
 func setCORS(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 }
 
 // writeErr 错误响应体与 /api/cancel 同形状（{"code":1,"message":...}）。

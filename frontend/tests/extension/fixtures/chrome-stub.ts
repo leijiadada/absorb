@@ -35,11 +35,11 @@ export function storageStub(setImpl?: (obj: Record<string, unknown>) => Promise<
   return { backing, set, local }
 }
 
-/** runtime.sendMessage 桥端口发现桩：port 为桌面端下发的桥端口（null 语义同 0=未就绪） */
-export function bridgeRuntimeStub(port: number | null) {
+/** runtime.sendMessage 桥端口发现桩：port/token 为桌面端下发（null 语义同 port=0=未就绪） */
+export function bridgeRuntimeStub(port: number | null, token = 'test-token') {
   return {
     runtime: {
-      sendMessage: vi.fn(async () => ({ port })),
+      sendMessage: vi.fn(async () => ({ port, token: port ? token : '' })),
     },
   }
 }

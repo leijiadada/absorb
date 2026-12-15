@@ -11,13 +11,21 @@
     if (el) el.textContent = text;
   }
 
+  function setConnState(state, detail) {
+    var el = $("healthStatus");
+    if (!el) return;
+    el.setAttribute("data-state", state || "");
+    el.textContent = detail || state || "";
+  }
+
   function formatDiscovery(r) {
     if (!r) return "未探测";
     if (r.ok) {
       var ver = r.version ? (" · v=" + r.version) : "";
+      var tok = r.tokenSource ? (" · token=" + r.tokenSource) : "";
       return "已连接 · source=" + r.source +
         " · " + AbsorbClient.baseUrl(r.port) +
-        " · health=" + (r.healthKind || "?") + ver;
+        " · health=" + (r.healthKind || "?") + tok + ver;
     }
     var detail = r.error || "未知错误";
     if (r.tried && r.tried.length) {
@@ -71,10 +79,10 @@
   }
 
   async function probeHealth() {
-    setText("healthStatus", "发现中…");
+    setConnState("loading", "发现中…");
     var res = await AbsorbClient.probeHealth();
     lastDiscovery = res;
-    setText("healthStatus", formatDiscovery(res));
+    setConnState(res.ok ? "ready" : "offline", formatDiscovery(res));
     return res;
   }
 
@@ -104,14 +112,17 @@
 
     if (mode !== "full" && !(ctx.selectedText || "").trim()) {
       // Task Pane 获焦后 WPS 常把 Selection 收成插入点；优先用 Ribbon/监听写入的上下文。
+      // 必须校验 documentId，防止旧文档选区串线。
       var bridged = AbsorbContextBridge.readContext();
-      if (bridged && (bridged.selectedText || "").trim()) {
+      var sameDoc = bridged && ctx && bridged.documentId && ctx.documentId &&
+        bridged.documentId === ctx.documentId;
+      if (sameDoc && (bridged.selectedText || "").trim()) {
         ctx = Object.assign({}, bridged, ctx, {
           selectedText: bridged.selectedText,
           start: bridged.start,
           end: bridged.end
         });
-        showCtx(ctx, "选区上下文（PluginStorage 回退）");
+        showCtx(ctx, "选区上下文（PluginStorage 回退 · 同文档）");
       } else {
         setText("askMeta", "当前无有效选区（插入点）。请先在正文选中文字并点 Ribbon「解释选区」，或改用「理解全文」。");
         return;
@@ -120,6 +131,7 @@
 
     var q = $("questionInput").value.trim();
     var startedAt = nowISO();
+    setConnState("asking", (lastDiscovery && lastDiscovery.ok) ? formatDiscovery(lastDiscovery) : "请求中…");
     setText("askMeta", "请求中…（自动发现端口 · 仅本次主动操作发送）");
     setText("answerBox", "");
     var handlers = {
@@ -129,7 +141,7 @@
       var result = await AbsorbClient.ask(q, ctx, sessionId, handlers);
       sessionId = result.sessionId || sessionId;
       lastDiscovery = result.discovery || lastDiscovery;
-      if (lastDiscovery) setText("healthStatus", formatDiscovery(lastDiscovery));
+      if (lastDiscovery) setConnState("ready", formatDiscovery(lastDiscovery));
       setText("answerBox", result.answer || "(空回答)");
       setText("askMeta", "完成 · port=" + (result.port || "-") +
         " · sessionId=" + (sessionId || "-") +
@@ -150,7 +162,9 @@
       var kind = (err && err.kind) ? err.kind : "error";
       if (err && err.discovery) {
         lastDiscovery = err.discovery;
-        setText("healthStatus", formatDiscovery(err.discovery));
+        setConnState("offline", formatDiscovery(err.discovery));
+      } else {
+        setConnState("error", (err && err.message) || String(err));
       }
       setText("askMeta", (kind === "offline" ? "网络/服务不可用：" : "失败：") + ((err && err.message) || err));
       persistAskTrace({
@@ -214,6 +228,21 @@
   window.onload = function () {
     ensureEnum();
 
+    AbsorbLifecycle.initTaskPane({
+      onPoll: pollBridge,
+      onDocumentSwitch: function (fromKey, toKey) {
+        sessionId = "";
+        currentCtx = null;
+        setText("ctxMeta", "文档已切换 · 已清空会话与旧选区缓存");
+        setText("ctxPreview", "from=" + (fromKey || "?") + " → to=" + (toKey || "?"));
+        setText("askMeta", "");
+        setText("answerBox", "回答将显示在这里");
+      }
+    });
+    window.addEventListener("unload", function () {
+      AbsorbLifecycle.disposeTaskPane();
+    });
+
     $("btnProbe").onclick = function () { probeHealth(); };
     $("btnReadSel").onclick = function () {
       showCtx(AbsorbDocReader.buildContextPayload("selection"), "本地读取选区");
@@ -258,7 +287,6 @@
     }
 
     setTimeout(function () { probeHealth(); }, 400);
-    setInterval(pollBridge, 500);
     pollBridge();
   };
 })();

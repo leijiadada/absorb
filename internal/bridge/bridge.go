@@ -38,12 +38,13 @@ type Bridge struct {
 
 // New 组装桥的路由但不启动（生产用 Start 启动；测试可只构造不监听）。
 // port>0 监听固定端口；port=0 由 OS 动态分配，实际端口经 Port() 获取。
-func New(port int, version string, deps Deps) *Bridge {
+// token 非空时 /api/* 等需鉴权；空字符串跳过鉴权（仅测试）。CORS/body 上限始终生效。
+func New(port int, version, token string, deps Deps) *Bridge {
 	b := &Bridge{version: version, errCh: make(chan error, 1), activePIDs: map[int64]struct{}{}}
 	b.port.Store(int32(port))
 
 	// method-aware 路由模式：方法不符由 ServeMux 自动 405（带 Allow 头），
-	// 处理器内不再手工校验 req.Method；OPTIONS 预检单独注册
+	// 处理器内不再手工校验 req.Method；OPTIONS 由 Protect 统一处理
 	mux := http.NewServeMux()
 	if deps.Ask != nil {
 		mux.HandleFunc("POST /api/ask", deps.Ask)
@@ -54,19 +55,17 @@ func New(port int, version string, deps Deps) *Bridge {
 		mux.HandleFunc("OPTIONS /api/cancel", CorsPreflight)
 	}
 	if deps.Capabilities != nil {
-		// GET 简单请求无 CORS 预检，CORS 响应头由 handler 自带（同 /health）
 		mux.HandleFunc("GET /api/capabilities", deps.Capabilities)
 	}
 	mux.HandleFunc("GET /health", b.healthHandler)
 	mux.HandleFunc("POST /ext/connect", b.extConnectHandler)
 	mux.HandleFunc("POST /ext/disconnect", b.extDisconnectHandler)
-	// 附加端点组（宿主自包注册，如知识库；保持 bridge 与业务包解耦）
 	if deps.Extra != nil {
 		deps.Extra(mux)
 	}
 
 	b.srv = &http.Server{
-		Handler: mux,
+		Handler: Protect(mux, token, MaxBodyBytes),
 		// 慢速头/空闲连接防线（P0-01 加固）：SSE 长连接依赖流式写，
 		// ReadTimeout/WriteTimeout 保持零值不设；IdleTimeout 回收空闲连接。
 		ReadHeaderTimeout: 10 * time.Second,
@@ -114,18 +113,8 @@ func (b *Bridge) Fail(err error) {
 	close(b.errCh)
 }
 
-// CorsPreflight 浏览器扩展跨域预检（OPTIONS）：带 CORS 头后 204。
-// CLI 模式路由复用（bridge.CorsPreflight）。
-func CorsPreflight(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// healthHandler /health：特征响应（供冒烟脚本与外部探测确认服务就绪）。
+// healthHandler /health：特征响应（供冒烟脚本与外部探测确认服务就绪；无需 token）。
 func (b *Bridge) healthHandler(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"service": "absorb-agent",

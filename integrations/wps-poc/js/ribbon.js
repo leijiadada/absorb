@@ -4,6 +4,11 @@ function OnAddinLoad(ribbonUI) {
   }
   ensureEnum();
   window.Application.PluginStorage.setItem("selection_watch", "0");
+  // 事件所有权在 Ribbon 宿主：只注册一次；Task Pane 不重复 AddApiEventListener
+  try {
+    if (typeof AbsorbLifecycle !== "undefined") AbsorbLifecycle.initRibbonHost();
+    else if (typeof AbsorbDocEvents !== "undefined") AbsorbDocEvents.startWatch();
+  } catch (e) { /* ignore */ }
   return true;
 }
 

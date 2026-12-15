@@ -113,7 +113,7 @@ var AbsorbClient = (function () {
     try {
       resp = await fetch(baseUrl(port) + "/api/ask", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: AbsorbBridgeAuth.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
         signal: ctrl.signal
       });
@@ -210,7 +210,7 @@ var AbsorbClient = (function () {
     try {
       await fetch(baseUrl(port) + "/api/cancel", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: AbsorbBridgeAuth.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ sessionId: sessionId })
       });
       return { ok: true };

@@ -49,7 +49,6 @@ type answerRequest struct {
 func AnswerHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionService, app, user string, reg *RunRegistry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		// CORS 响应头（OPTIONS 预检由路由层注册）
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 		var body answerRequest
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"code": 1, "message": "请求体解析失败: " + err.Error()})

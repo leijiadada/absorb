@@ -145,7 +145,6 @@ func validateImageBudget(images []ImageInput) error {
 func AskHandler(r runner.Runner, ps PromptStrategy, sessionSvc *store.SessionService, app, user string, reg *RunRegistry, wsFn func() conf.WorkingSetConfig, ks *knowledge.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		// CORS 响应头（OPTIONS 预检与方法校验由路由层承担，见 bridge.CorsPreflight 与 "POST /api/ask" 模式）
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 
 		var body InvocationInput
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -471,7 +470,6 @@ func CancelHandler(r runner.Runner, reg *RunRegistry) http.HandlerFunc {
 	}
 	return func(w http.ResponseWriter, req *http.Request) {
 		// CORS 响应头（OPTIONS 预检与方法校验由路由层承担）
-		w.Header().Set("Access-Control-Allow-Origin", "*")
 		var body struct {
 			SessionID string `json:"sessionId"`
 		}

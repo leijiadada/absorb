@@ -38,7 +38,7 @@ func newTestApp(t *testing.T) *App {
 		dataRoot:  t.TempDir(),
 		memGate:   chat.NewMemoryGate(cfg.Memory.Enabled),
 		sess:      sess,
-		bridge:    bridge.New(7788, "test", bridge.Deps{}),
+		bridge:    bridge.New(7788, "test", "", bridge.Deps{}),
 		startedAt: time.Now(),
 	}
 }

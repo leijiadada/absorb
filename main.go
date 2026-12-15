@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net"
@@ -30,6 +31,7 @@ import (
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/telemetry/tokentracker"
 	"absorb-agent/internal/upgrade"
+	"absorb-agent/internal/wpsaddon"
 	docextract "absorb-agent/pkg/document/extract"
 	fetch_page "absorb-agent/tool/fetch_page"
 
@@ -179,9 +181,18 @@ func runCLI() {
 	// 能力下发与 GUI 桥保持同链路（扩展端视觉软闸数据源；GUI 侧注册见 bridge.Deps.Capabilities）
 	mux.HandleFunc("GET /api/capabilities", chat.CapabilitiesHandler(sessionSvc, chat.AppName))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Write([]byte("ok"))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"service": "absorb-agent",
+			"version": versionDisplay(),
+			"ok":      true,
+		})
 	})
+
+	token, terr := bridge.GenerateToken()
+	if terr != nil {
+		log.Fatalf("generate bridge token failed: %v", terr)
+	}
 
 	// 动态端口（127.0.0.1:0）：调试形态无固定端口需求，端口被占不再起不来。
 	// 端口发现对齐桌面 bridge.port 机制：写数据目录下的 cli.port（独立命名，
@@ -201,7 +212,13 @@ func runCLI() {
 	} else {
 		defer os.Remove(portFile) // 正常退出清理；强杀残留由下次启动覆盖
 	}
-	if err := http.Serve(l, mux); err != nil {
+	if werr := bridge.WriteTokenFile(portDir, token); werr != nil {
+		log.Warnf("write bridge token failed: %v", werr)
+	} else {
+		defer bridge.RemoveTokenFile(portDir)
+	}
+	handler := bridge.Protect(mux, token, bridge.MaxBodyBytes)
+	if err := http.Serve(l, handler); err != nil {
 		log.Fatalf("server exited: %v", err)
 	}
 }
@@ -279,7 +296,11 @@ func runDesktop() {
 	// 文档准备端点（PDF 解读 PR2）：代理与内容上限经闭包实时读取（热生效，同 fetch_page）
 	docAPI := newDocumentAPI(sessionSvc, func() string { return cfgH.Get().Proxy.URL },
 		func() int64 { return int64(cfgH.Get().Fetch.MaxContentMB) * 1024 * 1024 })
-	br := bridge.New(0, versionDisplay(), bridge.Deps{
+	bridgeToken, tokErr := bridge.GenerateToken()
+	if tokErr != nil {
+		log.Fatalf("generate bridge token failed: %v", tokErr)
+	}
+	br := bridge.New(0, versionDisplay(), bridgeToken, bridge.Deps{
 		Ask:          chat.AskHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg, func() conf.WorkingSetConfig { return cfgH.Get().WorkingSet }, ksvc),
 		Cancel:       chat.CancelHandler(r, reg),
 		Capabilities: chat.CapabilitiesHandler(sessionSvc, chat.AppName),
@@ -300,12 +321,25 @@ func runDesktop() {
 	br.Start()
 	if err := br.StartErr(); err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
-	} else if werr := os.WriteFile(bridgePortPath(dataRoot),
-		[]byte(strconv.Itoa(br.Port())), 0o644); werr != nil {
-		log.Warnf("write bridge port file failed (extension cannot discover port automatically): %v", werr)
+	} else {
+		if werr := os.WriteFile(bridgePortPath(dataRoot),
+			[]byte(strconv.Itoa(br.Port())), 0o644); werr != nil {
+			log.Warnf("write bridge port file failed (extension cannot discover port automatically): %v", werr)
+		}
+		if werr := bridge.WriteTokenFile(dataRoot, bridgeToken); werr != nil {
+			log.Warnf("write bridge token failed (clients cannot authorize): %v", werr)
+		}
 	}
 
 	app := NewApp(cfgH, cfgPath, dataRoot, r, strategy, sessionSvc, reg, br, memGate, nil)
+
+	// 方案 B：桌面内嵌 WPS 加载项静态资源（偏好 3901，对齐既有 publish.xml）。
+	// 无 ribbon.xml 时跳过，不影响普通桌面启动；可用 ABSORB_WPS_ADDON_DIR 指定根目录。
+	if addon, aerr := wpsaddon.Start(dataRoot); aerr != nil {
+		log.Warnf("wps addon static failed to start: %v", aerr)
+	} else {
+		app.wpsAddon = addon
+	}
 
 	// 升级服务（桌面形态）：Notifier 经 Wails 事件推前端，PreApplyHook 做升级前备份。
 	// 装配发生在 App 创建后（Notifier 需要 app.ctx），配置关闭时保持 nil。

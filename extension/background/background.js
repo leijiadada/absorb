@@ -13,12 +13,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.type !== 'get-bridge-port') return;
   // E2E 测试钩子：storage.session 预写 testBridgePort/testHostStatus 时绕过 Native
   // 管道（生产无写入，不触发）；testHostStatus 缺省按 installed（测试宿主均在册）
-  chrome.storage.session.get(['testBridgePort', 'testHostStatus']).then(({ testBridgePort, testHostStatus }) => {
+  chrome.storage.session.get(['testBridgePort', 'testBridgeToken', 'testHostStatus']).then(({ testBridgePort, testBridgeToken, testHostStatus }) => {
     if (testBridgePort > 0 || testHostStatus) {
-      return sendResponse({ port: testBridgePort || 0, hostStatus: testHostStatus || 'installed' });
+      return sendResponse({
+        port: testBridgePort || 0,
+        token: testBridgeToken || '',
+        hostStatus: testHostStatus || 'installed'
+      });
     }
-    return bridge.requestBridgePort().then((port) => {
-      sendResponse({ port, hostStatus: bridge.hostStatus });
+    return bridge.requestBridgePort().then((info) => {
+      const port = typeof info === 'number' ? info : (info && info.port) || 0;
+      const token = (info && typeof info === 'object' && info.token) || '';
+      sendResponse({ port, token, hostStatus: bridge.hostStatus });
     });
   });
   return true; // 异步 sendResponse

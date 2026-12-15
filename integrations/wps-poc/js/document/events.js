@@ -60,8 +60,22 @@ var AbsorbDocEvents = (function () {
     var ps = storage();
     if (!ps) return;
     var name = "";
+    var idHint = "";
     try { name = doc && doc.Name ? String(doc.Name) : ""; } catch (e) { /* ignore */ }
+    try {
+      if (typeof AbsorbDocReader !== "undefined" && AbsorbDocReader.buildDocIdHint) {
+        idHint = AbsorbDocReader.buildDocIdHint(doc) || "";
+      }
+    } catch (e2) { /* ignore */ }
+    var prev = ps.getItem("absorb_active_doc_id") || "";
     ps.setItem("absorb_active_doc", name);
+    if (idHint) ps.setItem("absorb_active_doc_id", idHint);
+    // 切换文档：清掉跨页选区缓存，避免串线
+    if (prev && idHint && prev !== idHint) {
+      try { ps.removeItem(LAST_SEL_KEY); } catch (e3) { /* ignore */ }
+      try { ps.removeItem("absorb_document_context"); } catch (e4) { /* ignore */ }
+      try { ps.removeItem("absorb_pending_action"); } catch (e5) { /* ignore */ }
+    }
     var ver = Number(ps.getItem("absorb_ctx_version") || 0) + 1;
     ps.setItem("absorb_ctx_version", ver);
     ps.setItem("absorb_ctx_kind", "window_activate");

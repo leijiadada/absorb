@@ -40,15 +40,12 @@ npm run debug
 
 ## 与 Absorb 联调
 
-1. 启动 Absorb 桌面端或 `make run-cli`（会写入端口文件）。
-2. 打开 Task Pane：自动经 `Application.FileSystem` 读  
-   `%APPDATA%\absorb-agent\bridge.port`（桌面）或  
-   `%APPDATA%\absorb-agent\data\cli.port`（CLI），再 `/health` 验活。  
-   - 桌面：JSON `service=absorb-agent && ok`  
-   - CLI：兼容纯文本 `ok`（仅本 PoC 客户端）
-3. 选中文字后点「解释选区 → Absorb」（无端口手填）。
+1. 启动 Absorb 桌面端或 `make run-cli`（写入 `bridge.port`/`cli.port` + **`bridge.token`**）。
+2. 打开 Task Pane：自动读端口文件 → `/health` → 读同目录 `bridge.token`，请求带  
+   `Authorization: Bearer` / `X-Absorb-Bridge-Token`。
+3. 选中文字后点「解释选区 → Absorb」。
 
-实现：`js/bridge/port-discovery.js` + `absorb-client.js`。  
+实现：`port-discovery.js` + `auth.js` + `absorb-client.js`；事件由 Ribbon 宿主注册，PluginStorage 只传小型引用。  
 请求映射：`selectedText→context.text`，`fullText→context.pageMd`，`url=wps://document/<id>`。
 
 ## 目录

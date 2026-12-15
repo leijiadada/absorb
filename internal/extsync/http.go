@@ -43,7 +43,6 @@ func (h *HTTP) Register(mux *http.ServeMux) {
 
 // corsPreflight 镜像端点跨域预检。
 func corsPreflight(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
 	w.WriteHeader(http.StatusNoContent)
@@ -163,7 +162,6 @@ func tsOrNow(v int64) time.Time {
 
 // setCORS 跨域响应头（GET 简单请求浏览器要求响应带头才可读）。
 func setCORS(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 }
 
 // writeErr 错误响应体与知识端点同形状（{"code":1,"message":...}）。

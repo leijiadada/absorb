@@ -277,6 +277,7 @@ var AbsorbDocReader = (function () {
     readParagraphSummary: readParagraphSummary,
     buildContextPayload: buildContextPayload,
     compareTextVsOpenXML: compareTextVsOpenXML,
-    toLooseMarkdown: toLooseMarkdown
+    toLooseMarkdown: toLooseMarkdown,
+    buildDocIdHint: buildDocIdHint
   };
 })();

@@ -33,35 +33,42 @@ var AbsorbContextBridge = (function () {
     store.setItem(LOG_KEY, JSON.stringify(list));
   }
 
+  /** 仅小型状态：禁止把 fullText/pageMd 当总线（ask 时现读文档）。 */
+  function toStorageRef(ctx) {
+    var payload = ctx || {};
+    var sel = String(payload.selectedText || "");
+    var previewCap = 800;
+    return {
+      source: payload.source,
+      documentId: payload.documentId,
+      documentName: payload.documentName,
+      url: payload.url,
+      selectedText: sel.length > previewCap ? sel.slice(0, previewCap) : sel,
+      selectedTruncated: sel.length > previewCap,
+      selectedLen: sel.length,
+      start: payload.start,
+      end: payload.end,
+      contentHash: payload.contentHash,
+      fullTextOmitted: true,
+      pageMdOmitted: true,
+      fullTextLen: payload.fullTextLen || (payload.fullText ? payload.fullText.length : 0),
+      mode: payload.mode,
+      capturedAt: payload.capturedAt
+    };
+  }
+
   function publishContext(ctx, action) {
     var store = ps();
     if (!store) {
       return { ok: false, error: "PluginStorage 不可用" };
     }
-    // 大文本：全文可能很大。PluginStorage 仅支持简单类型；字符串上限需实测。
-    // PoC 策略：完整上下文写入；若失败则降级为仅选区 + 元数据。
     var payload = ctx || {};
+    var slim = toStorageRef(payload);
     try {
-      store.setItem(CTX_KEY, JSON.stringify(payload));
-    } catch (err) {
-      var slim = {
-        source: payload.source,
-        documentId: payload.documentId,
-        documentName: payload.documentName,
-        url: payload.url,
-        selectedText: payload.selectedText,
-        start: payload.start,
-        end: payload.end,
-        contentHash: payload.contentHash,
-        fullTextOmitted: true,
-        fullTextLen: payload.fullText ? payload.fullText.length : 0,
-        pageMdOmitted: true,
-        mode: payload.mode,
-        capturedAt: payload.capturedAt,
-        omitReason: (err && err.message) ? err.message : String(err)
-      };
       store.setItem(CTX_KEY, JSON.stringify(slim));
-      appendLog({ level: "warn", event: "context_slimmed", reason: slim.omitReason });
+    } catch (err) {
+      appendLog({ level: "warn", event: "context_write_failed", reason: (err && err.message) || String(err) });
+      return { ok: false, error: (err && err.message) || String(err) };
     }
     if (action) {
       store.setItem(ACTION_KEY, JSON.stringify({
@@ -71,8 +78,18 @@ var AbsorbContextBridge = (function () {
       }));
     }
     var ver = bump(action || "publish_context");
-    appendLog({ level: "info", event: "publish", action: action || "", ver: ver, doc: payload.documentId });
-    return { ok: true, version: ver };
+    appendLog({ level: "info", event: "publish_ref", action: action || "", ver: ver, doc: payload.documentId });
+    return { ok: true, version: ver, slim: true };
+  }
+
+  function clearForDocumentSwitch(fromKey, toKey) {
+    var store = ps();
+    if (!store) return;
+    store.removeItem(CTX_KEY);
+    store.removeItem(ACTION_KEY);
+    store.removeItem("absorb_last_selection");
+    bump("document_switch");
+    appendLog({ level: "info", event: "document_switch", from: fromKey || "", to: toKey || "" });
   }
 
   function readContext() {
@@ -111,6 +128,8 @@ var AbsorbContextBridge = (function () {
     readContext: readContext,
     consumeAction: consumeAction,
     version: version,
-    getLog: getLog
+    getLog: getLog,
+    clearForDocumentSwitch: clearForDocumentSwitch,
+    toStorageRef: toStorageRef
   };
 })();

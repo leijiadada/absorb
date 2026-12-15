@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows/registry"
+
+	"absorb-agent/internal/bridge"
 )
 
 const (
@@ -113,7 +115,7 @@ func runHost(in io.Reader, out *msgWriter, report func(path, reason string) bool
 		case "ping":
 			_ = out.write([]byte(`{"type":"pong"}`))
 		case "get-port":
-			_ = out.write(bridgePortReply(readPort()))
+			_ = out.write(bridgePortReply(readPort(), readBridgeToken()))
 		}
 		// probe-ack 无需专门分支：任意入站消息统一走到这里完成重报
 		report("/ext/connect", "")
@@ -147,11 +149,20 @@ func readBridgePort() int {
 	return port
 }
 
-// bridgePortReply 构造 get-port 的应答消息：{"type":"bridge","port":N}（0=未知）。
-func bridgePortReply(port int) []byte {
-	b, err := json.Marshal(map[string]any{"type": "bridge", "port": port})
+// readBridgeToken 读数据根 bridge.token；缺失返回空串。
+func readBridgeToken() string {
+	dir, err := dataRootDir()
 	if err != nil {
-		return []byte(`{"type":"bridge","port":0}`)
+		return ""
+	}
+	return bridge.ReadTokenFile(dir)
+}
+
+// bridgePortReply 构造 get-port 的应答：{"type":"bridge","port":N,"token":"..."}（port=0 未知）。
+func bridgePortReply(port int, token string) []byte {
+	b, err := json.Marshal(map[string]any{"type": "bridge", "port": port, "token": token})
+	if err != nil {
+		return []byte(`{"type":"bridge","port":0,"token":""}`)
 	}
 	return b
 }

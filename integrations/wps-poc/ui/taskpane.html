@@ -101,13 +101,16 @@
     }
     .pill.warn { background: #f6ebe1; color: var(--warn); }
     .meta { color: var(--muted); font-size: 11px; margin-top: 6px; }
+    .meta[data-state="ready"] { color: var(--accent); }
+    .meta[data-state="offline"], .meta[data-state="error"] { color: var(--warn); }
+    .meta[data-state="loading"], .meta[data-state="asking"] { color: var(--muted); }
     label { font-size: 12px; color: var(--muted); }
   </style>
 </head>
 <body>
   <header>
     <h1>Absorb × WPS PoC</h1>
-    <div class="sub">P0 技术验证侧栏 · 仅用户主动操作才发送内容 · publish 0.1.1</div>
+    <div class="sub">阶段一 Core · 自动发现端口/token · 仅主动提问发送</div>
   </header>
   <main>
     <section>
@@ -162,8 +165,10 @@
   <script src="../js/document/runtime-env.js"></script>
   <script src="../js/document/events.js"></script>
   <script src="../js/bridge/context.js"></script>
+  <script src="../js/bridge/auth.js"></script>
   <script src="../js/bridge/port-discovery.js"></script>
   <script src="../js/bridge/absorb-client.js"></script>
+  <script src="../js/host/lifecycle.js"></script>
   <script src="../js/taskpane.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 // 桌面端 sessions.db 为权威源，chrome.storage 为工作集缓存；桌面不可达时按本地模式工作。
 // 上传为全量幂等覆盖，失败静默——下一轮问答自动重传自愈，无队列无重试。不碰 DOM。
 import { state, saveState, uid, stripFullImages } from './state.js';
-import { getBridgePort } from './net.js';
+import { resolveBridgeCreds, authHeaders } from './net.js';
 
 // 敏感日志开关：镜像含完整会话正文，发布版保持静默，排查时临时打开
 const DEBUG = false;
@@ -28,13 +28,13 @@ export function uploadMirror(s) {
   if (!s || !s.sessionId) return;
   (async () => {
     try {
-      const port = await getBridgePort();
-      if (!port) return;
+      const creds = await resolveBridgeCreds();
+      if (!creds) return;
       const resp = await fetch(
-        `http://localhost:${port}/api/ext/sessions/${encodeURIComponent(s.sessionId)}/mirror`,
+        `http://localhost:${creds.port}/api/ext/sessions/${encodeURIComponent(s.sessionId)}/mirror`,
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders(creds.token, { 'Content-Type': 'application/json' }),
           // 与 saveState 同剥离口径：内存态原图 full 不出端点
           body: JSON.stringify(stripFullImages(s))
         });
@@ -56,12 +56,14 @@ export async function refreshRemoteIndex() {
     return _remoteIndex;
   }
   try {
-    const port = await getBridgePort();
-    if (!port) {
+    const creds = await resolveBridgeCreds();
+    if (!creds) {
       _remoteIndex = null;
       return null;
     }
-    const resp = await fetch(`http://localhost:${port}/api/ext/sessions`);
+    const resp = await fetch(`http://localhost:${creds.port}/api/ext/sessions`, {
+      headers: authHeaders(creds.token)
+    });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const data = await resp.json();
     const items = Array.isArray(data.items) ? data.items : [];
@@ -100,10 +102,11 @@ export function remoteOnlyStubs() {
 // 成功返回本地会话对象（fromRemote 标记），失败返回 null（调用方提示）。
 export async function loadRemoteSession(sessionId) {
   try {
-    const port = await getBridgePort();
-    if (!port) return null;
+    const creds = await resolveBridgeCreds();
+    if (!creds) return null;
     const resp = await fetch(
-      `http://localhost:${port}/api/ext/sessions/${encodeURIComponent(sessionId)}`);
+      `http://localhost:${creds.port}/api/ext/sessions/${encodeURIComponent(sessionId)}`,
+      { headers: authHeaders(creds.token) });
     if (!resp.ok) return null;
     const data = await resp.json();
     const raw = data.session;
