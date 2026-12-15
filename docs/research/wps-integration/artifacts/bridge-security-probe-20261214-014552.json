@@ -1,0 +1,56 @@
+﻿{
+    "port":  55478,
+    "at":  "2026-12-13T17:45:52.1279140Z",
+    "tests":  [
+                  {
+                      "name":  "listen_loopback_only",
+                      "ok":  true,
+                      "detail":  "TCP    127.0.0.1:55478        0.0.0.0:0              LISTENING       86008"
+                  },
+                  {
+                      "name":  "health_no_auth",
+                      "ok":  true,
+                      "detail":  "status=200 body=ok"
+                  },
+                  {
+                      "name":  "ask_cross_origin_sse",
+                      "ok":  [
+                                 "data: {\"sessionId\":\"2eb3d4d6-bfd8-416b-84c0-d88b756daaa4\",\"type\":\"session\"}",
+                                 "data: {\"content\":\"这段话\",\"type\":\"token\"}",
+                                 "data: {\"content\":\"是说\",\"type\":\"token\"}"
+                             ],
+                      "detail":  "data: {\"sessionId\":\"2eb3d4d6-bfd8-416b-84c0-d88b756daaa4\",\"type\":\"session\"}\r\n\r\ndata: {\"content\":\"这段话\",\"type\":\"token\"}\r\n\r\ndata: {\"content\":\"是说\",\"type\":\"token\"}"
+                  },
+                  {
+                      "name":  "oversized_body_http",
+                      "ok":  true,
+                      "detail":  "http_code=200 (无专用 413 则可能直达 handler)"
+                  },
+                  {
+                      "name":  "cors_preflight_acao_star",
+                      "ok":  [
+                                 {
+                                     "IgnoreCase":  true,
+                                     "LineNumber":  4,
+                                     "Line":  "Access-Control-Allow-Origin: *",
+                                     "Filename":  "InputStream",
+                                     "Path":  "InputStream",
+                                     "Pattern":  "HTTP/|Access-Control",
+                                     "Context":  null,
+                                     "Matches":  [
+                                                     {
+                                                         "Groups":  "Access-Control",
+                                                         "Success":  true,
+                                                         "Name":  "0",
+                                                         "Captures":  "Access-Control",
+                                                         "Index":  0,
+                                                         "Length":  14,
+                                                         "Value":  "Access-Control"
+                                                     }
+                                                 ]
+                                 }
+                             ],
+                      "detail":  "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Origin: *"
+                  }
+              ]
+}

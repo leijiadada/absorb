@@ -1,0 +1,54 @@
+﻿[
+    {
+        "at":  "2026-12-13T17:45:58.2927183Z",
+        "surface":  "windows-com",
+        "progid":  "Microsoft Word",
+        "document":  "01-mixed-probe.docx",
+        "path":  "D:\\lj\\absorb\\integrations\\wps-poc\\test-documents\\01-mixed-probe.docx",
+        "rangeText":  {
+                          "ok":  true,
+                          "preview":  "Absorb WPS PoC 测试文档\\r第一章 普通正文\\r这是普通中文段落。This is an English sentence with 混合内容。特殊字符：①②③ — — …\\r1.1 多段落与跨选区\\r段落 A：上下文感知需要稳定的选区读取。\\r段落 B：跨段落选区应保留换行信息。\\r1.2 表格\\r列1\\r\u0007列2\\r\u0007\\r\u0007苹果\\r\u0007香蕉\\r\u0007\\r\u0007\\r\\r",
+                          "ms":  281,
+                          "len":  172
+                      },
+        "documentWordOpenXML":  {
+                                    "hasHeading":  true,
+                                    "ok":  true,
+                                    "ms":  8,
+                                    "hasTable":  true,
+                                    "len":  51127
+                                },
+        "selectionWordOpenXML":  {
+                                     "ok":  true,
+                                     "ms":  122,
+                                     "len":  17490
+                                 },
+        "ratioXmlOverText":  297.25
+    },
+    {
+        "at":  "2026-12-13T17:50:06.9259694Z",
+        "surface":  "windows-com",
+        "progid":  "Microsoft Word",
+        "document":  "wpsDemo.docx",
+        "path":  "D:\\lj\\absorb\\integrations\\wps-poc\\test-documents\\wpsDemo.docx",
+        "rangeText":  {
+                          "ok":  true,
+                          "preview":  "这是多进程打开的测试文档\\r",
+                          "ms":  276,
+                          "len":  13
+                      },
+        "documentWordOpenXML":  {
+                                    "hasHeading":  true,
+                                    "ok":  true,
+                                    "ms":  15,
+                                    "hasTable":  true,
+                                    "len":  44374
+                                },
+        "selectionWordOpenXML":  {
+                                     "ok":  true,
+                                     "ms":  127,
+                                     "len":  16671
+                                 },
+        "ratioXmlOverText":  3413.38
+    }
+]

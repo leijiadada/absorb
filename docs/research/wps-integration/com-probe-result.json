@@ -1,0 +1,16 @@
+{
+    "documentName":  "01-mixed-probe.docx",
+    "fullTextLen":  172,
+    "fullTextMs":  385,
+    "fullPreview":  "Absorb WPS PoC 测试文档\n第一章 普通正文\n这是普通中文段落。This is an English sentence with 混合内容。特殊字符：①②③ — — …\n1.1 多段落与跨选区\n段落 A：上下文感知需要稳定的选区读取。\n段落 B：跨段落选区应保留换行信息。\n1.2 表格\n列1\n\u0007列2\n\u0007\n\u0007苹果\n\u0007香蕉\n\u0007\n\u0007\n\n",
+    "xmlLen":  51749,
+    "xmlMs":  36,
+    "xmlError":  null,
+    "xmlHasHeading":  true,
+    "xmlHasTable":  true,
+    "selectionText":  "Absorb WPS PoC 测试文档\r",
+    "selectionStart":  0,
+    "selectionEnd":  20,
+    "paragraphCount":  15,
+    "ratioXmlOverText":  300.87
+}

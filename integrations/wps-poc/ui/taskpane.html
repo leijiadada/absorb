@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Absorb WPS PoC</title>
+  <style>
+    :root {
+      --bg: #f7f4ef;
+      --ink: #1f1a14;
+      --muted: #6b6258;
+      --line: #ddd4c8;
+      --accent: #0f5c4c;
+      --warn: #8a4b1f;
+      --card: #fffdf9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 13px/1.45 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 40%, #efe8dc 100%);
+      min-height: 100vh;
+    }
+    header {
+      padding: 14px 14px 10px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255,253,249,.9);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(6px);
+    }
+    h1 {
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: .02em;
+    }
+    .sub { color: var(--muted); margin-top: 4px; font-size: 12px; }
+    main { padding: 12px 14px 28px; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+    button, .btn {
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+      border-radius: 6px;
+      padding: 7px 10px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    input[type="text"] {
+      flex: 1;
+      min-width: 100px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 7px 8px;
+      background: #fff;
+    }
+    section {
+      margin-top: 14px;
+      padding: 10px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    section h2 {
+      margin: 0 0 8px;
+      font-size: 13px;
+    }
+    pre, .mono {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px;
+      background: #f3efe7;
+      border-radius: 6px;
+      padding: 8px;
+      max-height: 220px;
+      overflow: auto;
+      margin: 0;
+    }
+    .answer {
+      min-height: 80px;
+      max-height: 320px;
+      overflow: auto;
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #e7f2ee;
+      color: var(--accent);
+      font-size: 11px;
+      margin-right: 4px;
+    }
+    .pill.warn { background: #f6ebe1; color: var(--warn); }
+    .meta { color: var(--muted); font-size: 11px; margin-top: 6px; }
+    label { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Absorb × WPS PoC</h1>
+    <div class="sub">P0 技术验证侧栏 · 仅用户主动操作才发送内容 · publish 0.1.1</div>
+  </header>
+  <main>
+    <section>
+      <h2>1. Absorb 后端连接</h2>
+      <div class="row">
+        <button id="btnProbe" type="button">重新发现 / 探测</button>
+      </div>
+      <div id="healthStatus" class="meta">启动时自动发现 bridge.port / cli.port…</div>
+    </section>
+
+    <section>
+      <h2>2. 执行环境（Task Pane JS API）</h2>
+      <div id="runtimeMeta" class="meta">加载后自动探针…</div>
+      <pre id="runtimeBox" class="mono">—</pre>
+    </section>
+
+    <section>
+      <h2>3. 本地上下文</h2>
+      <div class="row">
+        <button id="btnReadSel" type="button">读取选区</button>
+        <button id="btnReadFull" type="button">读取全文</button>
+        <button id="btnCompare" type="button">Text vs OpenXML</button>
+        <button id="btnWatch" type="button">切换选区监听</button>
+      </div>
+      <div id="ctxMeta" class="meta"></div>
+      <pre id="ctxPreview">等待操作…</pre>
+    </section>
+
+    <section>
+      <h2>4. 主动提问（不自动发送）</h2>
+      <div class="row">
+        <input id="questionInput" type="text" placeholder="问题（可空：解释选区/理解全文）" />
+      </div>
+      <div class="row">
+        <button id="btnAskSel" class="primary" type="button">解释选区 → Absorb</button>
+        <button id="btnAskFull" class="primary" type="button">理解全文 → Absorb</button>
+        <button id="btnCancelAsk" type="button">取消请求</button>
+      </div>
+      <div id="askMeta" class="meta"></div>
+      <div id="answerBox" class="answer mono">回答将显示在这里</div>
+    </section>
+
+    <section>
+      <h2>5. 探针 / 事件日志</h2>
+      <div id="eventMeta" class="meta"></div>
+      <pre id="probeBox">—</pre>
+    </section>
+  </main>
+
+  <script src="../js/util.js"></script>
+  <script src="../js/document/reader.js"></script>
+  <script src="../js/document/runtime-env.js"></script>
+  <script src="../js/document/events.js"></script>
+  <script src="../js/bridge/context.js"></script>
+  <script src="../js/bridge/port-discovery.js"></script>
+  <script src="../js/bridge/absorb-client.js"></script>
+  <script src="../js/taskpane.js"></script>
+</body>
+</html>

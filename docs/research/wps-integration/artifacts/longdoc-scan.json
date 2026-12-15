@@ -1,0 +1,2054 @@
+{
+  "scanned_at": "2026-12-14 20:56:35",
+  "source_dir": "D:/lj/电子书",
+  "totals": {
+    "files": 135,
+    "pdf_text": 57,
+    "pdf_mixed": 26,
+    "pdf_scanned": 30,
+    "pdf_other": 2,
+    "epub": 20
+  },
+  "items": [
+    {
+      "kind": "pdf",
+      "file": "Git权威指南  机械工业出版社，2011 (蒋鑫) (Z-Library).pdf",
+      "size_mb": 49.78,
+      "pages": 627,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 586,
+      "rel": "Git权威指南  机械工业出版社，2011 (蒋鑫) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "Java编程思想（第4版） (计算机科学丛书，Java学习必读经典,殿堂级著作！赢得了全球程序员的广泛赞誉！) (Bruce Eckel [Eckel, Bruce]) (Z-Library).epub",
+      "size_kb": 46259,
+      "title": "Java编程思想（第4版） (计算机科学丛书，Java学习必读经典,殿堂级著作！赢得了全球程序员的广泛赞誉！)",
+      "spine": 554,
+      "h_tags": 0,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 65575,
+      "layer": "text",
+      "probe_ms": 20,
+      "rel": "Java编程思想（第4版） (计算机科学丛书，Java学习必读经典,殿堂级著作！赢得了全球程序员的广泛赞誉！) (Bruce Eckel [Eckel, Bruce]) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "k8s1.pdf",
+      "size_mb": 13.52,
+      "pages": 692,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 882,
+        "10": 3332,
+        "30": 819,
+        "60": 1353
+      },
+      "probe_ms": 623,
+      "rel": "k8s1.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "kubernetes权威指南第5版.pdf",
+      "size_mb": 278.45,
+      "pages": 991,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 476,
+        "10": 3880,
+        "30": 919,
+        "60": 1311
+      },
+      "probe_ms": 927,
+      "rel": "kubernetes权威指南第5版.pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "SEO实战密码60天网站流量提高20倍.epub",
+      "size_kb": 33495,
+      "title": "SEO实战密码:60天网站流量提高20倍",
+      "spine": 23,
+      "h_tags": 0,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 394255,
+      "layer": "text",
+      "probe_ms": 28,
+      "rel": "SEO实战密码60天网站流量提高20倍.epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "the-fenix-project.pdf",
+      "size_mb": 46.77,
+      "pages": 658,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 878,
+        "10": 390,
+        "30": 895,
+        "60": 1108
+      },
+      "probe_ms": 672,
+      "rel": "the-fenix-project.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "“互联网+”时代的IT战略、架构与治理——传统企业信息化转型的顶层设计 (刘继承) (Z-Library).pdf",
+      "size_mb": 13.89,
+      "pages": 335,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 82,
+        "10": 1134,
+        "30": 1131,
+        "60": 1141
+      },
+      "probe_ms": 597,
+      "rel": "“互联网+”时代的IT战略、架构与治理——传统企业信息化转型的顶层设计 (刘继承) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "人月神话-中文-目录-文字版.pdf",
+      "size_mb": 2.54,
+      "pages": 218,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 149,
+        "10": 4590,
+        "30": 1002,
+        "60": 242
+      },
+      "probe_ms": 693,
+      "rel": "人月神话-中文-目录-文字版.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "亿级流量网站架构核心技术：跟开涛学搭建高可用高并发系统 (张开涛) (Z-Library).pdf",
+      "size_mb": 175.56,
+      "pages": 487,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 786,
+      "rel": "亿级流量网站架构核心技术：跟开涛学搭建高可用高并发系统 (张开涛) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "代码大全(第2版)(带书签，无广告链接) ((美)迈克康奈尔(McConnell.S)著 金戈, 汤凌, 陈硕, 张菲译) (Z-Library).pdf",
+      "size_mb": 154.3,
+      "pages": 966,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 621,
+      "rel": "代码大全(第2版)(带书签，无广告链接) ((美)迈克康奈尔(McConnell.S)著 金戈, 汤凌, 陈硕, 张菲译) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "代码整洁之道 (Robert C. Martin) (Z-Library).pdf",
+      "size_mb": 82.7,
+      "pages": 404,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 559,
+      "rel": "代码整洁之道 (Robert C. Martin) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "嗨翻C语言 ([美]David Griffiths，[美]Dawn Griffiths 著；程亦超 译) (Z-Library).pdf",
+      "size_mb": 42.93,
+      "pages": 616,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 239,
+        "10": 331,
+        "30": 483,
+        "60": 969
+      },
+      "probe_ms": 685,
+      "rel": "嗨翻C语言 ([美]David Griffiths，[美]Dawn Griffiths 著；程亦超 译) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "图灵程序设计丛书：大规模数据处理入门与实战（套装全10册 Kafka权威指南 Flink基础教程 数据科学实战 SQL反模式 SQL必知必会（第4版） Spark快速大数... (Z-Library).epub",
+      "size_kb": 18077,
+      "title": "图灵程序设计丛书：大规模数据处理入门与实战（套装全10册）【图灵出品！一套囊括SQL、Python、Spark、Hadoop、Kafka、Flink的数据科学的实用指南！大数据时代的实战宝典！】",
+      "spine": 12,
+      "h_tags": 2288,
+      "table_tags": 148,
+      "list_tags": 516,
+      "sample_chars": 2388675,
+      "layer": "text",
+      "probe_ms": 105,
+      "rel": "图灵程序设计丛书：大规模数据处理入门与实战（套装全10册 Kafka权威指南 Flink基础教程 数据科学实战 SQL反模式 SQL必知必会（第4版） Spark快速大数... (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "性能之巅：洞悉系统、企业与云计算 ([美]格雷格（电子工业出版社 2015年）) (Z-Library).pdf",
+      "size_mb": 142.39,
+      "pages": 646,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 589,
+      "rel": "性能之巅：洞悉系统、企业与云计算 ([美]格雷格（电子工业出版社 2015年）) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "敏捷软件开发：原则、模式与实践 (（美）马丁著) (Z-Library).pdf",
+      "size_mb": 24.87,
+      "pages": 503,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 623,
+      "rel": "敏捷软件开发：原则、模式与实践 (（美）马丁著) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "数据安全架构设计与实战 (郑云文) (Z-Library) (1).epub",
+      "size_kb": 6810,
+      "title": "数据安全架构设计与实战",
+      "spine": 29,
+      "h_tags": 359,
+      "table_tags": 0,
+      "list_tags": 351,
+      "sample_chars": 283019,
+      "layer": "text",
+      "probe_ms": 21,
+      "rel": "数据安全架构设计与实战 (郑云文) (Z-Library) (1).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "数据密集型应用系统设计 (Martin Kleppmann 著 赵军平  李三平  吕云松  耿煜 译) (Z-Library).pdf",
+      "size_mb": 109.65,
+      "pages": 536,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 571,
+      "rel": "数据密集型应用系统设计 (Martin Kleppmann 著 赵军平  李三平  吕云松  耿煜 译) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "数据驱动：从方法到实践 (桑文锋) (Z-Library).pdf",
+      "size_mb": 89.65,
+      "pages": 211,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 11,
+        "10": 867,
+        "30": 838,
+        "60": 833
+      },
+      "probe_ms": 625,
+      "rel": "数据驱动：从方法到实践 (桑文锋) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入浅出面向对象分析与设计（中文版） (未知) (Z-Library).pdf",
+      "size_mb": 99.63,
+      "pages": 624,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 567,
+      "rel": "深入浅出面向对象分析与设计（中文版） (未知) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "电商产品经理宝典. (刘志远) (Z-Library).pdf",
+      "size_mb": 11.82,
+      "pages": 262,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 367,
+        "10": 215,
+        "30": 942,
+        "60": 443
+      },
+      "probe_ms": 573,
+      "rel": "电商产品经理宝典. (刘志远) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "电商数据分析与数据化运营 (Unknown) (Z-Library).pdf",
+      "size_mb": 61.18,
+      "pages": 204,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 551,
+      "rel": "电商数据分析与数据化运营 (Unknown) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "百万在线 大型游戏服务端开发 (罗培羽) (Z-Library).pdf",
+      "size_mb": 9.92,
+      "pages": 918,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 5,
+        "10": 733,
+        "30": 824,
+        "60": 322
+      },
+      "probe_ms": 612,
+      "rel": "百万在线 大型游戏服务端开发 (罗培羽) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "程序员的自我修养链接装载与库.pdf",
+      "size_mb": 12.12,
+      "pages": 637,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 770,
+        "10": 1073,
+        "30": 975,
+        "60": 1195
+      },
+      "probe_ms": 568,
+      "rel": "程序员的自我修养链接装载与库.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "第一本Docker书修订版 ([澳] 詹姆斯·特恩布尔James Turnbull) (Z-Library).pdf",
+      "size_mb": 3.4,
+      "pages": 363,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 694,
+        "10": 43,
+        "30": 115,
+        "60": 787
+      },
+      "probe_ms": 576,
+      "rel": "第一本Docker书修订版 ([澳] 詹姆斯·特恩布尔James Turnbull) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "精通正则表达式（第3版） (Jeffrey E.F.Friedl [E.F.Friedl, Jeffrey]) (Z-Library).epub",
+      "size_kb": 15731,
+      "title": "精通正则表达式（第3版）",
+      "spine": 84,
+      "h_tags": 148,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 209016,
+      "layer": "text",
+      "probe_ms": 18,
+      "rel": "精通正则表达式（第3版） (Jeffrey E.F.Friedl [E.F.Friedl, Jeffrey]) (Z-Library).epub"
+    },
+    {
+      "kind": "epub",
+      "file": "编码：隐匿在计算机软硬件背后的语言 ((美) 查理斯.佩措尔德 著 左飞 等 译) (Z-Library).epub",
+      "size_kb": 24517,
+      "title": "编码：隐匿在计算机软硬件背后的语言",
+      "spine": 36,
+      "h_tags": 30,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 254443,
+      "layer": "text",
+      "probe_ms": 19,
+      "rel": "编码：隐匿在计算机软硬件背后的语言 ((美) 查理斯.佩措尔德 著 左飞 等 译) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "编程珠玑 (本特利) (Z-Library).pdf",
+      "size_mb": 45.0,
+      "pages": 280,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 570,
+      "rel": "编程珠玑 (本特利) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "面向对象分析与设计 (Grady Booch) (Z-Library).pdf",
+      "size_mb": 44.82,
+      "pages": 526,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 570,
+      "rel": "面向对象分析与设计 (Grady Booch) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "领域驱动设计：软件核心复杂性应对之道 ([美] 埃里克 埃文斯（Eric Evans）) (Z-Library).epub",
+      "size_kb": 12778,
+      "title": "领域驱动设计：软件核心复杂性应对之道",
+      "spine": 20,
+      "h_tags": 222,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 337660,
+      "layer": "text",
+      "probe_ms": 23,
+      "rel": "领域驱动设计：软件核心复杂性应对之道 ([美] 埃里克 埃文斯（Eric Evans）) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "鸟哥的Linux私房菜基础篇-第三版.pdf",
+      "size_mb": 32.13,
+      "pages": 940,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 815,
+        "10": 507,
+        "30": 1277,
+        "60": 1749
+      },
+      "probe_ms": 735,
+      "rel": "鸟哥的Linux私房菜基础篇-第三版.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Go 语言设计与实现 (左书祺) (Z-Library).pdf",
+      "size_mb": 50.09,
+      "pages": 422,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 839,
+        "10": 2446,
+        "30": 1536,
+        "60": 1631
+      },
+      "probe_ms": 721,
+      "rel": "go/Go 语言设计与实现 (左书祺) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "GO专家编程 (书栈(BookStack.CN)) (Z-Library).pdf",
+      "size_mb": 3.92,
+      "pages": 215,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 440,
+        "10": 647,
+        "30": 1191,
+        "60": 394
+      },
+      "probe_ms": 563,
+      "rel": "go/GO专家编程 (书栈(BookStack.CN)) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Go并发编程实战（第2版） (郝林) (Z-Library).pdf",
+      "size_mb": 3.28,
+      "pages": 432,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 354,
+        "10": 1145,
+        "30": 823,
+        "60": 748
+      },
+      "probe_ms": 677,
+      "rel": "go/Go并发编程实战（第2版） (郝林) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Go程序设计语言 (多诺万) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "size_mb": 99.68,
+      "pages": 302,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 558,
+      "rel": "go/Go程序设计语言 (多诺万) (z-library.sk, 1lib.sk, z-lib.sk).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "go程序设计语言.pdf",
+      "size_mb": 24.55,
+      "pages": 389,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 804,
+        "10": 1052,
+        "30": 1167,
+        "60": 1170
+      },
+      "probe_ms": 613,
+      "rel": "go/go程序设计语言.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Go语言并发之道 (作者 Katherine Cox-Buday 译者 于畅  马鑫  赵晨光) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "size_mb": 140.53,
+      "pages": 250,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 4085,
+        "10": 779,
+        "30": 957,
+        "60": 841
+      },
+      "probe_ms": 588,
+      "rel": "go/Go语言并发之道 (作者 Katherine Cox-Buday 译者 于畅  马鑫  赵晨光) (z-library.sk, 1lib.sk, z-lib.sk).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Go语言精进之路 从新手到高手的编程思想、方法和技巧1（Go圈知名架构师和布道者撰写，3大Go社区力荐，哲学、思维、技巧等66个主题快速帮你写出高... (Z-Library).pdf",
+      "size_mb": 8.48,
+      "pages": 580,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 431,
+        "10": 354,
+        "30": 514,
+        "60": 435
+      },
+      "probe_ms": 601,
+      "rel": "go/Go语言精进之路 从新手到高手的编程思想、方法和技巧1（Go圈知名架构师和布道者撰写，3大Go社区力荐，哲学、思维、技巧等66个主题快速帮你写出高... (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "GO语言编程之旅：一起用GO做项目 (陈煎鱼) (Z-Library).pdf",
+      "size_mb": 110.7,
+      "pages": 504,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 3305,
+      "rel": "go/GO语言编程之旅：一起用GO做项目 (陈煎鱼) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "分布式对象存储——原理、架构及Go语言实现(异步图书） (胡世杰) (z-library.sk, 1lib.sk, z-lib.sk).epub",
+      "size_kb": 2710,
+      "title": "分布式对象存储——原理、架构及Go语言实现(异步图书）",
+      "spine": 14,
+      "h_tags": 138,
+      "table_tags": 0,
+      "list_tags": 28,
+      "sample_chars": 174593,
+      "layer": "text",
+      "probe_ms": 5,
+      "rel": "go/分布式对象存储——原理、架构及Go语言实现(异步图书） (胡世杰) (z-library.sk, 1lib.sk, z-lib.sk).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "分布式缓存-原理、架构及Go语言实现 (胡世杰) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "size_mb": 95.78,
+      "pages": 177,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 2506,
+        "10": 537,
+        "30": 934,
+        "60": 728
+      },
+      "probe_ms": 607,
+      "rel": "go/分布式缓存-原理、架构及Go语言实现 (胡世杰) (z-library.sk, 1lib.sk, z-lib.sk).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "分布式缓存：原理、架构及Go语言实现 (胡世杰) (z-library.sk, 1lib.sk, z-lib.sk).pdf",
+      "size_mb": 2.04,
+      "pages": 192,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 770,
+        "10": 236,
+        "30": 737,
+        "60": 969
+      },
+      "probe_ms": 610,
+      "rel": "go/分布式缓存：原理、架构及Go语言实现 (胡世杰) (z-library.sk, 1lib.sk, z-lib.sk).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入理解Go语言 (刘丹冰) (Z-Library).pdf",
+      "size_mb": 159.46,
+      "pages": 391,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 369,
+        "10": 571,
+        "30": 251,
+        "60": 637
+      },
+      "probe_ms": 653,
+      "rel": "go/深入理解Go语言 (刘丹冰) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入Linux内核架构 (图灵程序设计丛书·LinuxUNIX系列).pdf",
+      "size_mb": 21.28,
+      "pages": 982,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 699,
+        "10": 1475,
+        "30": 642,
+        "60": 1173
+      },
+      "probe_ms": 603,
+      "rel": "linux/深入Linux内核架构 (图灵程序设计丛书·LinuxUNIX系列).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "PHP5权威编程.pdf",
+      "size_mb": 25.35,
+      "pages": 685,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 15,
+        "10": 15,
+        "30": 765,
+        "60": 15
+      },
+      "probe_ms": 600,
+      "rel": "php/PHP5权威编程.pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "PHP扩展开发及内核应用 (it-ebooks) (Z-Library).epub",
+      "size_kb": 503,
+      "title": "PHP扩展开发及内核应用",
+      "spine": 110,
+      "h_tags": 176,
+      "table_tags": 4,
+      "list_tags": 61,
+      "sample_chars": 92556,
+      "layer": "text",
+      "probe_ms": 21,
+      "rel": "php/PHP扩展开发及内核应用 (it-ebooks) (Z-Library).epub"
+    },
+    {
+      "kind": "epub",
+      "file": "PHP核心技术与最佳实践（第2版） (列旭松  陈文) (Z-Library).epub",
+      "size_kb": 77447,
+      "title": "",
+      "spine": 327,
+      "h_tags": 42,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 49702,
+      "layer": "text",
+      "probe_ms": 26,
+      "rel": "php/PHP核心技术与最佳实践（第2版） (列旭松  陈文) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入PHP：面向对象、模式与实践（第5版） (马特 • 赞德斯彻（Matt Zandstra）) (Z-Library).pdf",
+      "size_mb": 163.2,
+      "pages": 526,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 586,
+      "rel": "php/深入PHP：面向对象、模式与实践（第5版） (马特 • 赞德斯彻（Matt Zandstra）) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "176-etcd实战课 (it-ebooks) (Z-Library).epub",
+      "size_kb": 6112,
+      "title": "176-etcd实战课",
+      "spine": 28,
+      "h_tags": 309,
+      "table_tags": 0,
+      "list_tags": 87,
+      "sample_chars": 251862,
+      "layer": "text",
+      "probe_ms": 30,
+      "rel": "中间件/176-etcd实战课 (it-ebooks) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "etcd技术内幕 (百里燊) (Z-Library).pdf",
+      "size_mb": 203.66,
+      "pages": 416,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 141,
+        "10": 4135,
+        "30": 1640,
+        "60": 1282
+      },
+      "probe_ms": 618,
+      "rel": "中间件/etcd技术内幕 (百里燊) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Etcd源码解析 (侯宜军) (Z-Library).pdf",
+      "size_mb": 2.02,
+      "pages": 312,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 309,
+        "10": 403,
+        "30": 602,
+        "60": 461
+      },
+      "probe_ms": 615,
+      "rel": "中间件/Etcd源码解析 (侯宜军) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "gRPC与云原生应用开发：以Go和Java为例（图灵图书） (卡山·因德拉西里  丹尼什·库鲁普) (Z-Library).pdf",
+      "size_mb": 1.52,
+      "pages": 241,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 362,
+        "10": 350,
+        "30": 1094,
+        "60": 727
+      },
+      "probe_ms": 567,
+      "rel": "中间件/gRPC与云原生应用开发：以Go和Java为例（图灵图书） (卡山·因德拉西里  丹尼什·库鲁普) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "Kafka权威指南 ( etc.) (Z-Library).epub",
+      "size_kb": 2980,
+      "title": "Kafka权威指南",
+      "spine": 2,
+      "h_tags": 260,
+      "table_tags": 20,
+      "list_tags": 72,
+      "sample_chars": 273008,
+      "layer": "text",
+      "probe_ms": 31,
+      "rel": "中间件/Kafka权威指南 ( etc.) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "RabbitMQ实战指南 (朱忠华) (Z-Library) (1).pdf",
+      "size_mb": 4.73,
+      "pages": 349,
+      "encrypted": true,
+      "layer": "encrypted",
+      "sample_chars": {
+        "3": 1243,
+        "10": 2856,
+        "30": 647,
+        "60": 1277
+      },
+      "probe_ms": 696,
+      "rel": "中间件/RabbitMQ实战指南 (朱忠华) (Z-Library) (1).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Redis 深度历险：核心原理与应用实践 (钱文品) (Z-Library).pdf",
+      "size_mb": 133.22,
+      "pages": 245,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 971,
+        "10": 952,
+        "30": 858,
+        "60": 1099
+      },
+      "probe_ms": 594,
+      "rel": "中间件/Redis 深度历险：核心原理与应用实践 (钱文品) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Redis实战.pdf",
+      "size_mb": 1.18,
+      "pages": 71,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 4099,
+        "10": 1331,
+        "30": 889,
+        "60": 1172
+      },
+      "probe_ms": 586,
+      "rel": "中间件/Redis实战.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "云原生分布式存储基石 etcd深入解析 (华为云容器服务团队，杜军等编著) (Z-Library).pdf",
+      "size_mb": 157.98,
+      "pages": 319,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 874,
+        "10": 549,
+        "30": 1013,
+        "60": 817
+      },
+      "probe_ms": 602,
+      "rel": "中间件/云原生分布式存储基石 etcd深入解析 (华为云容器服务团队，杜军等编著) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "30天自制操作系统.pdf",
+      "size_mb": 6.49,
+      "pages": 87,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 0,
+        "10": 3005,
+        "30": 858,
+        "60": 732
+      },
+      "probe_ms": 609,
+      "rel": "操作系统/30天自制操作系统.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "655464 现代操作系统  原书第4版[高清扫描版].pdf",
+      "size_mb": 184.57,
+      "pages": 626,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 631,
+      "rel": "操作系统/655464 现代操作系统  原书第4版[高清扫描版].pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "C和指针 (里科) (Z-Library).pdf",
+      "size_mb": 34.29,
+      "pages": 468,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 17,
+        "10": 17,
+        "30": 17,
+        "60": 17
+      },
+      "probe_ms": 621,
+      "rel": "操作系统/C和指针 (里科) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "C标准库(The Standard C Library) (P.J. Plauger) (Z-Library).pdf",
+      "size_mb": 53.88,
+      "pages": 481,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 624,
+      "rel": "操作系统/C标准库(The Standard C Library) (P.J. Plauger) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "C语言解惑：指针、数组、函数和多文件编程 (刘振安  刘燕君) (Z-Library).epub",
+      "size_kb": 5997,
+      "title": "C语言解惑：指针、数组、函数和多文件编程",
+      "spine": 188,
+      "h_tags": 38,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 81437,
+      "layer": "text",
+      "probe_ms": 31,
+      "rel": "操作系统/C语言解惑：指针、数组、函数和多文件编程 (刘振安  刘燕君) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "gdb 高级调试实战教程 张小方.pdf",
+      "size_mb": 4.76,
+      "pages": 86,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 1458,
+        "10": 132,
+        "30": 1000,
+        "60": 1771
+      },
+      "probe_ms": 620,
+      "rel": "操作系统/gdb 高级调试实战教程 张小方.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Linux就是这个范儿 PDF电子书下载 带书签目录 完整版.pdf",
+      "size_mb": 181.21,
+      "pages": 754,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 574,
+      "rel": "操作系统/Linux就是这个范儿 PDF电子书下载 带书签目录 完整版.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Linux环境编程：从应用到内核 (Linux-Unix技术丛书).pdf",
+      "size_mb": 18.21,
+      "pages": 758,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 448,
+        "10": 547,
+        "30": 371,
+        "60": 303
+      },
+      "probe_ms": 600,
+      "rel": "操作系统/Linux环境编程：从应用到内核 (Linux-Unix技术丛书).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Linux高性能服务器编程 - 游双.pdf",
+      "size_mb": 15.58,
+      "pages": 633,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 285,
+        "10": 22,
+        "30": 260,
+        "60": 535
+      },
+      "probe_ms": 611,
+      "rel": "操作系统/Linux高性能服务器编程 - 游双.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "操作系统真象还原.pdf",
+      "size_mb": 351.93,
+      "pages": 771,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 27,
+        "10": 4553,
+        "30": 1581,
+        "60": 1637
+      },
+      "probe_ms": 655,
+      "rel": "操作系统/操作系统真象还原.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入理解分布式系统 (唐伟志) (Z-Library).pdf",
+      "size_mb": 150.8,
+      "pages": 316,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 1005,
+        "10": 1922,
+        "30": 804,
+        "60": 1135
+      },
+      "probe_ms": 601,
+      "rel": "操作系统/深入理解分布式系统 (唐伟志) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入理解计算机系统_14082079.pdf",
+      "size_mb": 144.06,
+      "pages": 774,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 583,
+      "rel": "操作系统/深入理解计算机系统_14082079.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "高性能Linux服务器构建实战：系统安全、故障排查、自动化运维与集群架构 (高俊峰) (Z-Library).pdf",
+      "size_mb": 257.07,
+      "pages": 414,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 439,
+        "10": 283,
+        "30": 1176,
+        "60": 1668
+      },
+      "probe_ms": 600,
+      "rel": "操作系统/高性能Linux服务器构建实战：系统安全、故障排查、自动化运维与集群架构 (高俊峰) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "ClickHouse原理解析与应用实践(全方位解析ClickHouse，ClickHouse华人社区与大数据领域多位专家联袂推荐) (数据库技术丛书) (朱凯 [朱凯]) (Z-Library).epub",
+      "size_kb": 6858,
+      "title": "ClickHouse原理解析与应用实践(全方位解析ClickHouse，ClickHouse华人社区与大数据领域多位专家联袂推荐) (数据库技术丛书)",
+      "spine": 233,
+      "h_tags": 38,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 39475,
+      "layer": "text",
+      "probe_ms": 22,
+      "rel": "数据库/ClickHouse原理解析与应用实践(全方位解析ClickHouse，ClickHouse华人社区与大数据领域多位专家联袂推荐) (数据库技术丛书) (朱凯 [朱凯]) (Z-Library).epub"
+    },
+    {
+      "kind": "epub",
+      "file": "ClickHouse性能之巅 从架构设计解读性能之谜 (陈峰) (Z-Library).epub",
+      "size_kb": 1388,
+      "title": "ClickHouse性能之巅：从架构设计解读性能之谜",
+      "spine": 24,
+      "h_tags": 194,
+      "table_tags": 0,
+      "list_tags": 1,
+      "sample_chars": 122003,
+      "layer": "text",
+      "probe_ms": 21,
+      "rel": "数据库/ClickHouse性能之巅 从架构设计解读性能之谜 (陈峰) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "SQL编程思想：基于5种主流数据库代码实现 (董旭阳) (Z-Library).pdf",
+      "size_mb": 48.42,
+      "pages": 474,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 0,
+        "10": 180,
+        "30": 286,
+        "60": 137
+      },
+      "probe_ms": 640,
+      "rel": "数据库/SQL编程思想：基于5种主流数据库代码实现 (董旭阳) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "高可用MySQL（第2版） -- [ MEI ] Charles Bell . Mats Kindahl DENG ZHU 宁青等译 -- 2015 -- 电子工业出版社 -- 9787121266881 -- 0b74e578e17008c7b2f942af07314fb6 -- Anna’s Archive.pdf",
+      "size_mb": 332.21,
+      "pages": 703,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 353,
+        "10": 360,
+        "30": 783,
+        "60": 1324
+      },
+      "probe_ms": 587,
+      "rel": "数据库/高可用MySQL（第2版） -- [ MEI ] Charles Bell . Mats Kindahl DENG ZHU 宁青等译 -- 2015 -- 电子工业出版社 -- 9787121266881 -- 0b74e578e17008c7b2f942af07314fb6 -- Anna’s Archive.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "高性能MySQL(第3版) (施瓦茨 扎伊采夫 特卡琴科) (Z-Library).pdf",
+      "size_mb": 72.38,
+      "pages": 801,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 575,
+      "rel": "数据库/高性能MySQL(第3版) (施瓦茨 扎伊采夫 特卡琴科) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "大话数据结构【溢彩加强版】 (程杰) (Z-Library).pdf",
+      "size_mb": 157.02,
+      "pages": 389,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 1157,
+        "10": 1216,
+        "30": 82,
+        "60": 914
+      },
+      "probe_ms": 606,
+      "rel": "数据结构算法/大话数据结构【溢彩加强版】 (程杰) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "数据结构 C语言版 第2版 (严蔚敏) (Z-Library).pdf",
+      "size_mb": 38.58,
+      "pages": 274,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 1007,
+        "10": 972,
+        "30": 1180,
+        "60": 1107
+      },
+      "probe_ms": 644,
+      "rel": "数据结构算法/数据结构 C语言版 第2版 (严蔚敏) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "数据结构与算法分析 (Weiss, Mark Allen·韦斯,韦斯) (Z-Library).pdf",
+      "size_mb": 38.88,
+      "pages": 406,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 600,
+      "rel": "数据结构算法/数据结构与算法分析 (Weiss, Mark Allen·韦斯,韦斯) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "企业应用架构模式 (martin fowler) (Z-Library).pdf",
+      "size_mb": 36.45,
+      "pages": 376,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 636,
+      "rel": "架构/企业应用架构模式 (martin fowler) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "凤凰架构：构建可靠的大型分布式系统 (周志明) (Z-Library).pdf",
+      "size_mb": 36.81,
+      "pages": 799,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 337,
+        "10": 665,
+        "30": 705,
+        "60": 860
+      },
+      "probe_ms": 913,
+      "rel": "架构/凤凰架构：构建可靠的大型分布式系统 (周志明) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "大型网站技术架构核心原理与案例分析 (李智慧 [李智慧]) (Z-Library).epub",
+      "size_kb": 5024,
+      "title": "大型网站技术架构:核心原理与案例分析",
+      "spine": 32,
+      "h_tags": 264,
+      "table_tags": 0,
+      "list_tags": 21,
+      "sample_chars": 136959,
+      "layer": "text",
+      "probe_ms": 8,
+      "rel": "架构/大型网站技术架构核心原理与案例分析 (李智慧 [李智慧]) (Z-Library).epub"
+    },
+    {
+      "kind": "epub",
+      "file": "数据安全架构设计与实战 (郑云文) (Z-Library).epub",
+      "size_kb": 6810,
+      "title": "数据安全架构设计与实战",
+      "spine": 29,
+      "h_tags": 359,
+      "table_tags": 0,
+      "list_tags": 351,
+      "sample_chars": 283019,
+      "layer": "text",
+      "probe_ms": 35,
+      "rel": "架构/数据安全架构设计与实战 (郑云文) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "高可用可伸缩微服务架构：基于Dubbo、Spring Cloud和Service Mesh (Unknown) (Z-Library).pdf",
+      "size_mb": 11.21,
+      "pages": 530,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 1136,
+        "10": 848,
+        "30": 661,
+        "60": 964
+      },
+      "probe_ms": 662,
+      "rel": "架构/高可用可伸缩微服务架构：基于Dubbo、Spring Cloud和Service Mesh (Unknown) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "0.《百图解码支付系统设计与实现》专栏大纲_V20240225.pdf",
+      "size_mb": 0.39,
+      "pages": 4,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 647
+      },
+      "probe_ms": 234,
+      "rel": "百图解码支付系统设计与实现/0.《百图解码支付系统设计与实现》专栏大纲_V20240225.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "01.支付系统基础：支付相关必知术语一网打尽_V20240128.pdf",
+      "size_mb": 2.31,
+      "pages": 28,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 209,
+        "10": 645
+      },
+      "probe_ms": 367,
+      "rel": "百图解码支付系统设计与实现/01.支付系统基础：支付相关必知术语一网打尽_V20240128.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "02.跟着图走，学支付：在线支付系统设计的图解教程_V20240116.pdf",
+      "size_mb": 7.78,
+      "pages": 17,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 258,
+        "10": 407
+      },
+      "probe_ms": 401,
+      "rel": "百图解码支付系统设计与实现/02.跟着图走，学支付：在线支付系统设计的图解教程_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "03.图解收单平台：打造商户收款的高效之道_V20240121.pdf",
+      "size_mb": 7.78,
+      "pages": 19,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 321,
+        "10": 325
+      },
+      "probe_ms": 357,
+      "rel": "百图解码支付系统设计与实现/03.图解收单平台：打造商户收款的高效之道_V20240121.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "04.图解结算平台：准确高效给商户结款_V20240114.pdf",
+      "size_mb": 5.53,
+      "pages": 8,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 231
+      },
+      "probe_ms": 244,
+      "rel": "百图解码支付系统设计与实现/04.图解结算平台：准确高效给商户结款_V20240114.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "05. 图解拒付平台：如何应对用户的拒付_V20240121.pdf",
+      "size_mb": 3.97,
+      "pages": 8,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 115
+      },
+      "probe_ms": 237,
+      "rel": "百图解码支付系统设计与实现/05. 图解拒付平台：如何应对用户的拒付_V20240121.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "06.交易流水号的艺术：掌握支付系统的业务ID生成指南_V20240130.pdf",
+      "size_mb": 2.1,
+      "pages": 6,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 522
+      },
+      "probe_ms": 238,
+      "rel": "百图解码支付系统设计与实现/06.交易流水号的艺术：掌握支付系统的业务ID生成指南_V20240130.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "07.揭密支付安全：为什么你的交易无法被篡改_V20240202.pdf",
+      "size_mb": 2.19,
+      "pages": 9,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 721
+      },
+      "probe_ms": 255,
+      "rel": "百图解码支付系统设计与实现/07.揭密支付安全：为什么你的交易无法被篡改_V20240202.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "08.金融密语：揭秘支付系统的加解密艺术_V20240113.pdf",
+      "size_mb": 2.57,
+      "pages": 10,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 537,
+        "10": 2
+      },
+      "probe_ms": 346,
+      "rel": "百图解码支付系统设计与实现/08.金融密语：揭秘支付系统的加解密艺术_V20240113.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "09.避免重复扣款：分布式支付系统的幂等性原理与实践_V20240116.pdf",
+      "size_mb": 3.31,
+      "pages": 9,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 281
+      },
+      "probe_ms": 243,
+      "rel": "百图解码支付系统设计与实现/09.避免重复扣款：分布式支付系统的幂等性原理与实践_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "10.支付系统日志设计完全指南：构建高效监控和问题排查体系的关键基石_V20240104.pdf",
+      "size_mb": 2.64,
+      "pages": 6,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 667
+      },
+      "probe_ms": 248,
+      "rel": "百图解码支付系统设计与实现/10.支付系统日志设计完全指南：构建高效监控和问题排查体系的关键基石_V20240104.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "11.图解收银台：支付系统承上启下的关键应用_V20240124.pdf",
+      "size_mb": 5.2,
+      "pages": 11,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 116,
+        "10": 386
+      },
+      "probe_ms": 374,
+      "rel": "百图解码支付系统设计与实现/11.图解收银台：支付系统承上启下的关键应用_V20240124.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "12.图解支付引擎：资产流动的枢纽_V20240116.pdf",
+      "size_mb": 3.33,
+      "pages": 9,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 71
+      },
+      "probe_ms": 256,
+      "rel": "百图解码支付系统设计与实现/12.图解支付引擎：资产流动的枢纽_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "13.支付系统的心脏：简洁而精妙的状态机设计与核心代码实现_V20240121.pdf",
+      "size_mb": 3.48,
+      "pages": 18,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 395,
+        "10": 836
+      },
+      "probe_ms": 368,
+      "rel": "百图解码支付系统设计与实现/13.支付系统的心脏：简洁而精妙的状态机设计与核心代码实现_V20240121.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "14.精确掌控并发：固定时间窗口算法在分布式环境下并发流量控制的设计与实现_V20240116.pdf",
+      "size_mb": 2.97,
+      "pages": 10,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 586,
+        "10": 2
+      },
+      "probe_ms": 360,
+      "rel": "百图解码支付系统设计与实现/14.精确掌控并发：固定时间窗口算法在分布式环境下并发流量控制的设计与实现_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "15.精确掌控并发：滑动时间窗口算法在分布式环境下并发流量控制的设计与实现_V20240116.pdf",
+      "size_mb": 2.24,
+      "pages": 6,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 1088
+      },
+      "probe_ms": 245,
+      "rel": "百图解码支付系统设计与实现/15.精确掌控并发：滑动时间窗口算法在分布式环境下并发流量控制的设计与实现_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "16.精确掌控并发：漏桶算法在分布式环境下并发流量控制的设计与实现_V20240115.pdf",
+      "size_mb": 1.81,
+      "pages": 11,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 353,
+        "10": 550
+      },
+      "probe_ms": 387,
+      "rel": "百图解码支付系统设计与实现/16.精确掌控并发：漏桶算法在分布式环境下并发流量控制的设计与实现_V20240115.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "17.精确掌控并发：令牌桶算法在分布式环境下并发流量控制的设计与实现_V20240116.pdf",
+      "size_mb": 1.75,
+      "pages": 9,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 524
+      },
+      "probe_ms": 248,
+      "rel": "百图解码支付系统设计与实现/17.精确掌控并发：令牌桶算法在分布式环境下并发流量控制的设计与实现_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "18.削峰填谷与应用间解耦：分布式消息中间件在分布式环境下并发流量控制的应用_V20240119.pdf",
+      "size_mb": 2.41,
+      "pages": 9,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 413
+      },
+      "probe_ms": 245,
+      "rel": "百图解码支付系统设计与实现/18.削峰填谷与应用间解耦：分布式消息中间件在分布式环境下并发流量控制的应用_V20240119.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "19.流量控制与熔断利器：Sentinel介绍_V20240120.pdf",
+      "size_mb": 2.08,
+      "pages": 8,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 361
+      },
+      "probe_ms": 246,
+      "rel": "百图解码支付系统设计与实现/19.流量控制与熔断利器：Sentinel介绍_V20240120.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "20. 分布式环境下流控技术汇总_V20240122.pdf",
+      "size_mb": 3.72,
+      "pages": 6,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 217
+      },
+      "probe_ms": 245,
+      "rel": "百图解码支付系统设计与实现/20. 分布式环境下流控技术汇总_V20240122.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "21.图解支付渠道网关（一）：不只是对接渠道的接口_V20240120.pdf",
+      "size_mb": 7.34,
+      "pages": 20,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 251,
+        "10": 92
+      },
+      "probe_ms": 397,
+      "rel": "百图解码支付系统设计与实现/21.图解支付渠道网关（一）：不只是对接渠道的接口_V20240120.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "22.图解支付渠道网关（二）：模型、状态机与流程编排_V20240125.pdf",
+      "size_mb": 7.85,
+      "pages": 16,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 398,
+        "10": 23
+      },
+      "probe_ms": 418,
+      "rel": "百图解码支付系统设计与实现/22.图解支付渠道网关（二）：模型、状态机与流程编排_V20240125.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "23.图解支付报文网关：一种低代码报文网关的设计思路与核心代码实现_V20240201.pdf",
+      "size_mb": 3.3,
+      "pages": 11,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 753,
+        "10": 931
+      },
+      "probe_ms": 365,
+      "rel": "百图解码支付系统设计与实现/23.图解支付报文网关：一种低代码报文网关的设计思路与核心代码实现_V20240201.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "24.图解支付文件网关：文件交互的底座_V20240217.pdf",
+      "size_mb": 2.77,
+      "pages": 10,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 345,
+        "10": 2
+      },
+      "probe_ms": 358,
+      "rel": "百图解码支付系统设计与实现/24.图解支付文件网关：文件交互的底座_V20240217.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "27. 多线程在支付系统中的应用案例及常见误区_V20240218.pdf",
+      "size_mb": 2.47,
+      "pages": 8,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 581
+      },
+      "probe_ms": 281,
+      "rel": "百图解码支付系统设计与实现/27. 多线程在支付系统中的应用案例及常见误区_V20240218.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "28.一种行之有效的防错策略：在支付系统中实施防呆设计的实践_V20240128.pdf",
+      "size_mb": 1.97,
+      "pages": 6,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 53
+      },
+      "probe_ms": 236,
+      "rel": "百图解码支付系统设计与实现/28.一种行之有效的防错策略：在支付系统中实施防呆设计的实践_V20240128.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "29. 图解金融级密钥管理系统：构建支付系统的安全基石_V20240116.pdf",
+      "size_mb": 6.23,
+      "pages": 21,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 1097,
+        "10": 106
+      },
+      "probe_ms": 414,
+      "rel": "百图解码支付系统设计与实现/29. 图解金融级密钥管理系统：构建支付系统的安全基石_V20240116.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "30. Spring事务模板及afterCommit存在的坑_V20240225.pdf",
+      "size_mb": 2.42,
+      "pages": 10,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 339,
+        "10": 304
+      },
+      "probe_ms": 369,
+      "rel": "百图解码支付系统设计与实现/30. Spring事务模板及afterCommit存在的坑_V20240225.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "31. 一文搞懂支付安全_V20240504.pdf",
+      "size_mb": 11.11,
+      "pages": 41,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 442,
+        "10": 427,
+        "30": 859
+      },
+      "probe_ms": 508,
+      "rel": "百图解码支付系统设计与实现/31. 一文搞懂支付安全_V20240504.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "32. 开源发布：JAVA版低代码报文网关-通过简单配置快速对接银行渠道_V20250516.pdf",
+      "size_mb": 9.62,
+      "pages": 11,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 207,
+        "10": 533
+      },
+      "probe_ms": 414,
+      "rel": "百图解码支付系统设计与实现/32. 开源发布：JAVA版低代码报文网关-通过简单配置快速对接银行渠道_V20250516.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "33. 源码讲解：JAVA版低代码报文网关-通过简单配置快速对接银行渠道_V20250518.pdf",
+      "size_mb": 20.15,
+      "pages": 28,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 328,
+        "10": 81
+      },
+      "probe_ms": 397,
+      "rel": "百图解码支付系统设计与实现/33. 源码讲解：JAVA版低代码报文网关-通过简单配置快速对接银行渠道_V20250518.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "34. 资损防控：搞定交易系统中金额处理规范_V20240519.pdf",
+      "size_mb": 2.51,
+      "pages": 15,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 544,
+        "10": 1118
+      },
+      "probe_ms": 394,
+      "rel": "百图解码支付系统设计与实现/34. 资损防控：搞定交易系统中金额处理规范_V20240519.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "《图解支付系统设计与实现》V_20240525.pdf",
+      "size_mb": 111.28,
+      "pages": 293,
+      "encrypted": true,
+      "layer": "encrypted",
+      "sample_chars": {
+        "3": 1,
+        "10": 1,
+        "30": 2,
+        "60": 2
+      },
+      "probe_ms": 691,
+      "rel": "百图解码支付系统设计与实现/《图解支付系统设计与实现》V_20240525.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "1. WebRTC权威指南（第三版中文版）.pdf",
+      "size_mb": 86.22,
+      "pages": 260,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 610,
+      "rel": "网络/1. WebRTC权威指南（第三版中文版）.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "HTTPS权威指南：在服务器和Web应用上部署SSLTLS和PKI ([英] Ivan Ristić [[英] Ivan Ristić]) (Z-Library).pdf",
+      "size_mb": 11.61,
+      "pages": 686,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 364,
+        "10": 417,
+        "30": 785,
+        "60": 467
+      },
+      "probe_ms": 711,
+      "rel": "网络/HTTPS权威指南：在服务器和Web应用上部署SSLTLS和PKI ([英] Ivan Ristić [[英] Ivan Ristić]) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "UNIX网络编程 卷1：套接字联网API（第3版）.pdf",
+      "size_mb": 89.43,
+      "pages": 823,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 583,
+      "rel": "网络/UNIX网络编程 卷1：套接字联网API（第3版）.pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "Wireshark网络分析实战(第2版) ([印度]甘德拉·库马尔·纳纳(Nagendra Kumar Nainar) etc.) (Z-Library).epub",
+      "size_kb": 41385,
+      "title": "Wireshark网络分析实战(第2版)",
+      "spine": 28,
+      "h_tags": 696,
+      "table_tags": 34,
+      "list_tags": 452,
+      "sample_chars": 340233,
+      "layer": "text",
+      "probe_ms": 35,
+      "rel": "网络/Wireshark网络分析实战(第2版) ([印度]甘德拉·库马尔·纳纳(Nagendra Kumar Nainar) etc.) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "Wireshark网络分析就这么简单 (林沛满) (Z-Library).pdf",
+      "size_mb": 10.49,
+      "pages": 121,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 4,
+        "10": 759,
+        "30": 1071,
+        "60": 458
+      },
+      "probe_ms": 601,
+      "rel": "网络/Wireshark网络分析就这么简单 (林沛满) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "Wireshark网络分析的艺术 (林沛满) (Z-Library).pdf",
+      "size_mb": 28.8,
+      "pages": 214,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 663,
+      "rel": "网络/Wireshark网络分析的艺术 (林沛满) (Z-Library).pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "Wireshark网络分析的艺术（异步图书） (信息安全技术丛书) (林沛满 [林沛满]) (Z-Library).epub",
+      "size_kb": 19445,
+      "title": "Wireshark网络分析的艺术（异步图书） (信息安全技术丛书)",
+      "spine": 11,
+      "h_tags": 46,
+      "table_tags": 0,
+      "list_tags": 0,
+      "sample_chars": 89125,
+      "layer": "text",
+      "probe_ms": 22,
+      "rel": "网络/Wireshark网络分析的艺术（异步图书） (信息安全技术丛书) (林沛满 [林沛满]) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "图解TCPIP（第5版） (竹下隆史, 村山公保, 荒井透, 苅田幸雄) (Z-Library).pdf",
+      "size_mb": 32.2,
+      "pages": 329,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 34,
+        "10": 34,
+        "30": 34,
+        "60": 34
+      },
+      "probe_ms": 714,
+      "rel": "网络/图解TCPIP（第5版） (竹下隆史, 村山公保, 荒井透, 苅田幸雄) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入理解Linux网络技术内幕 ChristianBenvenuti 夏安等.pdf",
+      "size_mb": 67.84,
+      "pages": 1016,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 596,
+      "rel": "网络/深入理解Linux网络技术内幕 ChristianBenvenuti 夏安等.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入理解Linux网络： 修炼底层内功，掌握高性能原理 (张彦飞) (Z-Library).pdf",
+      "size_mb": 169.48,
+      "pages": 336,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 718,
+        "10": 650,
+        "30": 1090,
+        "60": 883
+      },
+      "probe_ms": 616,
+      "rel": "网络/深入理解Linux网络： 修炼底层内功，掌握高性能原理 (张彦飞) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "理解了实现再谈网络性能_202202更新.pdf",
+      "size_mb": 24.35,
+      "pages": 254,
+      "encrypted": false,
+      "layer": "mixed",
+      "sample_chars": {
+        "3": 911,
+        "10": 826,
+        "30": 768,
+        "60": 0
+      },
+      "probe_ms": 1160,
+      "rel": "网络/理解了实现再谈网络性能_202202更新.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "网络是怎样连接的 (户根勤) (Z-Library).pdf",
+      "size_mb": 26.21,
+      "pages": 423,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 735,
+        "10": 332,
+        "30": 709,
+        "60": 548
+      },
+      "probe_ms": 770,
+      "rel": "网络/网络是怎样连接的 (户根勤) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "计算机网络  自顶向下方法.原书第6版.pdf",
+      "size_mb": 118.83,
+      "pages": 565,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 610,
+      "rel": "网络/计算机网络  自顶向下方法.原书第6版.pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "计算机网络-自顶向下方法第七版.pdf",
+      "size_mb": 73.2,
+      "pages": 529,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 1967,
+        "10": 1332,
+        "30": 1510,
+        "60": 1791
+      },
+      "probe_ms": 1268,
+      "rel": "网络/计算机网络-自顶向下方法第七版.pdf"
+    },
+    {
+      "kind": "epub",
+      "file": "白帽子讲Web安全 (吴翰清) (Z-Library).epub",
+      "size_kb": 10745,
+      "title": "白帽子讲Web安全",
+      "spine": 8,
+      "h_tags": 0,
+      "table_tags": 0,
+      "list_tags": 32,
+      "sample_chars": 572328,
+      "layer": "text",
+      "probe_ms": 54,
+      "rel": "网络安全/白帽子讲Web安全 (吴翰清) (Z-Library).epub"
+    },
+    {
+      "kind": "pdf",
+      "file": "大话设计模式 (程杰) (Z-Library).pdf",
+      "size_mb": 69.55,
+      "pages": 386,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 581,
+      "rel": "设计模式/大话设计模式 (程杰) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "深入设计模式 (亚历山大 · 什韦茨) (Z-Library).pdf",
+      "size_mb": 47.49,
+      "pages": 385,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 387,
+        "10": 547,
+        "30": 533,
+        "60": 615
+      },
+      "probe_ms": 573,
+      "rel": "设计模式/深入设计模式 (亚历山大 · 什韦茨) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "设计模式之美 (王争) (Z-Library).pdf",
+      "size_mb": 13.25,
+      "pages": 75,
+      "encrypted": false,
+      "layer": "text",
+      "sample_chars": {
+        "3": 1260,
+        "10": 1526,
+        "30": 1376,
+        "60": 1192
+      },
+      "probe_ms": 917,
+      "rel": "设计模式/设计模式之美 (王争) (Z-Library).pdf"
+    },
+    {
+      "kind": "pdf",
+      "file": "汇编语言（第4版） (王爽) (Z-Library).pdf",
+      "size_mb": 88.28,
+      "pages": 348,
+      "encrypted": false,
+      "layer": "scanned",
+      "sample_chars": {
+        "3": 0,
+        "10": 0,
+        "30": 0,
+        "60": 0
+      },
+      "probe_ms": 601,
+      "rel": "汇编/8086/汇编语言（第4版） (王爽) (Z-Library).pdf"
+    }
+  ]
+}

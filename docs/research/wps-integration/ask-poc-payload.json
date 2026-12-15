@@ -1,0 +1,18 @@
+{
+  "question": "请用一句话解释这段话在说什么",
+  "sessionId": "",
+  "context": {
+    "text": "段落 A：上下文感知需要稳定的选区读取。",
+    "quoteTexts": ["段落 A：上下文感知需要稳定的选区读取。"],
+    "paragraph": "",
+    "pageContext": "",
+    "url": "wps://document/poc-mixed-probe",
+    "pageMd": "Absorb WPS PoC 测试文档\n\n第一章 普通正文\n\n这是普通中文段落。This is an English sentence with 混合内容。特殊字符：①②③\n\n1.1 多段落与跨选区\n\n段落 A：上下文感知需要稳定的选区读取。\n\n段落 B：跨段落选区应保留换行信息。\n\n1.2 表格\n\n列1\n\n列2\n\n苹果\n\n香蕉",
+    "contentStatus": "full"
+  },
+  "page": {
+    "url": "wps://document/poc-mixed-probe",
+    "title": "01-mixed-probe.docx",
+    "documentId": ""
+  }
+}
