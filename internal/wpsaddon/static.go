@@ -137,7 +137,9 @@ func ResolveRoot() (string, bool) {
 	for i := 0; i < 8; i++ {
 		candidates = append(candidates,
 			filepath.Join(dir, "integrations", "wps", "wps-addon-build"),
+			filepath.Join(dir, "integrations", "wps", "dist"),
 			filepath.Join(dir, "integrations", "wps-poc", "wps-addon-build"),
+			filepath.Join(dir, "integrations", "wps-poc", "dist"),
 			filepath.Join(dir, "wps", "wps-addon-build"),
 			filepath.Join(dir, "wps-poc", "wps-addon-build"),
 		)

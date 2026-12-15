@@ -15,7 +15,10 @@
 ```bash
 cd integrations/wps
 npm install
-npm run build          # 产出 wps-addon-build/
+npm run build          # vite → dist/
+# 仓库根目录：同步 dist → wps-addon-build，并复制到 build/bin/wps-addon
+# （勿在 integrations/wps 下直接 make）
+make -C ../.. pack-wps
 npm run debug          # 或 wpsjs debug
 ```
 
