@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<JsPlugin>
+  <ApiVersion>1.0.0</ApiVersion>
+  <Name>AbsorbWps</Name>
+  <Description>Absorb for WPS：选区/全文读取、任务窗格、本机桥问答</Description>
+</JsPlugin>

@@ -1,8 +1,8 @@
-# Absorb × WPS Writer PoC
+# Absorb × WPS Writer PoC（预研冻结）
+
+> **产品主线已迁至 [`integrations/wps/`](../wps/)。** 本目录保留预研探针、测试文档与历史联调脚本；新功能优先落正式包。
 
 独立预研工程，验证 WPS 加载项能否可靠获取文档上下文并接入 Absorb 本机桥。
-
-**不修改** Absorb 核心业务代码。
 
 ## 环境
 

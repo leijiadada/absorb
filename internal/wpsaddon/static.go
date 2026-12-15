@@ -132,11 +132,13 @@ func ResolveRoot() (string, bool) {
 		filepath.Join(exeDir, "wps-addon"),
 		filepath.Join(exeDir, "wps-addon-build"),
 	}
-	// 从 exe 目录向上找仓库内 PoC 构建产物（开发机常见）。
+	// 从 exe 目录向上找仓库内产品包 / PoC 构建产物（开发机常见）。
 	dir := exeDir
 	for i := 0; i < 8; i++ {
 		candidates = append(candidates,
+			filepath.Join(dir, "integrations", "wps", "wps-addon-build"),
 			filepath.Join(dir, "integrations", "wps-poc", "wps-addon-build"),
+			filepath.Join(dir, "wps", "wps-addon-build"),
 			filepath.Join(dir, "wps-poc", "wps-addon-build"),
 		)
 		parent := filepath.Dir(dir)

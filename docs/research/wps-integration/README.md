@@ -36,12 +36,15 @@
 | [context-contract-proposal.md](./context-contract-proposal.md) | 上下文契约与 Absorb 映射 |
 | [implementation-roadmap.md](./implementation-roadmap.md) | MVP 边界与 PR 拆分 |
 
-## PoC 工程
+## 工程目录
 
-独立目录：[`integrations/wps-poc/`](../../../integrations/wps-poc/)
+| 目录 | 角色 |
+|---|---|
+| [`integrations/wps/`](../../../integrations/wps/) | **产品主线**（MVP 骨架） |
+| [`integrations/wps-poc/`](../../../integrations/wps-poc/) | 预研冻结 / 探针与历史联调 |
 
 ```bash
-cd integrations/wps-poc
+cd integrations/wps
 npm install
 npm run debug
 ```

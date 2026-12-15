@@ -24,7 +24,7 @@
 
 | 模块 | 改动 | 优先级 |
 |---|---|---|
-| `integrations/wps-addon/` | 由 PoC 产品化（Adapter） | P0 |
+| `integrations/wps/` | 由 PoC 产品化（Adapter）；骨架已建 | P0 |
 | `extension/sidepanel` | 抽离「无 chrome 依赖」的 UI/net 核，供 Task Pane 复用 | P1 |
 | `internal/kind.DocType` | 增加 `wps`/`docx` 并调整 prompt 来源文案 | P1 |
 | `internal/document` | docx prepare/提取（当前 **仅 PDF** `localfile.go`）；不做则 WPS 持续 `pageMd` | P2 |

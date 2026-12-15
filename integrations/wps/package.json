@@ -1,0 +1,19 @@
+{
+	"name": "absorb-wps",
+	"addonType": "wps",
+	"version": "0.1.0",
+	"description": "Absorb × WPS Writer 加载项（MVP）",
+	"private": true,
+	"scripts": {
+		"dev": "vite --port 3890",
+		"build": "vite build",
+		"debug": "wpsjs debug",
+		"publish": "wpsjs publish",
+		"unpublish": "wpsjs unpublish"
+	},
+	"devDependencies": {
+		"vite": "^5.3.1",
+		"wps-jsapi-declare": "^2.2.0",
+		"wpsjs": "^2.2.3"
+	}
+}

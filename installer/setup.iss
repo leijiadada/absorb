@@ -37,6 +37,8 @@ Name: "chinese"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
 Source: "..\build\bin\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; WPS 加载项静态资源（方案 B：桌面托管 exe 旁 wps-addon/；缺产物时跳过）
+Source: "..\build\bin\wps-addon\*"; DestDir: "{app}\wps-addon"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; 捆绑 poppler（runtime/poppler：pdftotext + 依赖 DLL + share/poppler 数据），
 ; 供本地 file:// PDF 提取（extract.pdftotextBin 探测 {app}\runtime\poppler）
 Source: "..\runtime\poppler\*"; DestDir: "{app}\runtime\poppler"; Flags: ignoreversion recursesubdirs
