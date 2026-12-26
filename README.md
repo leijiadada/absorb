@@ -70,25 +70,23 @@ PDF documents work the same way: once the document card extracts the text, you c
   <img src="assets/screenshot-pdf.png" width="880" alt="PDF document card: read the text, then ask about the whole document" />
 </p>
 
-### 2. Absorb: keep what you truly understood
+### 2. Absorb: background distillation, merge before create
 
-Not every conversation during a read is worth keeping. Quick lookups, one-off fixes, and passing summaries don't belong in your knowledge base.
+Not every reading turn belongs in a knowledge base. Lookups, one-off fixes, and shallow summaries are filtered out by a signal gate.
 
-When you actually work through a concept or state a view of your own, Absorb quietly distills it into a knowledge record after you're done reading. If the same topic comes up later in another article, the new insight folds into the existing record instead of creating duplicates:
+Absorb persists per-scope dual cursors (`evaluated_seq` / `absorbed_seq`) and triggers background distillation once a page goes idle. Raw events are stripped of injected context blocks to prevent echo loops, then evaluated against the current OKF index. When a discussion unpacks a core mechanism, boundary, or personal stance, Absorb prefers a two-pass lossless merge into an existing topic (appending new source records while preserving prior user views) and only creates a new entry when no matching topic exists:
 
-- **Source evidence**: the link and the passages you selected.
-- **AI distillation**: the core mechanism, takeaways, and boundaries.
-- **My understanding**: only the judgments and thoughts you actually expressed — left blank when you didn't state one.
+- **Source evidence**: source URLs and selected passages, stored as immutable references.
+- **AI distillation**: core mechanisms, takeaways, and applicability boundaries.
+- **My understanding**: strict attribution — records only judgments or analogies explicitly expressed by the user, left empty otherwise.
 
 The source provides the evidence, AI helps organize, and your own thinking is the part that truly belongs to you.
 
-### 3. Relate: let past understanding resurface
+### 3. Relate: on-demand recall via an OKF index
 
-When you read related content again, Absorb can connect what you've accumulated before to what you're reading now.
+Personal knowledge retrieval follows an **OKF (Open Knowledge Framework)** index design: active entries are rendered as a stably ordered one-line index (`ID + title + core gist`) to maximize server-side Prompt Prefix Caching, avoiding chunk fragmentation and cross-domain lexical collisions (e.g., `Go context` vs. `LLM Long Context`).
 
-You don't have to rely on memory alone, nor search your notes from scratch every time.
-
-What you read, and what you concluded back then, can re-enter the current reading.
+Before generating an answer, a lightweight routing pass selects substantively relevant IDs from the index and loads their full content and source quotes into `<prior_knowledge>` (automatically falling back to lexical retrieval if routing fails). Past understanding re-enters the current reading without manual search.
 
 ### 4. Update: let understanding evolve with new information
 
@@ -125,9 +123,9 @@ Absorb doesn't aim to replace your browser, note app, or chat AI — it wants to
 | **One reading, one conversation** | Keep following up on the whole piece; AI asks back when a reference is ambiguous | Available |
 | **When it's hard to see, let it draw** | Flowcharts, charts, visual explanations — screenshots work too | Available |
 | **Illustrations on the page, understood too** | Page images relevant to the question are attached to the request automatically — no manual screenshots needed | Available |
-| **Turn reading into owning** | Worthwhile understanding is distilled and merged by topic in the background; source is evidence, AI is distillation, **you are the judgment** | Available |
+| **Turn reading into owning** | Per-scope dual-cursor idle sweep with a signal gate and two-pass lossless merge; source is evidence, AI is distillation, **you are the judgment** | Available |
 | **Read PDF documents** | Once the PDF text is extracted, ask and follow up on the whole document | Available |
-| **Past understanding returns when it matters** | Relevant past understanding is recalled automatically on each question; compare old and new in one click | Available |
+| **Past understanding returns when it matters** | On-demand semantic recall over a Prefix-Cached OKF index (with lexical fallback) and one-click view comparison | Available |
 | **Your knowledge doesn't belong to one model** | Nine model providers, switchable; keys and knowledge records stay on your machine, reading content is processed by the model provider you choose | Available |
 | **It remembers where you've read** | Long-term memory, switchable at any time | Available |
 
@@ -136,10 +134,9 @@ Absorb doesn't aim to replace your browser, note app, or chat AI — it wants to
 | Milestone | What it covers | Status |
 |---|---|---|
 | **M1 · Reading you can trust** | Ask on a selection, talk to the whole page, keep following up — answers carry the selected sentence and the page's full text | Shipped |
-| **M2 · Keeping the understanding** | Background distillation of worthwhile reading insights, merged by topic with source evidence, AI distillation, and your own words | Shipped |
-| **M3 · Letting old understanding return** | Relevant past understanding resurfaces automatically as a "Related to your past understanding" card, with one-click comparison | Shipped |
+| **M2 · Keeping the understanding** | Background auto-absorb: per-scope dual cursors, signal gate, OKF-guided merge-first distillation, and lossless two-pass merge | Shipped |
+| **M3 · Letting old understanding return** | OKF index routing with lexical fallback, session-deduplicated association cards, and `compareItemId`-pinned comparison | Shipped |
 | **M4 · Evolving judgment** | Comparing old and new views, conflict hints, tracking how understanding changes | Planned |
-| **M5 · Personal AI** | Trustworthy personal context assisting proposal writing and design reviews | Long-term |
 
 A vision can be far; a promise has to be true.
 
@@ -156,7 +153,7 @@ A vision can be far; a promise has to be true.
 
 ## For developers
 
-Extension (Manifest V3) + desktop app (Wails / Go / Vue 3). Data lives in local SQLite, extension and desktop app talk over Native Messaging, and models go through OpenAI-compatible endpoints.
+Extension (Manifest V3) + desktop app (Wails / Go / Vue 3). Data lives in local SQLite (FTS5 + vector document indexes, OKF personal knowledge store, and auto-absorb telemetry logs). Extension and desktop communicate over Native Messaging and an authenticated local HTTP bridge, with OpenAI-compatible model endpoints.
 
 ```bash
 make run        # Build and launch the desktop app
