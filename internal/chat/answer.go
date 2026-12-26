@@ -25,6 +25,7 @@ import (
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/store"
+	"absorb-agent/internal/store/storage"
 )
 
 // answerInput 回答请求里的一条答案：questionId 对齐 pending 编号（q1..qn）。
@@ -115,6 +116,11 @@ func AnswerHandler(r runner.Runner, sessionSvc *store.SessionService, app, user 
 		}
 		docScope := resolveDocScopeByURL(ctx, sessionSvc, app, user, scopeURL)
 		runCtx := injectToolState(ctx, sessionSvc, app, user, body.SessionID, filterKey, pageText, docScope)
+		runCtx = storage.WithTurnMeta(runCtx, storage.TurnMeta{
+			Question: formatReadableAnswers(answers),
+			PageURL:  strings.TrimSpace(scopeURL),
+			Kind:     "ask_user_answer",
+		})
 
 		update := askuser.BuildAnswerUpdate(body.TicketID, answers)
 		eventChan, err := r.Run(runCtx, user, body.SessionID, model.NewUserMessage(update),
@@ -178,4 +184,24 @@ func buildAnswers(pending *askuser.PendingOutput, in []answerInput) ([]askuser.A
 		answers = append(answers, askuser.Answer{QuestionID: q.ID, Question: q.Question, Answer: ans})
 	}
 	return answers, nil
+}
+
+// formatReadableAnswers 将 ask_user 结构化回答拼为可读文本，存入 TurnMeta 供自动沉淀直接消费。
+func formatReadableAnswers(answers []askuser.Answer) string {
+	segs := make([]string, 0, len(answers))
+	for _, a := range answers {
+		ans := strings.TrimSpace(a.Answer)
+		if ans == "" {
+			continue
+		}
+		if q := strings.TrimSpace(a.Question); q != "" {
+			segs = append(segs, q+"："+ans)
+		} else {
+			segs = append(segs, ans)
+		}
+	}
+	if len(segs) == 0 {
+		return ""
+	}
+	return "用户回答：" + strings.Join(segs, "；")
 }

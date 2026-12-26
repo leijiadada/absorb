@@ -153,3 +153,59 @@ func TestAutoAbsorbStorageFlow(t *testing.T) {
 		t.Fatalf("auto_absorb_logs count=%d err=%v, want 1", logCount, err)
 	}
 }
+
+func TestAppendEventAttachesTurnMetaOnlyOnUserEvent(t *testing.T) {
+	st, _ := openStore(t, "turn_meta.db")
+	ctx := context.Background()
+	app, user := "absorb", "u1"
+	key := session.Key{AppName: app, UserID: user, SessionID: "s1"}
+
+	sess, err := st.CreateSession(ctx, key, nil)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	scope := storage.ScopeID("https://example.com/bf")
+	wantMeta := storage.TurnMeta{
+		Question:  "文章提了两个问题：一是假阳性，二是不能删除，为什么？",
+		Quotes:    []string{"Bloom filter uses k hash functions."},
+		PageTitle: "Bloom Filters",
+		PageURL:   "https://example.com/bf",
+	}
+	metaCtx := storage.WithTurnMeta(ctx, wantMeta)
+
+	userEvt := &event.Event{
+		Version:   event.CurrentVersion,
+		FilterKey: scope,
+		Response:  &model.Response{Choices: []model.Choice{{Message: model.Message{Role: model.RoleUser, Content: "<future_tag>injected</future_tag>\n问题：..."}}}},
+	}
+	asstEvt := &event.Event{
+		Version:   event.CurrentVersion,
+		FilterKey: scope,
+		Response:  &model.Response{Choices: []model.Choice{{Message: model.Message{Role: model.RoleAssistant, Content: "因为位数组共享。"}}}},
+	}
+	if err := st.AppendEvent(metaCtx, sess, userEvt); err != nil {
+		t.Fatalf("AppendEvent user: %v", err)
+	}
+	if err := st.AppendEvent(metaCtx, sess, asstEvt); err != nil {
+		t.Fatalf("AppendEvent asst: %v", err)
+	}
+	// 不得原地污染调用方 evt
+	if len(userEvt.Extensions) != 0 {
+		t.Fatalf("caller userEvt.Extensions mutated: %+v", userEvt.Extensions)
+	}
+
+	rows, err := st.ListScopeRawEventsAfter(ctx, key, scope, 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("ListScopeRawEventsAfter: len=%d err=%v", len(rows), err)
+	}
+	gotMeta, ok := storage.ReadEventTurnMeta(&rows[0].Event)
+	if !ok {
+		t.Fatalf("expected TurnMeta on persisted user event")
+	}
+	if gotMeta.Question != wantMeta.Question || len(gotMeta.Quotes) != 1 || gotMeta.Quotes[0] != wantMeta.Quotes[0] || gotMeta.PageTitle != wantMeta.PageTitle {
+		t.Fatalf("unexpected TurnMeta round-trip: %+v", gotMeta)
+	}
+	if _, ok := storage.ReadEventTurnMeta(&rows[1].Event); ok {
+		t.Fatalf("assistant event must not receive TurnMeta")
+	}
+}

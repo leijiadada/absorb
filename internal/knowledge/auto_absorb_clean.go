@@ -230,8 +230,19 @@ func extractCleanRounds(rows []storage.RawEventRow) []cleanRound {
 		case msg.Role == model.RoleAssistant && !ev.IsPartial && len(msg.ToolCalls) == 0 && strings.TrimSpace(msg.Content) != "":
 			if curUser != nil {
 				if !hasAskUserToolCall(between) {
-					rawU := extractRawUserText(curUser.Event.Response.Choices[0].Message)
-					q, quotes, fbTitle := cleanUserMessage(rawU)
+					var q string
+					var quotes []string
+					var fbTitle string
+					// 优先读取显式结构化契约 evt.Extensions["absorb.turn_meta"]（免正则、免疫 Prompt 改版）；
+					// 仅历史旧事件无 TurnMeta 时降级回退到 Prompt 文本清洗。
+					if meta, ok := storage.ReadEventTurnMeta(&curUser.Event); ok {
+						q = clipRunes(meta.Question, autoAbsorbMaxQuestionRunes)
+						quotes = meta.Quotes
+						fbTitle = meta.PageTitle
+					} else {
+						rawU := extractRawUserText(curUser.Event.Response.Choices[0].Message)
+						q, quotes, fbTitle = cleanUserMessage(rawU)
+					}
 					ans := cleanAssistantMessage(msg.Content, autoAbsorbMaxAnswerRunes)
 					if q != "" && ans != "" {
 						rounds = append(rounds, cleanRound{

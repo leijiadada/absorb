@@ -445,9 +445,15 @@ func (ss *sqliteStore) AppendEvent(
 		sess.AppName, sess.UserID, sess.ID).Scan(&maxSeq)
 	nextSeq := maxSeq.Int64 + 1
 
-	// 落库副本上对图片 part 降级为缩略图（shallowDowngradeEvent），不得原地改写 evt：
+	// 落库副本上做图片缩略图降级与 TurnMeta 附着，不得原地改写 evt：
 	// UpdateUserSession 已把 parts 引用写入内存 sess，当轮模型请求须保留原图。
-	evtJSON, err := json.Marshal(shallowDowngradeEvent(evt))
+	persistEvt := shallowDowngradeEvent(evt)
+	if isUserEvent(persistEvt) {
+		if meta, ok := storage.TurnMetaFromContext(ctx); ok {
+			persistEvt = storage.AttachTurnMeta(persistEvt, meta)
+		}
+	}
+	evtJSON, err := json.Marshal(persistEvt)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}

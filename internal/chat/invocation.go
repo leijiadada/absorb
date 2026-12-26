@@ -30,6 +30,7 @@ import (
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store"
+	"absorb-agent/internal/store/storage"
 	"absorb-agent/pkg/document/extract"
 )
 
@@ -206,6 +207,12 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 	msg := buildMultimodalMessage(prompt, in.Images)
 
 	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, docScope)
+	runCtx = storage.WithTurnMeta(runCtx, storage.TurnMeta{
+		Question:  strings.TrimSpace(askCtx.Question),
+		Quotes:    collectTurnQuotes(askCtx),
+		PageTitle: strings.TrimSpace(askCtx.PageTitle),
+		PageURL:   strings.TrimSpace(scopeURL),
+	})
 
 	requestID := uuid.NewString()
 	runOpts := newRunOpts(requestID,
@@ -229,6 +236,22 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		RunOpts:         runOpts,
 		KnowledgeResult: knowledgeResult,
 	}, nil
+}
+
+// collectTurnQuotes 提取本轮用户真实划选的原文片段（去空），供 TurnMeta 持久化给下游复用。
+func collectTurnQuotes(c AskContext) []string {
+	var out []string
+	for _, q := range c.QuoteTexts {
+		if s := strings.TrimSpace(q); s != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		if s := strings.TrimSpace(c.SelectedText); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // buildInitialAskContext 归并划词上下文与当前浏览页元信息，并纠正内置查看器扩展页 URL。

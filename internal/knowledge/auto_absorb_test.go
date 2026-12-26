@@ -102,6 +102,56 @@ func TestAutoAbsorbCleanAndExtractRounds(t *testing.T) {
 	}
 }
 
+func TestAutoAbsorbTurnMetaDecouplesFromPromptTemplate(t *testing.T) {
+	baseTime := time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC)
+	meta := storage.TurnMeta{
+		Question:  "文章提了两个问题：一是假阳性，二是不能删除，为什么不能删除？",
+		Quotes:    []string{"Bloom filter uses k hash functions and an m-bit array."},
+		PageTitle: "Stream Processing and Probabilistic Methods",
+		PageURL:   "https://example.com/bf",
+	}
+	// 故意在 Prompt 里放入未知 XML 标签 + 不再使用“问题：”前缀，验证 TurnMeta 完全免疫模板变化
+	userEvt := storage.AttachTurnMeta(&event.Event{
+		Timestamp: baseTime,
+		Response: &model.Response{Choices: []model.Choice{{Message: model.Message{
+			Role:    model.RoleUser,
+			Content: "<future_unknown_block>secret prompt text</future_unknown_block>\nQuestion: something else",
+		}}}},
+	}, meta)
+
+	rows := []storage.RawEventRow{
+		{Seq: 1, Event: *userEvt},
+		{Seq: 2, Event: event.Event{
+			Timestamp: baseTime.Add(2 * time.Second),
+			Response: &model.Response{Choices: []model.Choice{{Message: model.Message{
+				Role:    model.RoleAssistant,
+				Content: "因为多个元素共用同一个 bit 位，清零会影响其他元素，产生假阴性。",
+			}}}},
+		}},
+	}
+
+	rounds := extractCleanRounds(rows)
+	if len(rounds) != 1 {
+		t.Fatalf("expected 1 round, got %d", len(rounds))
+	}
+	if rounds[0].Question != meta.Question {
+		t.Fatalf("question truncated or altered: got=%q want=%q", rounds[0].Question, meta.Question)
+	}
+	if len(rounds[0].Quotes) != 1 || rounds[0].Quotes[0] != meta.Quotes[0] {
+		t.Fatalf("unexpected quotes: %+v", rounds[0].Quotes)
+	}
+	if rounds[0].FallbackTitle != meta.PageTitle {
+		t.Fatalf("unexpected title: %q", rounds[0].FallbackTitle)
+	}
+	prompt, _ := buildAutoAbsorbPrompt("", "", meta.PageURL, rounds)
+	if strings.Contains(prompt, "secret prompt text") || strings.Contains(prompt, "future_unknown_block") {
+		t.Fatalf("prompt leaked injected block despite TurnMeta:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, meta.Question) {
+		t.Fatalf("prompt missing intact question:\n%s", prompt)
+	}
+}
+
 func TestSelectActiveClusterGapAndLimit(t *testing.T) {
 	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	rounds := []cleanRound{
