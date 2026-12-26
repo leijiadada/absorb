@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"runtime"
 
 	"absorb-agent/internal/kind"
 
@@ -19,6 +20,10 @@ import (
 // showMain / quitApp 由调用方注入：恢复主窗口走 ShowMainWindow（同步清理
 // TOOLWINDOW 样式使任务栏按钮回归），退出经 QuitApp 置位放行标志后真正退出。
 func RunTray(appIconPNG []byte, showMain func(), quitApp func()) {
+	// 托盘窗口在调用线程上创建，点击回调只投递到该线程的消息队列；
+	// 不锁定线程时该 goroutine 在消息循环阻塞期间会迁移到其他线程，
+	// GetMessage 收不到托盘窗口的回调消息，点击即无反应
+	runtime.LockOSThread()
 	systray.Run(func() { onTrayReady(appIconPNG, showMain, quitApp) }, nil)
 }
 

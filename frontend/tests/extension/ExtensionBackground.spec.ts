@@ -49,9 +49,12 @@ function flushMicrotasks() {
   return new Promise((r) => setTimeout(r, 0))
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules()
   vi.unstubAllGlobals()
+  const { setHost } = await import('../../../extension/sidepanel/js/host/index.js')
+  const { createExtensionHost } = await import('../../../extension/sidepanel/js/host/extension-host.js')
+  setHost(createExtensionHost())
 })
 
 describe('Native probe 应答', () => {
@@ -92,8 +95,8 @@ describe('get-port 应答过滤', () => {
 
     tempListener({ type: 'bridge', port: 8901 })
     await flushMicrotasks()
-    // 响应含 hostStatus（未安装引导判定源）：stub 的 connectNative 成功 → installed
-    expect(respond).toHaveBeenCalledWith({ port: 8901, hostStatus: 'installed' })
+    // 响应含 hostStatus（未安装引导判定源）与 token（桥鉴权字段）：stub 的 connectNative 成功 → installed
+    expect(respond).toHaveBeenCalledWith({ port: 8901, token: '', hostStatus: 'installed' })
     expect(port.postMessage).toHaveBeenCalledWith({ type: 'get-port' })
   })
 

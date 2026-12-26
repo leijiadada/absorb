@@ -5,7 +5,7 @@
 // 用户衍生的内容一律 textContent/value 赋值注入，不走模板插值。
 
 import { t } from './i18n.js';
-import { fetchKnowledgeDraft, saveKnowledge } from './net.js';
+import { fetchKnowledgeDraft, saveKnowledge } from './extension-api.js';
 import { els, showToast } from './render.js';
 
 // 单开互斥：同一时刻至多一个面板展开（打开新面板先收起旧面板）。

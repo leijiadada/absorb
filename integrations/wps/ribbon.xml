@@ -6,8 +6,7 @@
                     <button id="btnOpenAbsorb" label="打开 Absorb" onAction="OnAction" getImage="GetImage" visible="true" size="large"/>
                     <button id="btnExplainSelection" label="解释选区" onAction="OnAction" getImage="GetImage" visible="true" size="large"/>
                     <button id="btnUnderstandDoc" label="理解全文" onAction="OnAction" getImage="GetImage" visible="true" size="large"/>
-                    <button id="btnToggleSelectionWatch" getLabel="OnGetLabel" onAction="OnAction" getImage="GetImage" visible="true" size="normal"/>
-                    <button id="btnRunReadProbe" label="读取探针" onAction="OnAction" getImage="GetImage" visible="true" size="normal"/>
+                    <button id="btnToggleSelectionWatch" getLabel="OnGetLabel" onAction="OnAction" getImage="GetImage" getVisible="OnGetVisible" size="normal"/>
                 </group>
             </tab>
         </tabs>

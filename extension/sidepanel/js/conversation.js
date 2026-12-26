@@ -5,24 +5,154 @@ import {
   currentSession, newSession, consumePendingQuotes, composerAssets, clearComposerAssets,
   hasVisionModel, markImageUnsupported
 } from './state.js';
-import { callAgent, callAgentAnswer, cancelRun, classifyNetError } from './net.js';
-import { uploadMirror } from './sync.js';
-import { keepContextFrom, attachKnowledgeEntry, attachAssociations } from './knowledge.js';
+import { callAgent, callAgentAnswer, cancelRun, classifyNetError, requestCancel } from './net.js';
 import { t } from './i18n.js';
+import { getHost } from './host/index.js';
+import { getAppExtras } from './extras.js';
+import { evaluateSessionForDocument } from './session-owner.js';
 import {
   els, buildMsgNode, renderMarkdown, renderAssistantContent, decorateMermaid, renderComposerChips, appendNewQuoteChip, chipText, updatePlaceholder,
   renderMessages, renderHistoryList, serializeComposer, syncDraft,
   scrollToBottom, isNearBottom, updateAskBtn, showToast, hideToast
 } from './render.js';
-import { renderAttachments, setImageGate } from './image.js';
-import { selectPageImages, downloadPageImages } from './page-images.js';
-import { isPdfUrl, readyDocumentId } from './doccard.js';
-import { notifyAsked } from './webchips.js';
-import { captureActivePage, refreshPageSnapshot } from './page-context.js';
 
-// 当前流式的 AbortController(模块级,stopStreaming 与 streamAssistantReply 共享)
-// null 表示无流式在跑;主动停止时 abort,后端框架 ctx 取消自动停止生成
-let _currentAbort = null;
+
+
+
+
+
+let _submitLockOwner = null;
+let _submitSeq = 0;
+let _activeRequest = null;
+let _requestSeq = 0;
+const _cancelPendingSessions = new Map();
+const CANCEL_SESSION_WAIT_MS = 1500;
+
+function beginSubmission() {
+  if (_submitLockOwner !== null || getStreaming()) return null;
+  const token = ++_submitSeq;
+  _submitLockOwner = token;
+  return token;
+}
+
+function endSubmission(token) {
+  if (token === undefined || _submitLockOwner !== token) return;
+  _submitLockOwner = null;
+}
+
+export function isSubmitting() {
+  return _submitLockOwner !== null || getStreaming();
+}
+
+export function isSessionCancelPending(sessionId) {
+  return !!sessionId && _cancelPendingSessions.has(sessionId);
+}
+
+async function readDocumentIdentity(host) {
+  try {
+    if (host && host.document && typeof host.document.getIdentity === 'function') {
+      return await host.document.getIdentity();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function uploadMirrorIfEnabled(s) {
+  if (!getHost().capabilities.historySync) return;
+  const extras = getAppExtras();
+  if (typeof extras.uploadMirror === 'function') extras.uploadMirror(s);
+}
+
+function pickSessionForIdentity(identity) {
+  const current = currentSession();
+  const verdict = evaluateSessionForDocument(current, identity);
+  const blockedByCancel = !!(current && verdict.reuse && current.sessionId
+    && _cancelPendingSessions.has(current.sessionId));
+  if (current && verdict.reuse && !blockedByCancel) {
+    if (verdict.binding) current.documentBinding = verdict.binding;
+    return { session: current, replaced: false };
+  }
+  const s = newSession();
+  if (verdict.binding) s.documentBinding = verdict.binding;
+  return { session: s, replaced: !!current };
+}
+
+function abortRequest(req) {
+  if (!req || !req.abort) return;
+  try {
+    req.abort.abort();
+  } catch {
+    // 已中止时忽略
+  }
+}
+
+function startTrackedCancel(req, reason) {
+  if (!req || !req.sessionId) return null;
+  if (req.cancelPromise) return req.cancelPromise;
+  const sessionId = req.sessionId;
+  req.cancelStatus = 'pending';
+  const promise = requestCancel(sessionId)
+    .then((res) => {
+      const confirmed = !!(res && res.status === 'confirmed');
+      req.cancelStatus = confirmed ? 'confirmed' : 'unconfirmed';
+      if (!confirmed && reason === 'stop') {
+        showToast({ text: t('wps.cancelUnconfirmed'), variant: 'warn' });
+      }
+      return res || { status: 'unconfirmed' };
+    })
+    .catch(() => {
+      req.cancelStatus = 'unconfirmed';
+      if (reason === 'stop') {
+        showToast({ text: t('wps.cancelUnconfirmed'), variant: 'warn' });
+      }
+      return { status: 'unconfirmed' };
+    })
+    .finally(() => {
+      if (_cancelPendingSessions.get(sessionId) === promise) {
+        _cancelPendingSessions.delete(sessionId);
+      }
+    });
+  _cancelPendingSessions.set(sessionId, promise);
+  req.cancelPromise = promise;
+  return promise;
+}
+
+function triggerTrackedCancel(req, reason) {
+  if (!req || req.cancelDone) return;
+  req.cancelDone = true;
+  if (req.cancelWaitTimer) {
+    clearTimeout(req.cancelWaitTimer);
+    req.cancelWaitTimer = null;
+  }
+  startTrackedCancel(req, reason);
+  abortRequest(req);
+}
+
+function scheduleTrackedCancel(req, reason) {
+  if (!req || req.cancelDone) return;
+  if (req.sessionId) {
+    triggerTrackedCancel(req, reason);
+    return;
+  }
+  if (req.cancelWaitTimer) return;
+  req.cancelWaitTimer = setTimeout(() => {
+    req.cancelWaitTimer = null;
+    if (req.sessionId) {
+      triggerTrackedCancel(req, reason);
+      return;
+    }
+    if (!req.cancelDone) {
+      req.cancelDone = true;
+      req.cancelStatus = 'unconfirmed';
+      if (reason === 'stop') {
+        showToast({ text: t('wps.cancelUnconfirmed'), variant: 'warn' });
+      }
+    }
+    abortRequest(req);
+  }, CANCEL_SESSION_WAIT_MS);
+}
 
 // 流式渲染节流间隔：每 token 全量重渲 markdown 是 O(n²)，合帧后渲染频率与 token 速率解耦
 const STREAM_RENDER_INTERVAL_MS = 80;
@@ -44,8 +174,11 @@ export function consumeAndRenderChips() {
     const fresh = await consumePendingQuotes();
     if (fresh && fresh.length) {
       fresh.forEach((q) => appendNewQuoteChip(q));
-      // 新划词覆盖同页快照：划词链刚做过一次同规则整页提取，提问采集直接复用
-      refreshPageSnapshot(fresh.find((q) => q.pageMd));
+      const caps = getHost().capabilities;
+      if (caps.pageImages || caps.webChips) {
+        const extras = getAppExtras();
+        if (typeof extras.onQuotesConsumed === 'function') extras.onQuotesConsumed(fresh);
+      }
       renderMessages();
       renderHistoryList();
       updatePlaceholder();
@@ -60,55 +193,11 @@ export function consumeAndRenderChips() {
 }
 
 // ---------- Ask flow ----------
-// 采集当前活动 tab 的 url/title + 整页结构化文本（pageMd）：无划词提问时
-// 让 agent 知道用户在看哪个页面并直接获得页面内容（省掉 LLM 的 fetch_page 轮次，
-// 且对 SPA/内网页面——HTTP 抓取拿不到渲染态内容——是唯一有效通道）。
-// 提交时实时 query（非面板打开时缓存），保证"问的是正在看的页"；
-// 无 tabs 权限，url/title 仅在 activeTab 授权期内可见（图标/右键菜单调用且未跨源导航），
-// 授权失效时 tab.url 为 undefined → 返回 null，宁缺勿错；
-// 只发 http(s) 与 file:// 的 PDF——chrome:// 与 file:// 普通页抓不到，静默跳过；
-// PDF 标签页（远程与本地）走文档卡 documentId 通道（见下方 PDF 分支）；
-// 页面采集与划词共用 grab.js 链路（无划词走 grabPageOnly 形态），失败静默降级为仅 url/title
-// （后端回退 fetch_page 现状行为）。
-async function getActivePage() {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.url) return null;
-    // file://：仅 PDF 走文档卡通道（正文由服务端读盘提取），普通本地文件不处理
-    if (/^file:\/\//i.test(tab.url)) {
-      if (!isPdfUrl(tab.url)) return null;
-      return {
-        url: tab.url, title: tab.title || '', pageMd: '',
-        documentId: await readyDocumentId(tab.url)
-      };
-    }
-    if (!/^https?:\/\//i.test(tab.url)) return null;
-    // PDF 标签页：内置查看器非普通 DOM 文档，grab.js 注入不可行；正文经文档卡
-    // /api/page/prepare 提取落库，已就绪时透传 documentId，后端注入已提取正文
-    // （未读取/失败时不带 documentId，维持原降级行为）
-    if (isPdfUrl(tab.url)) {
-      return {
-        url: tab.url, title: tab.title || '', pageMd: '',
-        documentId: await readyDocumentId(tab.url)
-      };
-    }
-    // 快照缓存（page-context）：30s 内同页多入口复用一次扫描；注入失败保持
-    // 空 pageMd 形态返回（后端回退 fetch_page 现状行为）
-    let page = { url: tab.url, title: tab.title || '', pageMd: '', contentStatus: '' };
-    try {
-      page = await captureActivePage(tab);
-    } catch (e) {
-      console.warn('[Absorb] 无划词页面采集失败，回退 fetch_page:', e);
-    }
-    return page;
-  } catch {
-    return null;
-  }
-}
-
 export async function submitQuestion() {
   console.log('[Absorb] submitQuestion 触发, isStreaming =', getStreaming());
-  if (getStreaming()) return;
+  const token = beginSubmission();
+  if (!token) return { ok: false, reason: 'busy' };
+  try {
   // 提交互斥：等待进行中的划词消费链（含 chip 落框）结束再 extract。
   // while 防等待期间又有新消费入链；等待通常仅为一次 storage IPC（几十 ms）
   while (_consumeInFlight) {
@@ -124,15 +213,15 @@ export async function submitQuestion() {
   const bodyText = String(text || '').replace(/\[\[\d+\]\]/g, '').replace(/\[\[absorb-image:[^\]]*\]\]/g, '').trim();
   if (!bodyText && refs.length === 0 && images.length === 0) {
     console.log('[Absorb] submitQuestion: 内容为空，跳过');
-    return;
+    return { ok: false, reason: 'empty' };
   }
-  notifyAsked(); // 提问已成立：隐藏当前页建议 chips，换页后按新页重新出现
+  getHost().events.notifyAsked?.(); // 提问已成立：隐藏当前页建议 chips，换页后按新页重新出现
   // 仅附图片、未输入文字时，补一条默认指令，避免把空问题发给模型
   const DEFAULT_IMAGE_PROMPT = '请解读图片内容';
   const questionText = (!bodyText && refs.length === 0 && images.length > 0) ? DEFAULT_IMAGE_PROMPT : text;
   // 由 session.quotes 按标签输入顺序选出本次引用的完整数据（附 seq）
-  const sCur = currentSession() || newSession();
-  const byId = new Map((sCur.quotes || []).map((q) => [String(q.id), q]));
+  const sCur = currentSession();
+  const byId = new Map(((sCur && sCur.quotes) || []).map((q) => [String(q.id), q]));
   const refQuotes = [];
   for (let i = 0; i < refs.length; i++) {
     const q = byId.get(String(refs[i]));
@@ -148,31 +237,89 @@ export async function submitQuestion() {
   updateAskBtn();
   // 清空图片附件（已拷贝进 images 随请求发送，不持久化）
   clearComposerAssets();
-  renderAttachments();
+  if (getHost().capabilities.imageAttach) {
+    const extras = getAppExtras();
+    if (typeof extras.renderAttachments === 'function') extras.renderAttachments();
+  }
   updateAskBtn();
-  // 追问复用当前会话（保留 sessionId + 历史）；无当前会话才新建
-  let s = currentSession();
-  if (!s) s = newSession();
-  // 提交时实时采集当前浏览页，随请求发给 agent（无划词提问时后端注入 <page_url>）
-  const page = await getActivePage();
+  // 按当前文档归属选择会话；无法匹配时新建会话并绑定当前文档
+  const host = getHost();
+  const identity = await readDocumentIdentity(host);
+  const picked = pickSessionForIdentity(identity);
+  const s = picked.session;
+  // 提交时经宿主采集当前页/文档上下文
+  const page = await host.document.getActivePage();
   // 页面正文配图随问发送（W9）：过了评分门槛的内容图本就是正文的一部分，随当轮
   // 一并发给模型（等价"复制正文包含图片"语义）；手动已带图时不叠加，避免稀释
   // 用户刻意挑选的附件。下载失败/无达标图完全静默，走原链路
   let sendImages = images;
-  if (!images.length && hasVisionModel() && page && Array.isArray(page.images) && page.images.length) {
-    const autoAssets = await downloadPageImages(selectPageImages(page.images, images.length));
-    if (autoAssets.length) {
+  if (!images.length && host.capabilities.pageImages && hasVisionModel() && page && Array.isArray(page.images) && page.images.length) {
+    const extras = getAppExtras();
+    const autoAssets = typeof extras.collectPageImages === 'function'
+      ? await extras.collectPageImages(page, images.length)
+      : [];
+    if (Array.isArray(autoAssets) && autoAssets.length) {
       sendImages = images.concat(autoAssets);
       showToast(t('ui.pageImagesAttached', { n: autoAssets.length }));
     }
   }
   await runConversationOn(s, displayQ, sendQ, refQuotes, page, sendImages);
+  return { ok: true };
+  } finally {
+    endSubmission(token);
+  }
+}
+
+export function startFullDocument(instanceId) {
+  const token = beginSubmission();
+  if (!token) {
+    return Promise.resolve({ ok: false, reason: 'busy' });
+  }
+  return (async () => {
+    let handedOff = false;
+    try {
+      while (_consumeInFlight) {
+        await _consumeInFlight;
+      }
+      const host = getHost();
+      if (!instanceId) return { ok: false, reason: 'no-document' };
+      let page = null;
+      try {
+        page = await host.document.getActivePage({ kind: 'full', instanceId });
+      } catch {
+        page = null;
+      }
+      if (!page || !page.pageMd) return { ok: false, reason: 'no-document' };
+      const identity = await readDocumentIdentity(host);
+      if (identity?.instanceId !== instanceId) return { ok: false, reason: 'no-document' };
+      const picked = pickSessionForIdentity(identity);
+      const question = t('wps.understandFullPrompt');
+      const done = runConversationOn(picked.session, question, question, [], page, [], { preserveComposer: true })
+        .catch((e) => {
+          console.error('[Absorb] 全文提交失败:', e);
+        })
+        .finally(() => {
+          endSubmission(token);
+        });
+      handedOff = true;
+      return { ok: true, done };
+    } finally {
+      if (!handedOff) endSubmission(token);
+    }
+  })();
+}
+
+export async function submitFullDocument(instanceId) {
+  const res = await startFullDocument(instanceId);
+  if (res && res.done) await res.done;
+  return { ok: !!(res && res.ok), reason: res && res.reason };
 }
 
 // 把问题推进会话并触发流式回答
 // 微信引用语义:提交时快照引用的多个标签到该条 user 消息,随后清空 s.quotes;
 // 追问上下文由 Go 端 RecentReferenceMaterial 从 SQLite 兜底重申,不依赖前端 context
-async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images) {
+async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, opts) {
+  const preserveComposer = !!(opts && opts.preserveComposer);
   // 摘要快照(仅 text + url,剥离 pageMd 防 storage 膨胀),供历史渲染引用前缀与
   // M2 知识保存组装来源(url 是证据的一部分:保存时 sourceUrl 存真实页面地址)
   const ctxDisplay = refQuotes.map((q) => ({ text: q.text, url: q.url || '' }));
@@ -192,15 +339,19 @@ async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images) {
     images: msgImages
   });
   s.updatedAt = Date.now();
-  s.quotes = [];
-  renderComposerChips();
+  if (!preserveComposer) {
+    s.quotes = [];
+    renderComposerChips();
+  }
   renderMessages();
   await saveState();
-  await streamAssistantReply(s, displayQ, sendQ, refQuotes, page, images);
+  const outcome = await streamAssistantReply(s, displayQ, sendQ, refQuotes, page, images);
+  if (outcome && outcome.invalidated) return { invalidated: true };
   s.updatedAt = Date.now();
   await saveState();
   // 桌面端镜像上传（成功/停止/断流各路径都收敛到这里）：全量幂等覆盖，失败静默自愈
-  uploadMirror(s);
+  uploadMirrorIfEnabled(s);
+  return { invalidated: false };
 }
 
 // 调用 Go 服务，把流式 token 追加渲染到消息气泡。
@@ -212,7 +363,30 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   const userMsg = s.messages[s.messages.length - 1];
   els.emptyTip.style.display = 'none';
 
-  _currentAbort = new AbortController();
+  const req = {
+    id: ++_requestSeq,
+    abort: new AbortController(),
+    session: s,
+    sessionId: s.sessionId || '',
+    invalidated: false,
+    stopRequested: false,
+    cancelStatus: '',
+    cancelPromise: null,
+    cancelWaitTimer: null,
+    cancelDone: false
+  };
+  _activeRequest = req;
+  const requestMsgs = [];
+  const visible = () => _activeRequest === req && !req.invalidated;
+  const stopRequestedOrInvalid = () => req.invalidated || req.stopRequested;
+  const cleanupRequestMessages = () => {
+    for (const msg of requestMsgs) {
+      const idx = s.messages.indexOf(msg);
+      if (idx >= 0) s.messages.splice(idx, 1);
+    }
+    requestMsgs.length = 0;
+  };
+
   setStreaming(true);
   updateAskBtn();
 
@@ -221,6 +395,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     // reasoning 持久化到消息对象,刷新后由 buildMsgNode 重建折叠块(默认折叠,与流式结束时一致)
     const msg = { role: 'assistant', content: '', reasoning: '', ts: Date.now() };
     s.messages.push(msg);
+    requestMsgs.push(msg);
     const node = buildMsgNode('assistant', '', true);
     els.messages.appendChild(node);
     const bubble = node.querySelector('.bubble');
@@ -246,6 +421,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   // 三条结束路径（成功/停止/错误）都清掉挂起帧或各自渲染，旧内容帧不会回写覆盖
   let renderTimer = null;
   const renderStream = (final = false) => {
+    if (req.invalidated) return;
     // 粘底判定必须在 DOM 变更前采样：本帧渲染会让消息区长高，事后再测会把
     // "内容一帧长高超阈值"误判成用户上滑，跟随自此断开（高速流式长文的实际路径）
     const stick = isNearBottom();
@@ -258,11 +434,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     if (stick) scrollToBottom();
   };
   const scheduleStreamRender = () => {
-    if (renderTimer) return;
+    if (renderTimer || req.invalidated) return;
     renderTimer = setTimeout(() => renderStream(), STREAM_RENDER_INTERVAL_MS);
   };
   // phase 边界：定格当前气泡（终帧渲染、去光标/streaming 态）并开启新气泡
   const switchPhase = () => {
+    if (req.invalidated) return;
     const stick = isNearBottom();
     renderStream(true);
     cur.node.classList.remove('streaming');
@@ -276,6 +453,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   let streamResult = null;
   try {
     streamResult = await callAgent(sendQ, ctxQuotes, s.sessionId, (token) => {
+      if (stopRequestedOrInvalid()) return;
       // 首个正式 token → 思考结束:有思考则折叠显示字数,无思考则移除空块
       if (!cur.reasoningDone) {
         cur.reasoningDone = true;
@@ -289,6 +467,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       cur.msg.content += token;
       scheduleStreamRender();
     }, (reasoningChunk) => {
+      if (stopRequestedOrInvalid()) return;
       // 思考过程流式追加(GLM-4.5+ 思考模式,reasoning 与 token 互斥,不会重复)
       // 同步累积到 msg.reasoning,刷新后可由 buildMsgNode 重建折叠块
       // 粘底判定同样前置采样（与 renderStream 同因：先长高再判定会误断跟随）
@@ -296,15 +475,26 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       cur.msg.reasoning += reasoningChunk;
       cur.reasoningBody.textContent += reasoningChunk;
       if (stick) scrollToBottom();
-    }, _currentAbort.signal, (sid) => {
-      // 实时拿到服务端 sessionId,供停止时定位 /api/cancel 对应的 run
-      if (sid) s.sessionId = sid;
+    }, req.abort.signal, (sid) => {
+      if (!sid) return;
+      req.sessionId = sid;
+      if (!req.invalidated) s.sessionId = sid;
+      if (stopRequestedOrInvalid() && !req.cancelDone) {
+        triggerTrackedCancel(req, req.invalidated ? 'switch' : 'stop');
+      }
     }, page, images, () => {
+      if (stopRequestedOrInvalid()) return;
       // 中断恢复编排（resume.go）：恢复轮续答结束，开启新气泡渲染用户问题轮
       switchPhase();
     });
   } catch (err) {
-    if (_currentAbort && _currentAbort.signal.aborted) {
+    if (req.invalidated) {
+      cleanupRequestMessages();
+      clearTimeout(renderTimer);
+      renderTimer = null;
+      return { invalidated: true };
+    }
+    if (req.abort.signal.aborted) {
       // 主动停止:保留半截 content+reasoning,气泡尾部追加"已停止"标记(与刷新后 buildMsgNode 一致)
       cur.msg.stopped = true;
       renderStream(true); // 终帧:半截内容(带高亮)完整上屏,"已停止"标记才有正确落点
@@ -323,7 +513,10 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       // capabilities 重新校准（见 state.markImageUnsupported 的边界说明）
       if (err && err.code === 'model.image_unsupported') {
         markImageUnsupported();
-        setImageGate(hasVisionModel());
+        if (getHost().capabilities.imageAttach) {
+          const extras = getAppExtras();
+          if (typeof extras.setImageGate === 'function') extras.setImageGate(hasVisionModel());
+        }
       }
       // 连接类失败或端口探测判定桌面端未就绪 → 显示重连条（固定于输入区上方，不随消息滚动）
       if (err instanceof TypeError || (err && err.name === 'AbortError') ||
@@ -339,6 +532,10 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   // 清掉挂起的节流帧:错误路径已直渲错误文案,旧内容帧不得回写覆盖
   clearTimeout(renderTimer);
   renderTimer = null;
+  if (req.invalidated) {
+    cleanupRequestMessages();
+    return { invalidated: true };
+  }
   // 终帧:流结束时代码块语法已完整,补一次带高亮的最终渲染(停止/错误路径已在 catch 内渲染)
   // 终帧前采样跟随状态:随后的渲染/附加条目都会长高,事后再测 isNearBottom 恒为 false;
   // 只有全程跟随流式输出的用户才需要补滚底(中途上滑阅读的不劫持滚动位置)
@@ -362,12 +559,24 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       let chain = 0;
       let cardStopped = false; // 卡片等待期用户主动停止（不续答，气泡标记已停止）
       while (ask) {
+        if (req.invalidated) {
+          cleanupRequestMessages();
+          clearTimeout(renderTimer);
+          renderTimer = null;
+          return { invalidated: true };
+        }
         settleReasoning();
         cur.msg.content = formatPendingQuestions(ask);
         renderStream(true);
         cur.node.classList.remove('streaming');
         if (cur.caret) cur.caret.remove();
-        const answers = await waitAskAnswers(cur, ask);
+        const answers = await waitAskAnswers(cur, ask, req.abort.signal);
+        if (req.invalidated) {
+          cleanupRequestMessages();
+          clearTimeout(renderTimer);
+          renderTimer = null;
+          return { invalidated: true };
+        }
         if (answers === null) {
           cardStopped = true;
           break;
@@ -378,6 +587,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
         try {
           contResult = await callAgentAnswer(s.sessionId, ask.ticketId, answers,
             (token) => {
+              if (stopRequestedOrInvalid()) return;
               if (!cur.reasoningDone) {
                 cur.reasoningDone = true;
                 if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
@@ -387,16 +597,23 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
               scheduleStreamRender();
             },
             (rc) => {
+              if (stopRequestedOrInvalid()) return;
               // 粘底判定前置采样（与 renderStream 同因）
               const stick = isNearBottom();
               cur.msg.reasoning += rc;
               cur.reasoningBody.textContent += rc;
               if (stick) scrollToBottom();
             },
-            _currentAbort ? _currentAbort.signal : undefined);
+            req.abort.signal);
           renderStream(true);
         } catch (err) {
-          if (_currentAbort && _currentAbort.signal.aborted) {
+          if (req.invalidated) {
+            cleanupRequestMessages();
+            clearTimeout(renderTimer);
+            renderTimer = null;
+            return { invalidated: true };
+          }
+          if (req.abort.signal.aborted) {
             cur.msg.stopped = true;
             renderStream(true);
             const mark = document.createElement('span');
@@ -415,6 +632,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           }
           break;
         }
+        if (req.invalidated) {
+          cleanupRequestMessages();
+          clearTimeout(renderTimer);
+          renderTimer = null;
+          return { invalidated: true };
+        }
         decorateMermaid(cur.bubble);
         if (contResult.pending && contResult.askUser) {
           settleReasoning();
@@ -428,9 +651,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           continue;
         }
         // 正常收尾：知识入口挂最后一轮 requestId（M2 幂等锚点）
-        if (contResult.requestId && userMsg && userMsg.role === 'user') {
+        if (contResult.requestId && userMsg && userMsg.role === 'user' && getHost().capabilities.knowledge) {
           cur.msg.requestId = contResult.requestId;
-          attachKnowledgeEntry(cur.node, keepContextFrom(s, userMsg, cur.msg));
+          const extras = getAppExtras();
+          if (typeof extras.attachKnowledgeToAssistant === 'function') {
+            extras.attachKnowledgeToAssistant(cur.node, s, userMsg, cur.msg, null);
+          }
         }
         ask = null;
       }
@@ -447,16 +673,24 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       // 两阶段恢复：done 是最后一轮(用户问题轮)的,挂在其气泡上——知识上下文的
       // userMsg 即用户真实问题,恢复续答只是前置铺垫。
       cur.msg.requestId = streamResult.requestId;
-      attachKnowledgeEntry(cur.node, keepContextFrom(s, userMsg, cur.msg));
-      // M3.1：低干扰关联卡片（后端有命中才下发事件；无事件 = 无可靠关联，不渲染）
-      if (streamResult.associations && streamResult.associations.candidates.length) {
-        attachAssociations(cur.node, streamResult.associations);
+      if (getHost().capabilities.knowledge) {
+        const extras = getAppExtras();
+        if (typeof extras.attachKnowledgeToAssistant === 'function') {
+          extras.attachKnowledgeToAssistant(cur.node, s, userMsg, cur.msg, streamResult.associations);
+        }
       }
     }
   }
-  setStreaming(false);
-  _currentAbort = null;
-  updateAskBtn();
+  if (req.invalidated) {
+    cleanupRequestMessages();
+    return { invalidated: true };
+  }
+  const wasActive = _activeRequest === req;
+  if (wasActive) {
+    _activeRequest = null;
+    setStreaming(false);
+    updateAskBtn();
+  }
   cur.node.classList.remove('streaming');
   const c = cur.node.querySelector('.stream-caret');
   if (c) c.remove();
@@ -476,7 +710,8 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     const btn = document.createElement('button');
     btn.textContent = t('buttons.retry');
     btn.addEventListener('click', () => {
-      if (getStreaming()) return;
+      const token = beginSubmission();
+      if (!token) return;
       btn.disabled = true; // 防连点重复发送
       // 移除半截 assistant 消息(数据 + DOM),user 消息保留
       // （两阶段恢复下断流只会断在最后一轮，cur 即末条 assistant）
@@ -485,9 +720,14 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       cur.node.remove();
       // 原样重发:不重复 push user 消息(UI 已有),Go 端会追加新一轮问答
       // （question 修正：displayQ 在本作用域不存在，原写法重试会抛 ReferenceError）
-      streamAssistantReply(s, question, sendQ, ctxQuotes, page).then(async () => {
+      streamAssistantReply(s, question, sendQ, ctxQuotes, page).then(async (outcome) => {
+        if (outcome && outcome.invalidated) return;
         await saveState();
-        uploadMirror(s); // 重试路径不经 runConversationOn 收尾，镜像同步在此补挂
+        uploadMirrorIfEnabled(s); // 重试路径不经 runConversationOn 收尾，镜像同步在此补挂
+      }).catch((e) => {
+        console.error('[Absorb] 重试失败:', e);
+      }).finally(() => {
+        endSubmission(token);
       });
     });
     bar.appendChild(label);
@@ -501,6 +741,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   }, 50);
   // 软提示：达到 50 轮后非阻塞提醒用户新建会话
   maybeWarnRounds(s);
+  return { invalidated: false };
 }
 
 // 用户主动停止:
@@ -509,10 +750,30 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
 //    必须显式取消,否则任务会继续跑完。
 // 不在 stopStreaming 改 UI,停止后的 UI 由 streamAssistantReply 的 catch 分支统一处理。
 export function stopStreaming() {
-  if (!getStreaming() || !_currentAbort) return;
-  _currentAbort.abort();
-  const s = currentSession();
-  cancelRun(s && s.sessionId);
+  const req = _activeRequest;
+  if (!req || !getStreaming() || req.stopRequested || req.invalidated) return;
+  if (!getHost().capabilities.cancelIsolation) {
+    abortRequest(req);
+    cancelRun(req.sessionId || (currentSession() && currentSession().sessionId));
+    return;
+  }
+  req.stopRequested = true;
+  scheduleTrackedCancel(req, 'stop');
+}
+
+export function invalidateActiveRequestForDocumentSwitch() {
+  const req = _activeRequest;
+  if (!getHost().capabilities.cancelIsolation) {
+    if (getStreaming()) stopStreaming();
+    return;
+  }
+  _submitLockOwner = null;
+  if (!req) return;
+  req.invalidated = true;
+  _activeRequest = null;
+  if (getStreaming()) setStreaming(false);
+  updateAskBtn();
+  scheduleTrackedCancel(req, 'switch');
 }
 
 // ---------- ask_user 回答卡片 ----------
@@ -546,7 +807,7 @@ function navChevron(dir) {
 // kind 只影响标题（clarify 澄清 / confirm 发布确认），交互形状同构无特判分支。
 // 卡片等待期监听 _currentAbort：用户点"停止"→ resolve(null)（不提交部分答案，
 // 气泡标记已停止）。
-function waitAskAnswers(cur, askUser) {
+function waitAskAnswers(cur, askUser, abortSignal) {
   return new Promise((resolve) => {
     const questions = Array.isArray(askUser.questions) ? askUser.questions : [];
     // 每题答案容器：单选/文本存字符串，多选存选项集合；回退重渲染据此回填
@@ -569,12 +830,15 @@ function waitAskAnswers(cur, askUser) {
     const finish = (result) => {
       if (settled) return;
       settled = true;
-      if (_currentAbort) _currentAbort.signal.removeEventListener('abort', onAbort);
+      if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
       card.remove();
       resolve(result);
     };
     const onAbort = () => finish(null);
-    if (_currentAbort) _currentAbort.signal.addEventListener('abort', onAbort);
+    if (abortSignal) {
+      if (abortSignal.aborted) finish(null);
+      else abortSignal.addEventListener('abort', onAbort);
+    }
 
     // 头部标题与进度区一次构建；题目区随步进整块重渲染
     const head = document.createElement('div');
@@ -644,7 +908,7 @@ function waitAskAnswers(cur, askUser) {
         questionId: q.id,
         answer: answered(q) ? answerOf(q) : '（未回答）',
       }));
-      if (_currentAbort) _currentAbort.signal.removeEventListener('abort', onAbort);
+      if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
       card.remove();
       resolve(answers);
     }

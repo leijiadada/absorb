@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 await import('./extension/fixtures/servers.mjs');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(here, '..');
-const EXTENSION_PATH = path.resolve(here, '..', 'extension');
+const ROOT = path.resolve(here, '..', '..');
+const EXTENSION_PATH = path.resolve(ROOT, 'extension');
 const RESULTS = path.join(ROOT, 'design/eval/results/absorb-reader');
 
 // 10 条校准样本：覆盖 diagram/chart/mermaid 三类产物 + 唯一 unusable + 全分数段

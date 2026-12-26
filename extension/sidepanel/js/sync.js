@@ -1,9 +1,10 @@
 // Absorb 阅读助手 - 会话镜像同步层（design/ext-session-sync-design.md）
 // 职责：整会话对象镜像上传（PUT mirror）、桌面端索引拉取与 diff 回灌、远端会话懒加载。
-// 桌面端 sessions.db 为权威源，chrome.storage 为工作集缓存；桌面不可达时按本地模式工作。
+// 桌面端 sessions.db 为权威源，宿主存储为工作集缓存；桌面不可达时按本地模式工作。
 // 上传为全量幂等覆盖，失败静默——下一轮问答自动重传自愈，无队列无重试。不碰 DOM。
 import { state, saveState, uid, stripFullImages } from './state.js';
 import { resolveBridgeCreds, authHeaders } from './net.js';
+import { getHost } from './host/index.js';
 
 // 敏感日志开关：镜像含完整会话正文，发布版保持静默，排查时临时打开
 const DEBUG = false;
@@ -26,12 +27,13 @@ let _remoteIndexAt = 0;
 // 端口未知/失败静默（fire-and-forget），调用方不感知结果。
 export function uploadMirror(s) {
   if (!s || !s.sessionId) return;
+  if (!getHost().capabilities.historySync) return;
   (async () => {
     try {
       const creds = await resolveBridgeCreds();
       if (!creds) return;
       const resp = await fetch(
-        `http://localhost:${creds.port}/api/ext/sessions/${encodeURIComponent(s.sessionId)}/mirror`,
+        `${creds.base}/api/ext/sessions/${encodeURIComponent(s.sessionId)}/mirror`,
         {
           method: 'PUT',
           headers: authHeaders(creds.token, { 'Content-Type': 'application/json' }),
@@ -52,6 +54,7 @@ export function uploadMirror(s) {
 // （init）与历史抽屉打开，覆盖桌面端晚启动/索引中途变更场景。
 // 返回索引数组；桌面不可达/失败返回 null（调用方保持本地模式）。
 export async function refreshRemoteIndex() {
+  if (!getHost().capabilities.historySync) return null;
   if (_remoteIndex && Date.now() - _remoteIndexAt < INDEX_TTL_MS) {
     return _remoteIndex;
   }
@@ -61,7 +64,7 @@ export async function refreshRemoteIndex() {
       _remoteIndex = null;
       return null;
     }
-    const resp = await fetch(`http://localhost:${creds.port}/api/ext/sessions`, {
+    const resp = await fetch(`${creds.base}/api/ext/sessions`, {
       headers: authHeaders(creds.token)
     });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -101,11 +104,12 @@ export function remoteOnlyStubs() {
 // loadRemoteSession 点击远端条目时拉取原生对象并注入本地缓存。
 // 成功返回本地会话对象（fromRemote 标记），失败返回 null（调用方提示）。
 export async function loadRemoteSession(sessionId) {
+  if (!getHost().capabilities.historySync) return null;
   try {
     const creds = await resolveBridgeCreds();
     if (!creds) return null;
     const resp = await fetch(
-      `http://localhost:${creds.port}/api/ext/sessions/${encodeURIComponent(sessionId)}`,
+      `${creds.base}/api/ext/sessions/${encodeURIComponent(sessionId)}`,
       { headers: authHeaders(creds.token) });
     if (!resp.ok) return null;
     const data = await resp.json();

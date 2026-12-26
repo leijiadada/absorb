@@ -1,10 +1,16 @@
 // Absorb 阅读助手 - 状态与存储层
-// 职责：state/settings 单例、chrome.storage 持久化、划词消费、会话 helpers
+// 职责：state/settings 单例、宿主存储持久化、划词消费、会话 helpers
 import { STORAGE_KEY, SETTINGS_KEY, DRAFT_KEY } from './config.js';
+import { getHost } from './host/index.js';
+import { bindingFromIdentity, evaluateSessionForDocument } from './session-owner.js';
 import { fetchCapabilities } from './net.js';
 
 // 敏感日志开关：消费日志含划词完整数据，发布版保持静默，排查时临时打开
 const DEBUG = false;
+
+function store() {
+  return getHost().storage;
+}
 
 // ---------- State ----------
 export const state = {
@@ -17,7 +23,7 @@ export const settings = {};
 // 共用同一模型与唯一增删入口（addComposerAsset/removeComposerAsset，image.js）。
 // id 供正文内联引用与 [[absorb-image:id]] 有序协议（后端 G2）关联；
 // source 标记来源，payload 组装（F8）与页面图压缩策略（F6）按 source 分流。
-// 提交时随请求发送，不写入 chrome.storage（base64 会瞬间撑爆 5MB 配额），
+// 提交时随请求发送，不写入持久化存储（base64 会瞬间撑爆配额），
 // 提交后由 conversation.js 清空。
 // 结构：[{ id, type:'image', source, dataUrl, mime, w, h, alt, sourceUrl, thumb }]
 export const composerAssets = [];
@@ -34,7 +40,7 @@ if (typeof window !== 'undefined') {
 }
 
 // 视觉模型可用性软闸：imageSupport 经 /api/capabilities 下发（见 refreshCapabilities），
-// 持久化在 chrome.storage，每次打开面板启动时刷新；无缓存值时默认开放（宽容语义，
+// 持久化在宿主存储，每次打开面板启动时刷新；无缓存值时默认开放（宽容语义，
 // 与后端 AskHandler 前置闸门 mc==nil 放行一致）
 export function hasVisionModel() {
   return settings.imageSupport !== false;
@@ -42,8 +48,8 @@ export function hasVisionModel() {
 
 // merge 写回 imageSupport 单字段：SETTINGS_KEY 下可能有其他来源的字段，不整体覆盖
 async function persistImageSupport(value) {
-  const data = await chrome.storage.local.get(SETTINGS_KEY);
-  await chrome.storage.local.set({
+  const data = await store().get(SETTINGS_KEY);
+  await store().set({
     [SETTINGS_KEY]: { ...(data[SETTINGS_KEY] || {}), imageSupport: value }
   });
 }
@@ -78,7 +84,7 @@ export function setStreaming(v) { _isStreaming = v; }
 
 // ---------- Storage ----------
 export async function loadState() {
-  const data = await chrome.storage.local.get(STORAGE_KEY);
+  const data = await store().get(STORAGE_KEY);
   // Object.assign 保持引用共享（不能重赋值，否则其他模块拿到的是旧对象）
   if (data[STORAGE_KEY]) Object.assign(state, data[STORAGE_KEY]);
   // 加载健壮性：保证每个会话 quotes 为数组（storage 数据异常时也不崩）
@@ -115,7 +121,7 @@ function slimForStorage() {
 
 export async function saveState() {
   try {
-    await chrome.storage.local.set({ [STORAGE_KEY]: slimForStorage() });
+    await store().set({ [STORAGE_KEY]: slimForStorage() });
   } catch (e) {
     // 配额溢出等持久化失败：剥离全部会话 quote 的 pageMd 后重试一次。
     // chip 展示只依赖 text，剥离不影响界面；调用方无需感知，本函数永不抛出
@@ -125,22 +131,26 @@ export async function saveState() {
       quotes: (s.quotes || []).map((q) => ({ ...q, pageMd: '' }))
     }));
     try {
-      await chrome.storage.local.set({ [STORAGE_KEY]: { ...state, sessions: slim } });
+      await store().set({ [STORAGE_KEY]: { ...state, sessions: slim } });
     } catch (e2) {
       console.error('[Absorb] 状态保存仍失败（存储配额耗尽？），本次修改未持久化:', e2);
+      const ui = getHost().ui;
+      if (ui && typeof ui.onPersistError === 'function') {
+        ui.onPersistError('本次修改尚未保存，请检查本地存储空间。');
+      }
     }
   }
 }
 
 export async function loadSettings() {
-  const data = await chrome.storage.local.get(SETTINGS_KEY);
+  const data = await store().get(SETTINGS_KEY);
   if (data[SETTINGS_KEY]) Object.assign(settings, data[SETTINGS_KEY]);
 }
 
 // 读取划词队列增量（游标法）：只推进已读 id 指针，不删除 pendingQuotes，
 // 避免与 background append 竞争导致覆盖。返回待消费的升序划词数组，无新划词返回 null。
 async function takePendingQuotes() {
-  const data = await chrome.storage.local.get(['pendingQuotes', 'pendingCursor']);
+  const data = await store().get(['pendingQuotes', 'pendingCursor']);
   const list = Array.isArray(data.pendingQuotes) ? data.pendingQuotes : [];
   const cursor = Number(data.pendingCursor) || 0;
 
@@ -150,7 +160,7 @@ async function takePendingQuotes() {
   if (fresh.length === 0) return null;
 
   const newCursor = fresh.reduce((m, q) => Math.max(m, q.id), cursor);
-  await chrome.storage.local.set({ pendingCursor: newCursor });
+  await store().set({ pendingCursor: newCursor });
   return fresh;
 }
 
@@ -169,7 +179,29 @@ export function consumePendingQuotes() {
     const fresh = await takePendingQuotes();
     if (DEBUG) console.log('[Absorb] consumePendingQuotes: fresh =', fresh);
     if (!fresh) return null;
-    const s = currentSession() || newSession();
+    let identity = null;
+    try {
+      const host = getHost();
+      if (host && host.document && typeof host.document.getIdentity === 'function') {
+        identity = await host.document.getIdentity();
+      }
+    } catch {
+      identity = null;
+    }
+    let s = currentSession();
+    if (s) {
+      const verdict = evaluateSessionForDocument(s, identity);
+      if (!verdict.reuse) {
+        s = newSession();
+        if (verdict.binding) s.documentBinding = verdict.binding;
+      } else if (verdict.binding) {
+        s.documentBinding = verdict.binding;
+      }
+    } else {
+      s = newSession();
+      const binding = bindingFromIdentity(identity);
+      if (binding) s.documentBinding = binding;
+    }
     // 同 URL pageMd 批内回填：入队层只给未消费窗口内同页首条带整页文本，其余置空
     // （quote-queue.js 去重）。消费时按 url 从本批先到者或会话已有引用回填，保证每条
     // 引用——尤其 chip 顺序第一条（net.js 组 context 的主源）——提交时都带得上 pageMd。
@@ -229,12 +261,12 @@ let _draftTimer = null;
 export function saveDraftSoon(serialized) {
   clearTimeout(_draftTimer);
   _draftTimer = setTimeout(() => {
-    chrome.storage.local.set({ [DRAFT_KEY]: serialized }).catch(() => {});
+    store().set({ [DRAFT_KEY]: serialized }).catch(() => {});
   }, 300);
 }
 
 export async function loadDraft() {
-  const data = await chrome.storage.local.get(DRAFT_KEY);
+  const data = await store().get(DRAFT_KEY);
   const raw = data[DRAFT_KEY];
   if (typeof raw !== 'string' || !raw) return null;
   try {
@@ -246,5 +278,5 @@ export async function loadDraft() {
 
 export function clearDraft() {
   clearTimeout(_draftTimer);
-  return chrome.storage.local.remove(DRAFT_KEY).catch(() => {});
+  return store().remove(DRAFT_KEY).catch(() => {});
 }

@@ -1,6 +1,6 @@
 // Absorb 阅读助手 - 国际化文案
 // 职责：集中管理 sidepanel 全部面向用户文案，按浏览器语言切换中英文。
-// manifest 元数据与右键菜单 title 走 chrome.i18n 原生机制（_locales/ 目录），
+// manifest 元数据与右键菜单 title 走宿主原生 i18n 机制（_locales/ 目录），
 // 与此处的 key 分开维护，命名尽量对齐。加语言：新增语言表对象并接入 selectTable。
 
 const zh = {
@@ -237,6 +237,13 @@ const zh = {
     refOpenLink: '打开链接',
     imageRefLost: '图片需重新粘贴',
   },
+  wps: {
+    selectionPlaceholder: '选中文字后，点击「Absorb → 解释选区」',
+    understandFullPrompt: '请理解这篇文档的核心内容',
+    busyTip: '当前有回答正在生成或提交中，请稍后再试',
+    fullDocumentFailed: '无法读取当前文档，请确认文档仍处于打开状态后重试',
+    cancelUnconfirmed: '已停止本地生成，但后端取消尚未确认',
+  },
 };
 
 const en = {
@@ -461,14 +468,25 @@ const en = {
     refOpenLink: 'Open link',
     imageRefLost: 'Image needs re-pasting',
   },
+  wps: {
+    selectionPlaceholder: 'Select text, then choose Absorb → Explain Selection',
+    understandFullPrompt: 'Please explain the core content of this document.',
+    busyTip: 'An answer is being generated or submitted. Please try again later.',
+    fullDocumentFailed: 'Unable to read the current document. Make sure it is still open and retry.',
+    cancelUnconfirmed: 'Stopped locally, but the backend cancellation is not confirmed yet',
+  },
 };
 
-// 跟随浏览器语言：zh 开头（zh-CN/zh-TW…）用中文，其余用英文。
-// chrome.i18n 仅扩展上下文可用；普通页面（开发桩页）无此 API，回退 zh-CN
-const uiLang = (typeof chrome !== 'undefined' && chrome.i18n && chrome.i18n.getUILanguage)
-  ? chrome.i18n.getUILanguage()
-  : 'zh-CN';
-const messages = /^zh/i.test(uiLang) ? zh : en;
+let uiLang = 'zh-CN';
+let messages = zh;
+
+export function initI18n(lang) {
+  if (typeof lang === 'string' && lang.trim()) {
+    uiLang = lang;
+    messages = /^zh/i.test(uiLang) ? zh : en;
+  }
+  return uiLang;
+}
 
 export { messages, uiLang };
 

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_HTML_DIR = path.resolve(here, '..', 'fixtures-html');
 // 真实语料快照（page-corpus）：E2E 冒烟用例经 /corpus/<type>/<page>/source.html 访问
-const CORPUS_DIR = path.resolve(here, '..', '..', '..', 'docs', 'page-corpus');
+const CORPUS_DIR = path.resolve(here, '..', '..', '..', '..', 'docs', 'page-corpus');
 export const STATIC_PORT = 8899;
 export const MOCK_PORT = 8877;
 

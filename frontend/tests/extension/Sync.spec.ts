@@ -4,9 +4,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { bridgeRuntimeStub, storageStub, withHealthFetch } from './fixtures/chrome-stub'
 import { state } from '../../../extension/sidepanel/js/state.js'
+import { setHost } from '../../../extension/sidepanel/js/host/index.js'
+import { createExtensionHost } from '../../../extension/sidepanel/js/host/extension-host.js'
 import {
   uploadMirror, refreshRemoteIndex, getRemoteIndex, remoteOnlyStubs, loadRemoteSession
 } from '../../../extension/sidepanel/js/sync.js'
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  state.sessions = []
+  state.currentSessionId = null
+  setHost(createExtensionHost())
+})
 
 function stubChrome(port: number | null) {
   const { set, local } = storageStub()

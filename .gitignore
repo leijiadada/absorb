@@ -30,10 +30,10 @@ docs/pdf/
 !runtime/**/*.exe
 
 # 扩展 E2E（Playwright）：依赖与生成物不入库
-e2e/node_modules/
-e2e/extension/test-results/
-e2e/extension/playwright-report/
-e2e/test-results/
+tests/e2e/node_modules/
+tests/e2e/extension/test-results/
+tests/e2e/extension/playwright-report/
+tests/e2e/test-results/
 frontend/test-results/
 # 误在根目录跑 vitest/playwright 产生的缓存与产物
 /node_modules/

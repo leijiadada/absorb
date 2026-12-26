@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** 扩展源码目录（纯静态 JS，无构建步骤，直接加载） */
-export const EXTENSION_PATH = path.resolve(here, '..', '..', '..', 'extension');
+export const EXTENSION_PATH = path.resolve(here, '..', '..', '..', '..', 'extension');
 /** mock 桥端口（见 fixtures/servers.mjs），与 SW 测试钩子 testBridgePort 对应 */
 export const MOCK_PORT = 8877;
 export const MOCK_BASE = `http://127.0.0.1:${MOCK_PORT}`;

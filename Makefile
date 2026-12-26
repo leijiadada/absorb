@@ -35,9 +35,9 @@ NM_STAMP := frontend/node_modules/.absorb-install-stamp
 $(NM_STAMP): frontend/package.json frontend/package-lock.json
 	@$(PS) "cd frontend; npm ci; if (\$$LASTEXITCODE -ne 0) { exit 1 }; New-Item -ItemType File -Path 'node_modules\.absorb-install-stamp' -Force | Out-Null"
 
-E2E_STAMP := e2e/node_modules/.absorb-install-stamp
-$(E2E_STAMP): e2e/package.json e2e/package-lock.json
-	@$(PS) "cd e2e; npm ci; if (\$$LASTEXITCODE -ne 0) { exit 1 }; New-Item -ItemType File -Path 'node_modules\.absorb-install-stamp' -Force | Out-Null"
+E2E_STAMP := tests/e2e/node_modules/.absorb-install-stamp
+$(E2E_STAMP): tests/e2e/package.json tests/e2e/package-lock.json
+	@$(PS) "cd tests/e2e; npm ci; if (\$$LASTEXITCODE -ne 0) { exit 1 }; New-Item -ItemType File -Path 'node_modules\.absorb-install-stamp' -Force | Out-Null"
 
 build-web: $(NM_STAMP) ## 构建前端 dist
 	$(PS) "cd frontend; npm run build; if (\$$LASTEXITCODE -ne 0) { exit 1 }"
@@ -76,7 +76,7 @@ test-web: $(NM_STAMP) ## 运行前端与扩展单元测试（vitest，tests/desk
 	$(PS) "cd frontend; npx vitest run; if (\$$LASTEXITCODE -ne 0) { exit 1 }"
 
 test-extension-e2e: $(E2E_STAMP) ## 扩展 E2E（Playwright 真实 Chromium；有头调试：先设 ABSORB_E2E_HEADED=1）
-	$(PS) "cd e2e; npx playwright test -c extension/playwright.config.ts"
+	$(PS) "cd tests/e2e; npx playwright test -c extension/playwright.config.ts"
 
 test-visual: ## 运行 Visual Explanation 纯 JS 单测（node --test，tests/visual，零依赖免 npm install）
 	$(PS) "node --test 'tests/visual/*.test.mjs'; if (\$$LASTEXITCODE -ne 0) { exit 1 }"

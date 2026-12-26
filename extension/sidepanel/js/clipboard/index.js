@@ -13,7 +13,11 @@ const SENT_SPLIT = /(\uE000\d+\uE001)/;
 
 // 统一粘贴入口：面板内所有 paste 行为只经这一个 document capture 监听。
 // 优先级（8.md §2.2）：图片文件参与图文配对 > text/html（白名单转 Markdown）> text/plain。
+let _clipboardBound = false;
+
 export function initClipboard() {
+  if (_clipboardBound) return;
+  _clipboardBound = true;
   document.addEventListener('paste', (e) => {
     const data = parseClipboardEvent(e);
     const files = resolveImageFiles(data.files);

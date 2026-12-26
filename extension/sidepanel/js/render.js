@@ -1,13 +1,26 @@
 // Absorb 阅读助手 - 渲染层
 // 职责：DOM 引用、消息/引用条/历史列表渲染、滚动控制、提问按钮状态、toast 提示
 import { state, currentSession, getStreaming, saveState, saveDraftSoon, composerAssets } from './state.js';
-import { remoteOnlyStubs, loadRemoteSession } from './sync.js';
-import { keepContextFrom, attachKnowledgeEntry } from './knowledge.js';
+
+
 import { t } from './i18n.js';
-import { reportVisualErrors } from './net.js';
-import { renderVisualBlock } from './visual/renderer.js';
-import { buildVisualContent } from './visual/blocks.js';
-import { attachFigToolbar } from './figToolbar.js';
+import { getAppExtras } from './extras.js';
+
+
+
+import { getHost, hasHost } from './host/index.js';
+
+const ALL_CAPABILITIES = Object.freeze({ visual: true, knowledge: true, imageAttach: true, historySync: true });
+
+function caps() {
+  return hasHost() ? getHost().capabilities : ALL_CAPABILITIES;
+}
+
+function historyExtras() {
+  if (!caps().historySync) return null;
+  const extras = getAppExtras();
+  return extras.history && typeof extras.history === 'object' ? extras.history : null;
+}
 
 // 初始化 Markdown 渲染（marked + DOMPurify 已通过 <script> 加载为全局变量）
 marked.setOptions({ breaks: true, gfm: true });
@@ -80,166 +93,21 @@ export function renderMarkdown(content, sessionId, opts = {}) {
 // 解析不完整），且占位比半渲染页面稳定；opts.final=true（终帧/历史重建）：解析渲染，
 // 单块异常降级为该块原始 Markdown（失败安全，不吞内容、不阻塞回答）。
 export function renderAssistantContent(content, sessionId, opts = {}) {
-  const final = opts.final === true;
-  const visualErrors = [];
-  const mdToHtml = (text) => renderMarkdown(text, sessionId, opts);
-  const nodes = buildVisualContent(
-    content,
-    final,
-    { el: elNode, mdToHtml, text: t },
-    (seg, toHtml, errors) => renderVisualBlock(seg, toHtml, errors),
-    visualErrors
-  );
+  const extras = getAppExtras();
+  if (caps().visual && typeof extras.renderAssistantContent === 'function') {
+    return extras.renderAssistantContent(content, sessionId, opts);
+  }
   const frag = document.createDocumentFragment();
-  for (const node of nodes) frag.appendChild(node);
-  // diagram 组件复用 mermaid 图工具栏（复制/下载 PNG/新窗口）；lightbox 由
-  // .mermaid-figure 点击委托承担（见 main.js），无需额外绑定
-  for (const fig of frag.querySelectorAll('.av-diagram')) {
-    const svg = fig.querySelector('svg');
-    if (svg) attachFigToolbar(fig, { kind: 'svg', svg });
-  }
-  if (final && visualErrors.length) {
-    console.debug('[Absorb visual] 可视化解析告警:', visualErrors);
-    // 生产观测：降级率/错误类型分布经桥上报（fire-and-forget，不阻塞渲染）
-    reportVisualErrors(visualErrors);
-  }
+  const tmp = document.createElement('div');
+  tmp.innerHTML = renderMarkdown(content, sessionId, opts);
+  while (tmp.firstChild) frag.appendChild(tmp.firstChild);
   return frag;
 }
 
-// 依赖注入用的小节点工厂（className 可选）
-function elNode(tag, cls) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  return node;
-}
-
-// ---------- Mermaid 图表渲染 ----------
-// 回答里的 ```mermaid 代码块在最终渲染（流式结束/历史重建）时替换为 SVG 图；
-// 流式期间按普通代码块展示（语法不完整时渲染必失败）。渲染失败保持代码块原样，
-// 用户仍可阅读/复制源码——失败安全，不阻塞回答。
-// securityLevel: 'strict' 禁用 HTML 标签与 click 回调（mermaid 内置 DOMPurify 清洗
-// label，防参考材料 prompt injection 注入恶意标签），这是硬安全配置。
-let _mermaidLoading = null;
-let _mermaidSeq = 0;
-
-function loadMermaid() {
-  if (window.mermaid) return Promise.resolve();
-  if (!_mermaidLoading) {
-    // 懒加载：首次遇到 mermaid 块才注入 vendor 脚本（2.8MB，避免拖慢面板首开）
-    _mermaidLoading = new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'vendor/mermaid.min.js';
-      s.onload = () => {
-        try {
-          // gantt.useWidth 锁定布局宽：viewBox 恒为 1280 宽，窄面板只是等比缩小。
-          // 不锁的话 mermaid 按容器宽重排，日期轴刻度密度不收敛，重叠成不可读的墨线
-          window.mermaid.initialize({
-            startOnLoad: false, securityLevel: 'strict', theme: 'default',
-            gantt: { useWidth: 1280 },
-          });
-          resolve();
-        } catch (e) { reject(e); }
-      };
-      s.onerror = () => { _mermaidLoading = null; reject(new Error('mermaid 加载失败')); };
-      document.head.appendChild(s);
-    });
-  }
-  return _mermaidLoading;
-}
-
-// mindmap 兜底改写：节点文字里的半角括号会被解析器当成形状定界符，嵌套时
-// （如 O(n^2)）直接 Parse error。只处理无行首定界符的纯文字行（root 行和
-// ::icon 行的括号是语法，跳过），半角换全角。
-function relaxMindmapParens(src) {
-  return src.split('\n').map((line) => {
-    const indent = line.match(/^\s*/)[0].length;
-    const body = line.slice(indent);
-    if (!body || '([{)]}'.includes(body[0]) || body.startsWith('root') || body.startsWith('::')) return line;
-    if (!body.includes('(') && !body.includes(')')) return line;
-    return line.slice(0, indent) + body.replace(/\(/g, '（').replace(/\)/g, '）');
-  }).join('\n');
-}
-
-// timeline 兜底改写：period（时间点文本）里不能有半角冒号——冒号是 period 与
-// 事件的分隔符（如 16:38 必炸）。把分隔符之前（period 段）的冒号换全角，
-// 事件文本段的冒号是安全的（已实测）。仅在解析失败后调用，纯增益。
-function relaxTimelineColons(src) {
-  return src.split('\n').map((line) => {
-    const sep = line.search(/\s: /);
-    if (sep < 0) return line;
-    return line.slice(0, sep).replace(/:/g, '：') + line.slice(sep);
-  }).join('\n');
-}
-
-// 各图类型的解析失败兜底改写（在首次渲染失败后按源码类型选用）
-const MERMAID_RELAX = {
-  mindmap: relaxMindmapParens,
-  timeline: relaxTimelineColons,
-};
-
-async function renderMermaidSvg(id, src) {
-  const render = typeof window.mermaid.renderAsync === 'function'
-    ? window.mermaid.renderAsync : window.mermaid.render;
-  const res = await render(id, src);
-  // 兼容不同返回形态：SVG 字符串 / { svg } 对象 / DOM 容器
-  const svg = typeof res === 'string' ? res
-    : (res && typeof res.svg === 'string') ? res.svg
-    : (res && res.innerHTML) ? res.innerHTML : null;
-  if (!svg) throw new Error('render 返回不含 SVG');
-  return svg;
-}
-
-// 渲染单个 mermaid 块。mindmap 等异步图类型在 render 上会同步抛错（vendor 要求走
-// renderAsync），同步异常若穿透调用方循环会炸掉同消息后续块的渲染——整体 try/catch
-// 收敛为单块降级：失败保持代码块原样，邻居不受影响。
-async function renderMermaidBlock(pre) {
-  const code = pre.querySelector('code');
-  let src = code ? code.textContent : '';
-  if (!src.trim()) return;
-  const id = `mmd-${Date.now()}-${_mermaidSeq++}`;
-  try {
-    let svg;
-    try {
-      svg = await renderMermaidSvg(id, src);
-    } catch {
-      // 解析失败先清残留临时元素；按图类型做兜底改写后重试一次
-      document.getElementById(id)?.remove();
-      document.getElementById('d' + id)?.remove();
-      const type = src.trim().split(/\s/)[0];
-      const relax = MERMAID_RELAX[type];
-      const relaxed = relax ? relax(src) : null;
-      if (!relaxed || relaxed === src) throw new Error('不可兜底');
-      svg = await renderMermaidSvg(id, relaxed);
-    }
-    pre.dataset.mermaidDone = '1';
-    const fig = document.createElement('div');
-    fig.className = 'mermaid-figure';
-    fig.innerHTML = svg; // strict 模式下 mermaid 输出已自清洗
-    // 图卡片工具栏（复制/下载/新窗口三键）：只挂渲染成功的 SVG，失败的代码块不挂
-    attachFigToolbar(fig, { kind: 'svg', svg: fig.querySelector('svg') });
-    pre.replaceWith(fig);
-  } catch {
-    // 语法非法：清理 mermaid 遗留的临时元素，代码块保持原样（不重试）
-    document.getElementById(id)?.remove();
-    document.getElementById('d' + id)?.remove();
-    pre.dataset.mermaidDone = '1';
-  }
-}
-
-// 将 root 内 lang=mermaid 的代码块异步替换为 SVG。
-// 已处理/替换成功的块打 dataset 标记，重复调用（增量重渲染）不重复渲染。
-// 各块并发渲染互不 await：单块的失败或耗时不会拖住其他块。
 export function decorateMermaid(root) {
-  if (!root) return;
-  const blocks = [...root.querySelectorAll('.code-block')].filter((pre) => {
-    if (pre.dataset.mermaidDone) return false;
-    const lang = pre.querySelector('.code-lang');
-    return lang && lang.textContent.trim().toLowerCase() === 'mermaid';
-  });
-  if (blocks.length === 0) return;
-  loadMermaid().then(() => {
-    for (const pre of blocks) renderMermaidBlock(pre);
-  }).catch(() => { /* mermaid 脚本加载失败：代码块保持原样 */ });
+  if (!root || !caps().visual) return;
+  const extras = getAppExtras();
+  if (typeof extras.decorateMermaid === 'function') extras.decorateMermaid(root);
 }
 
 // ---------- Mermaid Lightbox（全屏查看器：滚轮缩放 + 拖拽平移 + 适配重置） ----------
@@ -631,8 +499,11 @@ export function renderMessages() {
     const node = buildMsgNode(m.role, m.content, false, m.context, m.reasoning, m.stopped, m.images);
     // M2:历史重建时为"完整回答"(有 requestId 且未被停止)挂知识保存入口,
     // 上下文取其前一条 user 消息(与流式路径的 userMsg 捕获语义一致)
-    if (m.role === 'assistant' && m.requestId && !m.stopped && i > 0 && list[i - 1].role === 'user') {
-      attachKnowledgeEntry(node, keepContextFrom(s, list[i - 1], m));
+    if (m.role === 'assistant' && m.requestId && !m.stopped && i > 0 && list[i - 1].role === 'user' && caps().knowledge) {
+      const extras = getAppExtras();
+      if (typeof extras.attachKnowledgeToAssistant === 'function') {
+        extras.attachKnowledgeToAssistant(node, s, list[i - 1], m, null);
+      }
     }
     els.messages.appendChild(node);
   }
@@ -655,7 +526,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
   if (role === 'user') {
     // 历史缩略图（方案 D 收敛定案）：thumb 为持久化的视觉索引（知道发过什么图）；
     // full 为内存态原图（当轮/面板存续期），点击放大。原图不持久化（各载体均被评审
-    // 否决：chrome.storage 爆配额 / IndexedDB 占浏览器配额且清浏览器静默丢失 / 后端
+    // 否决：持久化存储爆配额 / IndexedDB 占浏览器配额且清浏览器静默丢失 / 后端
     // 表与方案 A 防 SQLite 膨胀的立项矛盾）——重开面板后无 full，点击诚实提示重新
     // 截图核对，不展示糊图。旧消息/生成失败（无 thumb）兜底为 image-tag 图标。
     // F7：正文含 [[absorb-image:id]] 标记的新消息，缩略图在标记原位行内还原，
@@ -677,7 +548,12 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
           const holder = document.createElement('span');
           holder.className = 'fig-wrap';
           holder.appendChild(img);
-          attachFigToolbar(holder, { kind: 'bitmap', dataUrl: im.full });
+          if (caps().imageAttach) {
+            const extras = getAppExtras();
+            if (typeof extras.attachFigToolbar === 'function') {
+              extras.attachFigToolbar(holder, { kind: 'bitmap', dataUrl: im.full });
+            }
+          }
           row.appendChild(holder);
         } else {
           img.classList.add('no-full');
@@ -815,7 +691,9 @@ export function updateAskBtn() {
 export function renderHistoryList() {
   els.historyList.innerHTML = '';
   // 本地会话 ∪ 远端索引 stub（sessionId 去重，本地优先），按更新时间归并排序
-  const merged = [...state.sessions, ...remoteOnlyStubs().map((r) => ({ ...r, remote: true }))]
+  const history = historyExtras();
+  const remoteStubs = history && typeof history.remoteOnlyStubs === 'function' ? history.remoteOnlyStubs() : [];
+  const merged = [...state.sessions, ...remoteStubs.map((r) => ({ ...r, remote: true }))]
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   if (merged.length === 0) {
     const li = document.createElement('li');
@@ -843,7 +721,10 @@ export function renderHistoryList() {
       if (s.remote) {
         // 远端懒加载：详情拉取注入本地缓存后按本地会话打开；失败 toast 保持列表态
         li.classList.add('loading');
-        const loaded = await loadRemoteSession(s.sessionId);
+        const history = historyExtras();
+        const loaded = history && typeof history.loadRemoteSession === 'function'
+          ? await history.loadRemoteSession(s.sessionId)
+          : null;
         li.classList.remove('loading');
         if (!loaded) {
           showToast({ text: t('ui.remoteLoadFailed'), variant: 'warn' });

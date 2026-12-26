@@ -13,6 +13,16 @@ var AbsorbDocReader = (function () {
     return app.ActiveDocument;
   }
 
+  function isPdfDocument(doc) {
+    return !!doc && typeof doc.PageText === "function" && typeof doc.PageCount === "number";
+  }
+
+  function readPdfText(doc) {
+    // The desktop host can return a provisional count until DocumentText has been read.
+    var text = doc.DocumentText;
+    return typeof text === "string" && Number(doc.DocumentTextCount) > 0 ? text : "";
+  }
+
   function readSelection() {
     var app = getApp();
     var doc = activeDocument();
@@ -23,8 +33,9 @@ var AbsorbDocReader = (function () {
         at: nowISO()
       };
     }
-    var sel = app.Selection;
-    var range = sel && sel.Range ? sel.Range : null;
+    var pdf = isPdfDocument(doc);
+    var sel = pdf ? doc.Selection : app.Selection;
+    var range = !pdf && sel && sel.Range ? sel.Range : null;
     var text = "";
     var start = null;
     var end = null;
@@ -33,7 +44,7 @@ var AbsorbDocReader = (function () {
 
     if (sel) {
       try { selType = sel.Type; } catch (e) { /* ignore */ }
-      try { text = String(sel.Text || ""); } catch (e) { text = ""; }
+      try { text = String((pdf ? sel.Text() : sel.Text) || ""); } catch (e) { text = ""; }
     }
     if (range) {
       try { start = range.Start; } catch (e) { /* ignore */ }
@@ -72,8 +83,9 @@ var AbsorbDocReader = (function () {
       return { ok: false, error: "no_active_document", at: nowISO() };
     }
     var t0 = performance.now ? performance.now() : Date.now();
-    var range = doc.Range();
-    var text = String(range.Text || "");
+    var pdf = isPdfDocument(doc);
+    // DocumentText may contain separators or book metadata even when the text layer is empty.
+    var text = pdf ? readPdfText(doc) : String(doc.Range().Text || "");
     var truncated = false;
     if (text.length > maxChars) {
       text = text.slice(0, maxChars);
@@ -86,7 +98,7 @@ var AbsorbDocReader = (function () {
       documentName: safeName(doc),
       documentPath: safeFullName(doc),
       documentIdHint: buildDocIdHint(doc),
-      mode: "Range.Text",
+      mode: pdf ? "DocumentText" : "Range.Text",
       text: text,
       textLen: text.length,
       truncated: truncated,
@@ -196,7 +208,7 @@ var AbsorbDocReader = (function () {
     var url = "wps://document/" + encodeURIComponent(docId);
     var payload = {
       source: "wps",
-      documentType: "docx",
+      documentType: isPdfDocument(doc) ? "pdf" : "docx",
       documentName: safeName(doc),
       documentPath: safeFullName(doc),
       documentId: docId,
@@ -257,6 +269,24 @@ var AbsorbDocReader = (function () {
     return simpleHash(raw) + "-" + simpleHash(name);
   }
 
+  function getDocumentIdentity(doc) {
+    var d = doc;
+    if (!d) {
+      try { d = activeDocument(); } catch (e) { return null; }
+    }
+    if (!d) return null;
+    var instanceId = buildDocIdHint(d);
+    if (!instanceId) return null;
+    var path = safeFullName(d);
+    var saved = /[\\/]/.test(path);
+    return {
+      instanceId: instanceId,
+      fileKey: saved ? instanceId : "",
+      url: "wps://document/" + encodeURIComponent(instanceId),
+      title: safeName(d)
+    };
+  }
+
   function compareTextVsOpenXML() {
     var textRes = readFullText({ maxChars: 200000 });
     var xmlRes = readWordOpenXML({ maxChars: 400000 });
@@ -271,6 +301,8 @@ var AbsorbDocReader = (function () {
   }
 
   return {
+    isPdfDocument: isPdfDocument,
+    hasPdfText: function (doc) { return readPdfText(doc).trim() !== ""; },
     readSelection: readSelection,
     readFullText: readFullText,
     readWordOpenXML: readWordOpenXML,
@@ -278,6 +310,7 @@ var AbsorbDocReader = (function () {
     buildContextPayload: buildContextPayload,
     compareTextVsOpenXML: compareTextVsOpenXML,
     toLooseMarkdown: toLooseMarkdown,
-    buildDocIdHint: buildDocIdHint
+    buildDocIdHint: buildDocIdHint,
+    getDocumentIdentity: getDocumentIdentity
   };
 })();

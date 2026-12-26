@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const RAW_DIR = path.resolve(here, '..', '..', '..', 'docs', 'store', 'shots', 'raw');
+const RAW_DIR = path.resolve(here, '..', '..', '..', '..', 'docs', 'store', 'shots', 'raw');
 const ARTICLE_URL = `${FIXTURE_BASE}/store-article.html`;
 const PROMO_URL = `${FIXTURE_BASE}/store-promo.html`;
 

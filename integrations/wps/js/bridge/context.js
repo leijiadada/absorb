@@ -1,14 +1,12 @@
 /**
- * WPS Context Bridge：主网页（ribbon 宿主）与 Task Pane 之间的上下文传递。
- *
- * 官方机制优先使用 Application.PluginStorage（同加载项多网页共享，非持久化）。
- * 不预设 window.postMessage 一定可用；Task Pane 通过轮询版本号读取。
+ * WPS Context Bridge：Ribbon 宿主与 Task Pane 之间的动作事件队列。
+ * 通过 Application.PluginStorage 共享，Task Pane 轮询版本号读取。
  */
 var AbsorbContextBridge = (function () {
-  var CTX_KEY = "absorb_document_context";
-  var ACTION_KEY = "absorb_pending_action";
   var VER_KEY = "absorb_ctx_version";
-  var LOG_KEY = "absorb_bridge_log";
+  var QUEUE_KEY = "absorb_event_queue";
+  var SEQ_KEY = "absorb_event_seq";
+  var MAX_EVENTS = 20;
 
   function ps() {
     return window.Application && window.Application.PluginStorage;
@@ -23,92 +21,52 @@ var AbsorbContextBridge = (function () {
     return ver;
   }
 
-  function appendLog(entry) {
-    var store = ps();
-    if (!store) return;
-    var list = [];
-    try { list = JSON.parse(store.getItem(LOG_KEY) || "[]"); } catch (e) { list = []; }
-    list.push(Object.assign({ at: nowISO() }, entry));
-    if (list.length > 50) list = list.slice(list.length - 50);
-    store.setItem(LOG_KEY, JSON.stringify(list));
-  }
-
-  /** 仅小型状态：禁止把 fullText/pageMd 当总线（ask 时现读文档）。 */
-  function toStorageRef(ctx) {
-    var payload = ctx || {};
-    var sel = String(payload.selectedText || "");
-    var previewCap = 800;
-    return {
-      source: payload.source,
-      documentId: payload.documentId,
-      documentName: payload.documentName,
-      url: payload.url,
-      selectedText: sel.length > previewCap ? sel.slice(0, previewCap) : sel,
-      selectedTruncated: sel.length > previewCap,
-      selectedLen: sel.length,
-      start: payload.start,
-      end: payload.end,
-      contentHash: payload.contentHash,
-      fullTextOmitted: true,
-      pageMdOmitted: true,
-      fullTextLen: payload.fullTextLen || (payload.fullText ? payload.fullText.length : 0),
-      mode: payload.mode,
-      capturedAt: payload.capturedAt
-    };
-  }
-
-  function publishContext(ctx, action) {
-    var store = ps();
-    if (!store) {
-      return { ok: false, error: "PluginStorage 不可用" };
-    }
-    var payload = ctx || {};
-    var slim = toStorageRef(payload);
+  function readQueue(store) {
     try {
-      store.setItem(CTX_KEY, JSON.stringify(slim));
-    } catch (err) {
-      appendLog({ level: "warn", event: "context_write_failed", reason: (err && err.message) || String(err) });
-      return { ok: false, error: (err && err.message) || String(err) };
-    }
-    if (action) {
-      store.setItem(ACTION_KEY, JSON.stringify({
-        action: action,
-        at: nowISO(),
-        documentId: payload.documentId
-      }));
-    }
-    var ver = bump(action || "publish_context");
-    appendLog({ level: "info", event: "publish_ref", action: action || "", ver: ver, doc: payload.documentId });
-    return { ok: true, version: ver, slim: true };
-  }
-
-  function clearForDocumentSwitch(fromKey, toKey) {
-    var store = ps();
-    if (!store) return;
-    store.removeItem(CTX_KEY);
-    store.removeItem(ACTION_KEY);
-    store.removeItem("absorb_last_selection");
-    bump("document_switch");
-    appendLog({ level: "info", event: "document_switch", from: fromKey || "", to: toKey || "" });
-  }
-
-  function readContext() {
-    var store = ps();
-    if (!store) return null;
-    try {
-      return JSON.parse(store.getItem(CTX_KEY) || "null");
+      var list = JSON.parse(store.getItem(QUEUE_KEY) || "[]");
+      return Array.isArray(list) ? list : [];
     } catch (e) {
-      return null;
+      return [];
     }
   }
 
-  function consumeAction() {
+  function enqueueEvent(evt) {
     var store = ps();
-    if (!store) return null;
-    var raw = store.getItem(ACTION_KEY);
-    if (!raw) return null;
-    store.removeItem(ACTION_KEY);
-    try { return JSON.parse(raw); } catch (e) { return null; }
+    if (!store) return { ok: false, error: "PluginStorage 不可用" };
+    var list = readQueue(store);
+    if (list.length >= MAX_EVENTS) {
+      return { ok: false, error: "待处理事件过多，请先打开 Absorb 面板" };
+    }
+    var seq = Number(store.getItem(SEQ_KEY) || 0) + 1;
+    var item = Object.assign({
+      id: "evt-" + seq + "-" + Date.now(),
+      seq: seq,
+      at: nowISO()
+    }, evt || {});
+    list.push(item);
+    store.setItem(QUEUE_KEY, JSON.stringify(list));
+    store.setItem(SEQ_KEY, String(seq));
+    bump("enqueue_" + (item.action || "event"));
+    return { ok: true, event: item, pending: list.length };
+  }
+
+  function listEvents() {
+    var store = ps();
+    if (!store) return [];
+    return readQueue(store).slice().sort(function (a, b) {
+      return (Number(a && a.seq) || 0) - (Number(b && b.seq) || 0);
+    });
+  }
+
+  function ackEvent(id) {
+    var store = ps();
+    if (!store || !id) return { ok: false };
+    var list = readQueue(store);
+    var next = list.filter(function (e) { return !e || e.id !== id; });
+    if (next.length === list.length) return { ok: false, error: "事件不存在" };
+    store.setItem(QUEUE_KEY, JSON.stringify(next));
+    bump("ack");
+    return { ok: true, pending: next.length };
   }
 
   function version() {
@@ -117,19 +75,18 @@ var AbsorbContextBridge = (function () {
     return Number(store.getItem(VER_KEY) || 0);
   }
 
-  function getLog() {
+  function clearForDocumentSwitch() {
     var store = ps();
-    if (!store) return [];
-    try { return JSON.parse(store.getItem(LOG_KEY) || "[]"); } catch (e) { return []; }
+    if (!store) return;
+    try { store.removeItem("absorb_last_selection"); } catch (e) { /* ignore */ }
+    bump("document_switch");
   }
 
   return {
-    publishContext: publishContext,
-    readContext: readContext,
-    consumeAction: consumeAction,
+    enqueueEvent: enqueueEvent,
+    listEvents: listEvents,
+    ackEvent: ackEvent,
     version: version,
-    getLog: getLog,
-    clearForDocumentSwitch: clearForDocumentSwitch,
-    toStorageRef: toStorageRef
+    clearForDocumentSwitch: clearForDocumentSwitch
   };
 })();

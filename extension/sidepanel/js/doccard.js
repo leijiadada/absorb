@@ -10,7 +10,7 @@
 // 多文档类型扩展：DOC_TYPES 注册表（URL 识别 + 图标 + 建议问题），新类型加一项
 // 即可，渲染逻辑不感知具体格式。
 import { DOCCARDS_KEY } from './config.js';
-import { prepareDocument } from './net.js';
+import { prepareDocument } from './extension-api.js';
 import { t } from './i18n.js';
 
 // ---------- 文档类型注册表 ----------

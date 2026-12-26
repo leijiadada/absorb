@@ -11,7 +11,7 @@ import { test, expect, FIXTURE_BASE, MOCK_PORT, closeTestPages, type Page, type 
 import { selectNeedle } from '../fixtures/select-text';
 
 const MOCK_BASE = `http://127.0.0.1:${MOCK_PORT}`;
-const CORPUS_DIR = path.resolve(process.cwd(), '..', '..', 'docs', 'page-corpus');
+const CORPUS_DIR = path.resolve(process.cwd(), '..', '..', '..', 'docs', 'page-corpus');
 
 // 每页一条冒烟：needle=划词目标（语料 query keywords 人工复核过的独特词），
 // assertContains 取「扩展主内容提取后仍在正文」的词（语料 mustContain 是全 DOM

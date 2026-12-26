@@ -1,6 +1,7 @@
 // Absorb 阅读助手 - 网络层
 // 职责：桥端口发现、连接重试、SSE 流解析、/api/ask 与 /api/cancel 通信。不碰 DOM。
 import { t, errorByCode } from './i18n.js';
+import { getHost } from './host/index.js';
 
 // 敏感日志开关：提交 payload 含用户问题与页面内容，发布版保持静默，排查时临时打开
 const DEBUG = false;
@@ -14,7 +15,8 @@ let _portInflight = null;
 // 底层查询：{port, token, hostStatus}（hostStatus 为 SW 的宿主连接分类，见 background.js）
 function queryBridge() {
   if (_portInflight) return _portInflight; // 并发调用共享同一次查询
-  _portInflight = chrome.runtime.sendMessage({ type: 'get-bridge-port' })
+  _portInflight = Promise.resolve()
+    .then(() => getHost().bridge.query())
     .then((resp) => ({
       port: resp && typeof resp.port === 'number' ? resp.port : 0,
       token: (resp && typeof resp.token === 'string') ? resp.token : '',
@@ -57,20 +59,10 @@ function desktopUnavailableError(hostStatus) {
 // 直接请求会把内容发给复用该端口的其他本机进程。
 async function probeDesktopHealth(port) {
   if (!port) return false;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), HEALTH_PROBE_TIMEOUT_MS);
   try {
-    const resp = await fetch(`http://localhost:${port}/health`, {
-      signal: ctrl.signal,
-      cache: 'no-store'
-    });
-    if (!resp.ok) return false;
-    const data = await resp.json().catch(() => null);
-    return !!(data && data.service === 'absorb-agent' && data.ok === true);
+    return !!(await getHost().bridge.probeHealth(port, HEALTH_PROBE_TIMEOUT_MS));
   } catch {
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -86,7 +78,12 @@ export async function resolveBridgeCreds() {
   const probe = await queryBridge();
   if (!probe.port) return null;
   if (!(await probeDesktopHealth(probe.port))) return null;
-  return { port: probe.port, token: probe.token || '', hostStatus: probe.hostStatus };
+  return {
+    port: probe.port,
+    token: probe.token || '',
+    hostStatus: probe.hostStatus,
+    base: getHost().bridge.baseUrl(probe.port)
+  };
 }
 
 export { authHeaders };
@@ -95,7 +92,7 @@ export { authHeaders };
 async function desktopSession() {
   const creds = await resolveBridgeCreds();
   if (!creds) return null;
-  return { base: `http://localhost:${creds.port}`, token: creds.token || '' };
+  return { base: creds.base, token: creds.token || '' };
 }
 
 // 提问/续答前解析 base+token：端口缺失区分未安装，端口存在但探测失败按未启动处理。
@@ -103,7 +100,7 @@ async function resolveAskCreds() {
   const probe = await queryBridge();
   if (!probe.port) throw desktopUnavailableError(probe.hostStatus);
   if (!(await probeDesktopHealth(probe.port))) throw desktopUnavailableError('installed');
-  return { base: `http://localhost:${probe.port}`, token: probe.token || '' };
+  return { base: getHost().bridge.baseUrl(probe.port), token: probe.token || '' };
 }
 
 // ---------- 网络重试（静默版） ----------
@@ -155,19 +152,63 @@ export function classifyNetError(e) {
   return t('errors.unknown');
 }
 
+const CANCEL_RETRY_DELAYS_MS = [120, 240, 480, 960];
+const CANCEL_FETCH_TIMEOUT_MS = 2000;
+
+export async function requestCancel(sessionId, options) {
+  if (!sessionId) return { ok: false, status: 'no-session', canceled: null };
+  const opts = options || {};
+  const delays = Array.isArray(opts.delays) ? opts.delays : CANCEL_RETRY_DELAYS_MS;
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : CANCEL_FETCH_TIMEOUT_MS;
+  let last = { ok: false, status: 'unconfirmed', canceled: null };
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt - 1]));
+    }
+    let creds = null;
+    try {
+      creds = await resolveBridgeCreds();
+    } catch {
+      creds = null;
+    }
+    if (!creds) return { ok: false, status: 'unconfirmed', canceled: null };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${creds.base}/api/cancel`, {
+        method: 'POST',
+        headers: authHeaders(creds.token, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ sessionId }),
+        signal: ctrl.signal
+      });
+      if (!resp.ok) {
+        last = { ok: false, status: 'unconfirmed', canceled: null };
+        continue;
+      }
+      const data = await resp.json().catch(() => null);
+      if (data && data.canceled === true) {
+        return { ok: true, status: 'confirmed', canceled: true };
+      }
+      if (data && data.canceled === false) {
+        last = { ok: false, status: 'unconfirmed', canceled: false };
+        continue;
+      }
+      last = { ok: false, status: 'unconfirmed', canceled: null };
+    } catch {
+      return { ok: false, status: 'unconfirmed', canceled: null };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return last;
+}
+
 // 主动停止：请求后端中断指定会话对应的 run（与连接断开关联）。
 // 后端 run 已开启 DetachedCancel，不会随连接关闭被取消，必须显式调用该接口。
 // 无需重试；fire-and-forget，失败/端口未知不影响本地"已停止"展示。
 export function cancelRun(sessionId) {
   if (!sessionId) return;
-  resolveBridgeCreds().then((creds) => {
-    if (!creds) return;
-    fetch(`http://localhost:${creds.port}/api/cancel`, {
-      method: 'POST',
-      headers: authHeaders(creds.token, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ sessionId })
-    }).catch((e) => console.error('[Absorb] 取消请求失败:', e));
-  });
+  requestCancel(sessionId, { delays: [] }).catch((e) => console.error('[Absorb] 取消请求失败:', e));
 }
 
 // 拉取当前默认模型能力标志（/api/capabilities，视觉软闸数据源）。
@@ -176,7 +217,7 @@ export async function fetchCapabilities() {
   try {
     const creds = await resolveBridgeCreds();
     if (!creds) return null;
-    const resp = await fetch(`http://localhost:${creds.port}/api/capabilities`, {
+    const resp = await fetch(`${creds.base}/api/capabilities`, {
       headers: authHeaders(creds.token)
     });
     if (!resp.ok) return null;
@@ -247,7 +288,7 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
     sessionId: sessionId || ''
   };
   // 当前浏览页（getActivePage 已过滤非 http(s)，采集失败为 null 静默降级）
-  if (page && page.url) payload.page = page;
+  if (page && page.url) payload.page = getHost().document.toPagePayload(page);
   // 图片附件：随请求发送（后端按 images[].id 关联 question 中的 [[absorb-image:id]]
   // 占位符产出有序 ContentParts，F8；dataURL 侧栏已压至单张 ≤20MB）
   if (Array.isArray(images) && images.length) {
@@ -412,24 +453,7 @@ export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onR
 // reportVisualErrors 终帧可视化解析告警批量上报（fire-and-forget）：桥不在
 // （桌面端未启动/CLI 模式）或网络失败一律静默——上报永不影响渲染主链路。
 // 服务端对 component/message 做白名单与截断，这里只做最基本的形态收敛。
-export async function reportVisualErrors(errors) {
-  if (!Array.isArray(errors) || !errors.length) return;
-  try {
-    const sess = await desktopSession();
-    if (!sess) return;
-    const events = errors.slice(0, 50).map((e) => ({
-      line: Number(e && e.line) || 0,
-      component: String((e && e.component) || '').slice(0, 60),
-      message: String((e && e.message) || '').slice(0, 300),
-      repaired: !!(e && e.repaired),
-    }));
-    await fetch(sess.base + '/api/telemetry/visual', {
-      method: 'POST',
-      headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ events }),
-    });
-  } catch { /* 静默：观测通道不构成功能依赖 */ }
-}
+
 
 // ---------- 知识保存（M2 吸收闭环） ----------
 
@@ -437,51 +461,13 @@ export async function reportVisualErrors(errors) {
 // 后端始终 200：ok=false 表示降级（模型不可用/材料不足/端点未配置），title 为
 // 服务端兜底（问题截断）。网络层任何失败同样返回 {ok:false,title:'',summary:''}，
 // 由面板本地兜底——草稿降级不是错误，用户仍可手写后保存。8s 超时防面板久等。
-export async function fetchKnowledgeDraft({ question, answer, quote }) {
-  try {
-    const sess = await desktopSession();
-    if (!sess) return { ok: false, title: '', summary: '' };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    try {
-      const resp = await fetch(sess.base + '/api/knowledge/draft', {
-        method: 'POST',
-        headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ question: question || '', answer: answer || '', quote: quote || '' }),
-        signal: ctrl.signal
-      });
-      if (!resp.ok) return { ok: false, title: '', summary: '' };
-      return await resp.json();
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (e) {
-    console.error('[Absorb] 知识草稿拉取失败（降级为手写）:', e);
-    return { ok: false, title: '', summary: '' };
-  }
-}
+
 
 // 保存知识条目（POST /api/knowledge，幂等）。返回 {created, item}：
 // created=true 新建（201），false 幂等命中（200，同 origin 二元组已保存过）。
 // 走 fetchWithRetry（POST 幂等，连接类错误重试安全）；HTTP 错误抛出带 message
 // 的 Error（服务端 message 已是中文用户文案），由面板行内展示。
-export async function saveKnowledge(payload) {
-  const sess = await desktopSession();
-  if (!sess) throw new Error(t('errors.desktopNotReady'));
-  const resp = await fetchWithRetry(sess.base + '/api/knowledge', {
-    method: 'POST',
-    headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload)
-  });
-  if (!resp.ok) {
-    let msg = '';
-    try { msg = (await resp.json())?.message || ''; } catch { /* body 非 JSON，用通用文案 */ }
-    const err = new Error(msg || t('errors.knowledge.saveFailed'));
-    err.status = resp.status;
-    throw err;
-  }
-  return await resp.json();
-}
+
 
 // 文档准备（PDF 解读 PR3）：POST /api/page/prepare，服务端获取并提取文档正文
 // 后落库，返回 {documentId,url,finalUrl,title,contentType,status,charCount,byteSize,truncated,message}
@@ -489,29 +475,4 @@ export async function saveKnowledge(payload) {
 // 分类状态（needs_auth/too_large 等）是 200 + status 产品语义，由调用方渲染；仅
 // 请求体解析失败 400、内部错误 500。不加连接重试：这是最长 10 分钟的长操作
 // （与服务端 prepareTimeout 对齐），失败重试由用户在文档卡上显式点"重试"。
-export async function prepareDocument(url, title, externalSignal) {
-  const sess = await desktopSession();
-  if (!sess) throw new Error(t('errors.desktopNotReady'));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10 * 60 * 1000);
-  if (externalSignal) {
-    if (externalSignal.aborted) ctrl.abort();
-    else externalSignal.addEventListener('abort', () => ctrl.abort(), { once: true });
-  }
-  try {
-    const resp = await fetch(sess.base + '/api/page/prepare', {
-      method: 'POST',
-      headers: authHeaders(sess.token, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ url, title: title || '' }),
-      signal: ctrl.signal
-    });
-    if (!resp.ok) {
-      let msg = '';
-      try { msg = (await resp.json())?.error || ''; } catch { /* body 非 JSON */ }
-      throw new Error(msg || t('doccard.errorGeneric'));
-    }
-    return await resp.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
+
