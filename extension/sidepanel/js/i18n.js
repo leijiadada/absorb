@@ -23,7 +23,7 @@ const zh = {
     screenshotUnsupported: '当前页面不支持截图，请改用上传或粘贴图片。',
     screenshotFailed: '截图失败，请重试或改用上传图片。',
   },
-  // 知识保存面板（M2 吸收闭环）
+  // 知识保存面板
   knowledge: {
     entry: '把这次理解留下来',
     title: '吸收这次理解',
@@ -150,19 +150,19 @@ const zh = {
     errorGeneric: '读取失败，请稍后重试。',
     errorTimeout: '读取超时，请检查网络后重试。',
   },
-  // 本地文件访问引导卡（B4）：扩展拿不到本地文件地址且未授权时显示
+  // 本地文件访问引导卡：扩展拿不到本地文件地址且未授权时显示
   fileaccess: {
     title: '需要开启本地文件访问',
     desc: '读取本地 PDF 需要授权扩展访问文件网址。当前无法获取本地文件地址。',
     btn: '去设置',
     hint: '打开「允许访问文件网址」开关后回到此面板，会自动继续。',
   },
-  // 网页建议 chips（doc-suggestions §4.4）：普通网页空态区，pageMd 标题组句
+  // 网页建议 chips：普通网页空态区，从 pageMd 标题组句
   webchips: {
     title: '你可能想了解',
     question: '文中〈{title}〉这部分讲了什么？',
   },
-  // 文档工具栏（PR4：输入框上方单行条 + 展开面板）
+  // 文档工具栏
   docbar: {
     chars: '{chars} 字',
     expand: '展开文档信息',
@@ -383,7 +383,7 @@ const en = {
     errorGeneric: 'Read failed. Please try again later.',
     errorTimeout: 'Read timed out. Check your network and retry.',
   },
-  // Local file access guide card (B4): shown when the extension cannot obtain
+  // Local file access guide card: shown when the extension cannot obtain
   // the local file address and access is not granted yet
   fileaccess: {
     title: 'Local file access required',
@@ -391,13 +391,12 @@ const en = {
     btn: 'Open settings',
     hint: 'Turn on "Allow access to file URLs", then come back to this panel to continue automatically.',
   },
-  // Web suggestion chips (doc-suggestions §4.4): empty-state on plain pages,
-  // questions composed from pageMd headings
+  // Web suggestion chips: empty-state on plain pages, composed from pageMd headings
   webchips: {
     title: 'You may want to know',
     question: 'What does the section "{title}" cover?',
   },
-  // Document toolbar (PR4: single-row bar above the input + expandable panel)
+  // Document toolbar
   docbar: {
     chars: '{chars} chars',
     expand: 'Expand document info',
@@ -506,7 +505,7 @@ export function t(key, params = {}) {
 // data-i18n → textContent；data-i18n-placeholder → 写回 data-placeholder
 // （contenteditable 占位由 CSS attr(data-placeholder) 渲染）；
 // data-i18n-tip → 写回 data-tip（自定义 CSS 气泡文案）；
-// data-i18n-aria → aria-label（图标按钮的无障碍名，不再借道原生 title）
+// data-i18n-aria → aria-label（图标按钮的无障碍名）
 export function applyDomI18n(root = document) {
   document.documentElement.lang = uiLang;
   root.querySelectorAll('[data-i18n]').forEach((el) => {

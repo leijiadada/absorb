@@ -1,12 +1,7 @@
-// Absorb Visual Explanation - DSL v1 解析器
-// 零依赖纯函数：不引用 DOM、不 import 任何 Absorb 模块，可整体拷走复用。
-// 职责：① 从回答全文切分出 :::absorb-visual 块（parseVisualSegments）
-//      ② 把块内原文解析为结构化文档（parseVisualDocument：frontmatter + 前导 + 分节 + 组件）
-// 语法契约见同目录 SPEC.md。解析失败不抛异常的关键路径只有一条原则：
-// 外层容器缺失 → 不产生 visual 段；内层组件畸形 → 该组件退化为 markdown 块。
-// 错误策略（借鉴 answer-me-with-html 的错误收集）：全程收集而非 fail-fast——
-// 各解析入口可传 errors 数组，收 {line, component, message}（line 为该层级内 1-based
-// 行号），调用方决定展示/上报；不传则静默（兼容既有调用）。
+// Absorb Visual Explanation - DSL v1 解析器（零依赖纯函数）
+// 职责：① parseVisualSegments 从回答全文切分 :::absorb-visual 块
+//      ② parseVisualDocument 把块内原文解析为 frontmatter + 前导 + 分节 + 组件
+// 容错原则：外层容器缺失不产出 visual 段，内层畸形组件退化为 markdown；可选 errors 数组收集诊断。
 
 // ---------- 输入归一化 ----------
 
@@ -59,17 +54,11 @@ function matchComponentOpen(line) {
 
 // ---------- ① 分段：从全文切出 absorb-visual 块 ----------
 
-// 返回 [{type:'md', text} | {type:'visual', raw, closed}]
-// raw 为容器开行（含）到闭合行（含）之间的原文（不含闭合行）。
-// 闭合规则：裸冒号数与开行**相等**的裸冒号行（fence 内不生效）——组件用 4 冒号开闭，
-// 不会被外层误判为闭合。到文末未闭合 → closed:false（仍交由渲染层宽容渲染），
-// 并向 errors（若提供）记一条错误。
-// errors（可选）：收集 {line, component, message}，line 为全文 1-based 行号。
+// 从全文切出 [{type:'md', text} | {type:'visual', raw, closed}]；
+// 裸冒号数与开行相等的顶层行闭合容器，文末未闭合仍宽容渲染。
 export function parseVisualSegments(content, errors) {
   const lines = normalizeInput(content).split('\n');
-  // 隐式容器兜底：整篇没有任何 :::absorb-visual 容器、却出现组件围栏时启用
-  // （线上故障：模型写对了 ```tree 但漏开容器，组件静默退化成代码块）。
-  // 仅在"全文无容器"时生效——已有容器说明格式对了，不再猜测，避免误提升示例代码。
+  // 仅全文无显式容器时启用隐式组件围栏兜底，避免已有容器时误提升示例代码
   if (!hasAnyContainer(lines)) return parseImplicitComponents(lines, errors);
   const segs = [];
   const pushMd = (from, to) => {
@@ -91,10 +80,7 @@ export function parseVisualSegments(content, errors) {
     const open = matchContainerOpen(line);
     if (open > 0) {
       if (i > mdStart) pushMd(mdStart, i);
-      // 收集到闭合行（顶层裸冒号数 == 开行）或文末。
-      // 就近闭合：容器体内一旦有组件开行（:::name，含 3 冒号），裸冒号行先闭组件，
-      // 只有顶层（无组件打开）的裸冒号行才闭容器——避免组件的闭合行把容器提前关掉
-      // （曾导致正文外溢 / 末尾出现孤儿 :::，见 SPEC.md 闭合规则）。
+      // 就近闭合：有组件打开时裸冒号行先闭组件，顶层裸冒号行才闭容器
       let j = i + 1;
       let closed = false;
       let comp = 0; // 当前打开的组件冒号数（0 = 无）
@@ -198,13 +184,10 @@ function parseImplicitComponents(lines, errors) {
 
 // ---------- frontmatter（简单 key: value，不支持嵌套结构） ----------
 
-// frontmatter 键白名单（version 为历史兼容，SPEC 只承诺三个键）。
+// frontmatter 键白名单
 const FRONTMATTER_KEY = /^(template|title|subtitle|version)\s*:/i;
 
-// 键行串消费（frontmatter 自愈）：从 from 起连续识别元信息键行写入 meta，
-// 首个非键行即正文起点。修复 2026-11 线上泄漏：`---` 不成对或整体缺失时，
-// `template:/title:/subtitle:` 行原本整段漏成可见正文。至少消费到一个键行才生效，
-// 否则原文返回（普通正文以 "title: " 开头等罕见形状不受影响）。
+// frontmatter 自愈：`---` 缺失或不成对时消费首部连续元信息键行，防元信息漏成可见正文
 function consumeFrontmatterKeyRun(lines, from, meta) {
   let i = from;
   let consumed = 0;
@@ -321,12 +304,7 @@ function scanComponents(lines, errors, baseLine = 1) {
   return blocks;
 }
 
-// 表格分隔行自动修复（借鉴 answer-me-with-html checkTables）：
-// LLM 高频失误是表格漏写 `| --- |` 分隔行——marked 不识别为表格。检测"表头行 +
-// 紧跟另一个 | 行但后者不是分隔行"则在两者之间插入自动生成的分隔行。
-// 只认**表格首行**（上一行不是表格行）：否则正常多行表格的每两行之间都会被插一条
-// `| --- |`（线上故障，截图可见表格里多出 --- 行）。
-// 围栏内不处理；列数按未转义 | 计数（\| 转义的表格少见，修复场景以简单表格为主）。
+// 表格分隔行自动修复：仅在表格首行后紧跟非分隔行时补 `| --- |`（避免多行表格被逐行插入分隔行）；围栏内跳过
 export function fixMarkdownTables(text) {
   const lines = String(text || '').split('\n');
   const isRow = (s) => /^\s*\|.+\|?\s*$/.test(s);
@@ -443,8 +421,7 @@ function parseTimelineLines(lines) {
   return items;
 }
 
-// tree 行：缩进层级（2 空格 = 1 层，tab = 1 层），`- `/`* ` 前缀剥除，纯文本行同样成节点。
-// 检测 Mermaid 习惯写法（`A[标签]` / `A(标签)`）→ 记入 errors 提示改写（借鉴上游 checkMermaidIds）。
+// tree 行：2 空格或 tab 表示一层，剥除列表前缀；检测到 Mermaid 节点写法时记录提示
 function parseTreeLines(lines, errors, line) {
   const root = { label: '', text: '', children: [] };
   const stack = [{ indent: -1, node: root }];

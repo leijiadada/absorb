@@ -11,8 +11,8 @@ import { addPastedImages, genAssetId } from '../image.js';
 // 拆分文本、原位替换为内联引用节点（私有区字符不会出现在正常剪贴板内容里）
 const SENT_SPLIT = /(\uE000\d+\uE001)/;
 
-// 统一粘贴入口：面板内所有 paste 行为只经这一个 document capture 监听。
-// 优先级（8.md §2.2）：图片文件参与图文配对 > text/html（白名单转 Markdown）> text/plain。
+// 统一粘贴入口：面板内所有 paste 行为只经此监听。
+// 优先级：图片文件参与图文配对 > text/html（白名单转 Markdown）> text/plain。
 let _clipboardBound = false;
 
 export function initClipboard() {
@@ -32,7 +32,7 @@ export function initClipboard() {
       ? 0
       : imgRefs.filter((r) => /^https?:\/\//.test(r.url)).length;
     if (files.length > 0 || match.dataUris.length > 0 || remoteCount > 0) {
-      // 视觉软闸（F8 前端层）：非视觉模型时粘贴图片入口禁用 + 提示（与图片按钮同口径）
+      // 视觉软闸：非视觉模型时禁用粘贴图片并提示
       if (!hasVisionModel()) {
         e.preventDefault();
         e.stopPropagation();

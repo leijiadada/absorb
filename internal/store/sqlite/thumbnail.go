@@ -1,23 +1,8 @@
 package sqlite
 
-// 多模态落库降级（方案 A，design/image-pipeline-plan.md）：dataURL 图片在 AppendEvent
-// 落库前降采样为缩略图（替换原 part），控制 SQLite 体积的同时为跨轮上下文保留视觉参考
-// （SDK scope 重放与工作集 L1 注入共用库内缩略图）。纯标准库实现，不引第三方依赖。
-//
-// 降级策略（downscaleImagePart）：
-//   - 外链图（http/https）：体积本身可控（仅 URL 数十字节），原样保留——视觉模型跨轮
-//     仍可经 URL 取图；非视觉模型由 openai 层 WithTextOnlyMessageContent（见 chat/agent.go）
-//     在序列化时剥离 image part，无 1210 风险；
-//   - dataURL 图：解码 → 最长边超限时均值池化缩到 192px → JPEG q60 重编码替换原 URL；
-//     小图（≤192px）已为 KB 级，原样保留避免二次编码损耗；
-//   - 解码/编码失败（损坏数据、webp 等标准库不支持的格式）：返回 false，调用方丢弃
-//     （维持旧策略「落库剥离」，宁缺勿错，不阻断落库）。
-//
-// 透明通道说明：均值池化输出 RGBA，标准库 JPEG 编码忽略 alpha——含透明的 PNG 缩略图
-// 透明区呈黑色。截图类图片基本不透明，可接受。
-//
-// 位置说明：本文件置于 sqlite 包而非 chat 包——降级仅被 AppendEvent 调用，且 chat 已
-// import store，反向依赖会成环。
+// 多模态落库降级：AppendEvent 落库前将超限 dataURL 图片降采样为 192px JPEG 缩略图，
+// 外链图与 ≤192px 小图原样保留，解码/编码失败时丢弃该 image part。
+// 注意：标准库 JPEG 编码忽略 alpha，透明 PNG 缩略图透明区会呈黑色。
 
 import (
 	"bytes"

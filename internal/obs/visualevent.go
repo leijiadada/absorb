@@ -20,7 +20,7 @@ const (
 	visualEventMaxMsgBytes = 200
 )
 
-// visualEvent 面板单条可视化解析告警（与 visual 包 errors 数组元素同形）。
+// visualEvent 面板单条可视化解析告警。
 type visualEvent struct {
 	Line      int    `json:"line"`
 	Component string `json:"component"`
@@ -47,7 +47,7 @@ func (h *VisualEventHTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /api/telemetry/visual", h.preflight)
 }
 
-// preflight 扩展跨域预检（与 bridge.CorsPreflight 同形；obs 不反向依赖 bridge 包，本地持有）。
+// preflight 处理跨域预检（obs 不依赖 bridge，本地实现）。
 func (h *VisualEventHTTP) preflight(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")

@@ -106,10 +106,8 @@ async function resolveAskCreds() {
 // ---------- 网络重试（静默版） ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 仅连接类错误重试：TypeError=连接拒绝(服务未启动)、AbortError=连接超时。
-// HTTP 状态码错误(4xx/5xx)请求已到达服务端,不在此层重试,由调用方分类处理。
-// connectTimeoutMs 只覆盖到 fetch resolve(headers 到达),SSE 流阶段不设超时
-// (思考模式+expand_context+LLM 推理正常链路可超 60s,误杀代价大于收益)。
+// 仅连接类错误（连接拒绝/超时）重试；HTTP 4xx/5xx 已达服务端不在此层重试。
+// connectTimeoutMs 仅覆盖到响应头到达，SSE 流阶段不设超时以免误杀长推理。
 export async function fetchWithRetry(url, opts = {},
     { attempts = 3, delays = [1000, 2000], connectTimeoutMs = 5000, externalSignal } = {}) {
   for (let i = 0; ; i++) {
@@ -144,7 +142,7 @@ export async function fetchWithRetry(url, opts = {},
 export function classifyNetError(e) {
   if (e && e.name === 'AbortError') return t('errors.connectionTimeout');
   if (e instanceof TypeError) return t('errors.serviceNotRunning');
-  // E3/E4/E5 的 Error.message 已是 i18n 文案,直接返回;未知错误兜底
+  // Error.message 已有本地化文案时直接返回；未知错误兜底
   if (e && e.message) {
     console.error('[Absorb] 网络错误详情:', e);
     return e.message;
@@ -229,16 +227,8 @@ export async function fetchCapabilities() {
   }
 }
 
-// 调用 Go 服务 /api/ask，解析 SSE 流，逐 token 回调
-// 返回 { sessionId, broken }：
-//   broken=true 表示 SSE 流中途断开(未收到 done 事件)，由调用方提供手动重试入口
-// externalSignal:调用方传入的 AbortSignal,用户点"停止"时 abort,停止本地读取仅影响渲染
-// ctxQuotes: 本次引用的划词数组 [{seq,text,paragraph,pageContext,url,pageMd}]（按输入顺序）
-//   后端当前只认单条 context: context 取第一条(供页面缓存/参考)，全部引用文本以
-//   quoteTexts 数组随行，由后端统一渲染进 <reference_material>（分节编号）。
-//   question 只承载用户问题，[[n]] 占位替换为引用锚点。
-// page: 当前浏览页 {url,title,pageMd} | null（无划词提问时后端注入 <page_content>/
-// <page_url>：pageMd 非空注入页面内容（省 fetch_page），空则仅 URL 提示模型按需 fetch_page）
+// 调用 /api/ask 并解析 SSE 流；返回 { sessionId, requestId, associations, pending, askUser, broken }。
+// broken=true 表示流中途断开未收到 done。ctxQuotes 首条作为页面缓存主源，全部引用经 quoteTexts 随行。
 export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasoning, externalSignal, onSession, page, images = [], onPhase = null) {
   const quotes = Array.isArray(ctxQuotes) ? ctxQuotes : [];
   // 问题中标签占位 [[n]] 的替换形态：
@@ -274,9 +264,7 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
     pageMd: page.pageMd,
     contentStatus: page.contentStatus || ''
   } : null);
-  // 页面配图元数据（W9）：source=page 的资产对应 <page_images> 块，向模型声明
-  // "当前网页实际发送了哪些视觉材料与编号"。仅当轮消费不落页面缓存；order
-  // 后端会按附件数组实际顺序重排，此处仅占位
+  // source=page 的配图元数据供后端组装 <page_images> 块（order 由后端按数组顺序重排）
   const pageImageMetas = (Array.isArray(images) ? images : [])
     .map((m, i) => (m && m.source === 'page' ? { id: m.id, alt: m.alt || '', order: i } : null))
     .filter(Boolean);
@@ -287,10 +275,8 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
     context,
     sessionId: sessionId || ''
   };
-  // 当前浏览页（getActivePage 已过滤非 http(s)，采集失败为 null 静默降级）
   if (page && page.url) payload.page = getHost().document.toPagePayload(page);
-  // 图片附件：随请求发送（后端按 images[].id 关联 question 中的 [[absorb-image:id]]
-  // 占位符产出有序 ContentParts，F8；dataURL 侧栏已压至单张 ≤20MB）
+  // 后端按 images[].id 关联 question 中的 [[absorb-image:id]] 占位符产出有序内容块
   if (Array.isArray(images) && images.length) {
     payload.images = images.map((m) => ({ id: m.id, source: m.source, alt: m.alt, dataUrl: m.dataUrl, mime: m.mime, w: m.w, h: m.h }));
   }
@@ -315,8 +301,8 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   const decoder = new TextDecoder();
   let buf = '';
   let gotSessionId = sessionId || '';
-  let associations = null; // M3.1：done 前下发的关联卡片数据（无命中为 null）
-  let askUser = null; // ask_user 挂起：模型提问卡片数据（ticketId/question/options）
+  let associations = null; // done 前下发的关联卡片数据
+  let askUser = null; // ask_user 挂起卡片数据
 
   while (true) {
     const { done, value } = await reader.read();
@@ -356,8 +342,7 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
           candidates: Array.isArray(evt.candidates) ? evt.candidates : []
         };
       } else if (evt.done) {
-        // requestId 随 done 下发（M1）：保存知识时作 originEventId 回传（与 sessionId 组幂等二元组）
-        // pending:true 表示本轮以 ask_user 提问终止，续答经 /api/ask/answer
+        // requestId 供保存知识作 originEventId 幂等回传；pending 表示本轮以 ask_user 挂起
         return {
           sessionId: gotSessionId,
           requestId: evt.requestId || '',
@@ -447,32 +432,4 @@ export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onR
   }
   return { requestId, pending: false, askUser: null, broken: true };
 }
-
-// ---------- 可视化解析告警上报 ----------
-
-// reportVisualErrors 终帧可视化解析告警批量上报（fire-and-forget）：桥不在
-// （桌面端未启动/CLI 模式）或网络失败一律静默——上报永不影响渲染主链路。
-// 服务端对 component/message 做白名单与截断，这里只做最基本的形态收敛。
-
-
-// ---------- 知识保存（M2 吸收闭环） ----------
-
-// 拉取保存面板预填草稿（POST /api/knowledge/draft）。
-// 后端始终 200：ok=false 表示降级（模型不可用/材料不足/端点未配置），title 为
-// 服务端兜底（问题截断）。网络层任何失败同样返回 {ok:false,title:'',summary:''}，
-// 由面板本地兜底——草稿降级不是错误，用户仍可手写后保存。8s 超时防面板久等。
-
-
-// 保存知识条目（POST /api/knowledge，幂等）。返回 {created, item}：
-// created=true 新建（201），false 幂等命中（200，同 origin 二元组已保存过）。
-// 走 fetchWithRetry（POST 幂等，连接类错误重试安全）；HTTP 错误抛出带 message
-// 的 Error（服务端 message 已是中文用户文案），由面板行内展示。
-
-
-// 文档准备（PDF 解读 PR3）：POST /api/page/prepare，服务端获取并提取文档正文
-// 后落库，返回 {documentId,url,finalUrl,title,contentType,status,charCount,byteSize,truncated,message}
-// （documentId = documents.id UUID，M0 起不再是 URL）。
-// 分类状态（needs_auth/too_large 等）是 200 + status 产品语义，由调用方渲染；仅
-// 请求体解析失败 400、内部错误 500。不加连接重试：这是最长 10 分钟的长操作
-// （与服务端 prepareTimeout 对齐），失败重试由用户在文档卡上显式点"重试"。
 

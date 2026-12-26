@@ -88,9 +88,8 @@ func (ss *sqliteStore) deleteState(ctx context.Context, table, appName, userID, 
 	return err
 }
 
-// SavePageText 保存（覆盖）某 scope 的页面结构化文本缓存（expand_context 本地
-// 检索用）。scopeID 为页面 URL（内部规范化），空串表示无 scope 的会话级缓存；
-// 同会话多页面各存一行，互不覆盖。pageTitle 顺带落库，供 scope 卡片使用。
+// SavePageText 保存（覆盖）某 scope 的页面结构化文本缓存。
+// scopeID 为页面 URL（内部规范化），空串表示会话级缓存；同会话多页面互不覆盖。
 func (ss *sqliteStore) SavePageText(ctx context.Context, app, user, sessionID, scopeID, pageTitle, pageText string) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()

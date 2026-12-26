@@ -19,13 +19,8 @@ export const state = {
 };
 export const settings = {};
 
-// ComposerAsset 统一图片资产（8.md §2.4，内存态不持久化）：截图/上传/粘贴
-// 共用同一模型与唯一增删入口（addComposerAsset/removeComposerAsset，image.js）。
-// id 供正文内联引用与 [[absorb-image:id]] 有序协议（后端 G2）关联；
-// source 标记来源，payload 组装（F8）与页面图压缩策略（F6）按 source 分流。
-// 提交时随请求发送，不写入持久化存储（base64 会瞬间撑爆配额），
-// 提交后由 conversation.js 清空。
-// 结构：[{ id, type:'image', source, dataUrl, mime, w, h, alt, sourceUrl, thumb }]
+// 输入区图片资产（内存态，不持久化以免 base64 撑爆存储配额），提交后清空。
+// id 与正文内联 [[absorb-image:id]] 协议关联；结构：[{ id, type:'image', source, dataUrl, mime, w, h, alt, sourceUrl, thumb }]
 export const composerAssets = [];
 
 export function clearComposerAssets() {
@@ -39,9 +34,7 @@ if (typeof window !== 'undefined') {
   window.__absorbAssetCount = () => composerAssets.length;
 }
 
-// 视觉模型可用性软闸：imageSupport 经 /api/capabilities 下发（见 refreshCapabilities），
-// 持久化在宿主存储，每次打开面板启动时刷新；无缓存值时默认开放（宽容语义，
-// 与后端 AskHandler 前置闸门 mc==nil 放行一致）
+// 视觉模型可用性软闸：无缓存值时默认开放（与后端无模型配置时放行一致）
 export function hasVisionModel() {
   return settings.imageSupport !== false;
 }
@@ -68,10 +61,7 @@ export async function refreshCapabilities() {
   return caps;
 }
 
-// 1210 纠偏回写（B2，只提示不重试）：模型实际拒收图片（元数据错标/配置未同步）时，
-// 把软闸即时落为禁用并持久化，用户删图重发或切换视觉模型。注意边界：下次打开面板
-// refreshCapabilities 以后端模型配置为准重新覆盖——若用户未在设置页修正元数据，
-// 重开面板按钮可能恢复可用，届时再发图会再次触发本回写（与后端闸门兜底配合，安全）。
+// 模型实际拒收图片（1210）时即时关闭软闸并持久化；下次打开面板仍以 /api/capabilities 为准
 export function markImageUnsupported() {
   settings.imageSupport = false; // 同步先改内存，hasVisionModel() 立即生效
   persistImageSupport(false).catch((e) => console.error('[Absorb] 软闸回写持久化失败:', e));
@@ -93,10 +83,7 @@ export async function loadState() {
   }
 }
 
-// 持久化快照：剥离 messages[].images[].full（内存态原图，仅供当轮点击放大）。
-// 原图几百 KB/张，落 storage 会瞬间撑爆配额——只保留 192px 缩略，重开面板后
-// 历史点击放大即为缩略（UI 提示已降采样）。无 full 时返回原引用（零拷贝）。
-// 镜像上传（sync.js）复用同一剥离口径，保证落库与落 storage 体积一致。
+// 剥离内存态原图 full（防撑爆存储配额），无 full 时原引用返回；sync.js 共用同一口径
 export function stripFullImages(s) {
   if (!s.messages || !s.messages.some((m) => m.images && m.images.some((im) => im.full))) {
     return s;

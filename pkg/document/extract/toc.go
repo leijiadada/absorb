@@ -1,30 +1,9 @@
 package extract
 
-// 目录页剥离（P5，2026-11-18）+ marks 一致性维护（F3a）：纯规则两级剥离，
-// 零模型调用。
-//
-// 问题（实测证据见 design/5.md）：书的目录页被当成正文切块入库——目录行
-// 「模式：合并就绪包 . . . . . . . . . 141」在检索中产生噪音命中挤占 top-10、
-// 目录块继承前言标题的错位面包屑、每本书数百个 junk 块白耗嵌入 API 和向量
-// 空间。行级剥离对主路书还有联动收益：docling 标题匹配不再有目录页候选。
-//
-// F3a（2026-11-18）：marks 感知——结构叠加已改为元数据（HeadingMark.Offset
-// 指向正文 rune 偏移），本层删除页/行时必须同步维护：落在被删页/行上的
-// marks 丢弃（标题行没了，面包屑失去锚点），其余 marks 偏移减去删除前缀的
-// rune 数。不变式：剥离后每个 mark.Offset 处的原文以 mark.Title 开头。
-// marks 为 nil（HTML 路径 / 质量门未过）时行为与纯文本剥离完全一致。
-//
-// 管线位置：结构匹配之后——页级删除会移除分页符使后续页号前移，若在匹配
-// 之前执行会破坏 docling 标题 ±2 页匹配窗口；匹配自身已有 tocLineRe
-// 排除目录行，此处对最终文本再剥一次。
-//
-// 两级策略：
-//  1. 页级（仅 poppler 分页文本）：整页非空行中目录条目占比 ≥30% 且 ≥10 行
-//     → 整页删除（清掉行级残留的章组标题「第 3 章」、页眉「目 录」碎渣）。
-//  2. 行级（全部路径）：删除点引导线/省略号引导 + 行尾页码的目录条目行。
-//
-// 护栏：整书删除页数超过总页数 15% 时判定为误伤，放弃页级只保留行级；
-// 行级跳过围栏代码块内部（提取期误删不可恢复，代码行是最大的误伤来源）。
+// 目录页两级剥离（页级整删 + 行级条目行），同步维护 HeadingMark 偏移不变量
+// （落在被删页/行的 mark 丢弃，其余前移修正）。
+// 必须在结构匹配之后执行，避免页级删除移除 \f 破坏 docling ±2 页窗口；
+// 整书删除页占比超过 15% 时放弃页级仅做行级，行级跳过围栏代码块内部。
 
 import (
 	"regexp"
@@ -49,8 +28,7 @@ const (
 	tocMaxDroppedPct = 0.15 // 整书删除页数占总页数上限，超出视为误伤
 )
 
-// stripTOC 目录剥离主入口（F3a marks 感知）：页级（有分页符时）+ 行级，
-// 返回剥离后文本与偏移修正后的 marks。
+// stripTOC 执行页级与行级目录剥离，返回剥离后文本与偏移修正后的 marks。
 func stripTOC(content string, marks []HeadingMark) (string, []HeadingMark) {
 	out, outMarks, _, _ := stripTOCWithStats(content, marks)
 	return out, outMarks
@@ -129,7 +107,7 @@ func dropTOCPagesMarks(content string, marks []HeadingMark) (string, []HeadingMa
 	return strings.Join(keepPages(pages, drop), "\f"), out, len(tocIdx)
 }
 
-// keepPages 保留未删除页（与旧实现逐字节一致：保留页以 \f 连接）。
+// keepPages 过滤掉 drop 标记的页。
 func keepPages(pages []string, drop map[int]bool) []string {
 	kept := make([]string, 0, len(pages))
 	for i, pg := range pages {

@@ -8,9 +8,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 扩展端会话镜像（design/ext-session-sync-design.md）：ext_session_mirror 表的
-// 直查实现。与知识/文档表同约定——无外键、时间戳 Unix 秒、主键即聚合键。
-// Data 存扩展原生会话对象 JSON 原文，本层不解析不重组（镜像而非转换）。
+// ext_session_mirror 表实现：存储扩展端原生会话 JSON 原文，本层不解析不重组。
 
 const extMirrorCols = `session_id, title, msg_count, data, created_at, updated_at`
 

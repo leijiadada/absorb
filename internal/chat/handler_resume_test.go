@@ -99,18 +99,19 @@ func setupResume(t *testing.T, okStream string) (http.HandlerFunc, *multiCapture
 
 	cfg := conf.Config{}
 	cfg.Memory.DBPath = ":memory:"
-	ps, err := NewPromptStrategy("")
-	if err != nil {
-		t.Fatalf("NewPromptStrategy: %v", err)
-	}
+	pb := NewPromptBuilder("")
 	dm := NewDynamicModel(svc, func() string { return "" })
-	r, err := NewRunner(cfg, func() string { return "" }, dm, ps, svc, NewMemoryGate(false))
+	r, _, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
 	reg := NewRunRegistry()
 	wsFn := func() conf.WorkingSetConfig { return cfg.WorkingSet }
-	h := AskHandler(r, ps, svc, AppName, "absorb-user", reg, wsFn, nil)
+	h := AskHandler(r, AppName, "absorb-user", reg, InvocationDeps{
+		SessionSvc: svc,
+		Prompt:     pb,
+		WSFn:       wsFn,
+	})
 	return h, mc, svc
 }
 
@@ -315,6 +316,27 @@ func TestResumeEmptyInputAsContinue(t *testing.T) {
 	}
 	if !sessionHasHealedToolResult(t, svc, "s-resume-empty") {
 		t.Errorf("空输入恢复轮同样应补执行悬挂工具（会话中应有 tool_result）")
+	}
+}
+
+func TestResumeFinishReasonAbortsBeforePhaseB(t *testing.T) {
+	// 恢复轮命中异常 finish_reason=length 时应下发错误并终止本轮，不得进入 Phase B。
+	truncatedStream := "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"截断回复\"},\"finish_reason\":\"length\"}]}\n\n" +
+		"data: [DONE]\n\n"
+	h, mc, svc := setupResume(t, truncatedStream)
+	sess := newTestSession(t, svc, "s-resume-len")
+	seedDanglingToolCall(t, svc, sess)
+
+	out := askSSE(t, h, "s-resume-len", "这篇讲了什么？")
+
+	if !strings.Contains(out, `"type":"error"`) {
+		t.Errorf("恢复轮 finish_reason=length 应下发 error 帧，SSE: %s", out)
+	}
+	if strings.Contains(out, `"type":"phase"`) || strings.Contains(out, `"done":true`) {
+		t.Errorf("恢复轮异常终止后不应切 phase 或发 done，SSE: %s", out)
+	}
+	if mc.count() != 1 {
+		t.Errorf("恢复轮异常终止后不应发起 Phase B 模型调用，实际调用 %d 次", mc.count())
 	}
 }
 

@@ -92,7 +92,7 @@ var registry = map[kind.Variant]Mapper{
 	kind.VariantKimi:     openAICompatibleMapper,
 	kind.VariantMiniMax:  openAICompatibleMapper,
 	kind.VariantQwen:     openAICompatibleMapper,
-	"":                   openAICompatibleMapper, // 未识别/自动推断方言，按 OpenAI 兼容处理（原 "openai" key）
+	"":                   openAICompatibleMapper, // 未识别/自动推断方言，按 OpenAI 兼容处理
 }
 
 // FromModel 把模型返回的 *model.ResponseError 归一化。
@@ -185,9 +185,7 @@ func fallback(re *model.ResponseError, mc ModelContext, cause error) *Norm {
 		return norm(CodeBadRequest, cause)
 	case contains(msg, "timeout", "deadline", "context deadline") || code == "timeout":
 		return norm(CodeTimeout, cause)
-	// ": eof"：Go http 客户端在服务端/中转未读完整请求或中途断开时的
-	// url.Error 尾缀（Post "https://...": EOF）——连接级故障，按网络错误提示
-	// （用户可重试），不再落到"内部错误"误导排查方向（e2e 实测 tokenplus 中转）
+	// ": eof" 为 Go http 客户端遇到服务端中途断开的连接级错误，归类为网络错误。
 	case contains(msg, "connection refused", "no such host", "dial tcp", "proxyconnect", "network is unreachable", ": eof", "unexpected eof"):
 		return norm(CodeNetwork, cause)
 	case contains(msg, "internal server error", "service unavailable", "bad gateway", "gateway timeout"):

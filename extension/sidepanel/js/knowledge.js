@@ -1,8 +1,6 @@
-// Absorb 阅读助手 - 知识保存面板（M2 吸收闭环）
-// 职责：「把这次理解留下来」入口渲染 + 保存面板状态机
-// （草稿加载 → 编辑 → 保存中 → 成功/幂等命中/失败可重试）。
-// 输入为当轮消息快照（user 消息 context + assistant 消息 requestId），不碰消息渲染层；
-// 用户衍生的内容一律 textContent/value 赋值注入，不走模板插值。
+// Absorb 阅读助手 - 知识保存面板与关联卡片
+// 职责：保存入口渲染、保存面板状态机（草稿 → 编辑 → 保存）及关联卡片展示。
+// 用户内容一律通过 textContent/value 注入，避免 XSS。
 
 import { t } from './i18n.js';
 import { fetchKnowledgeDraft, saveKnowledge } from './extension-api.js';
@@ -68,9 +66,7 @@ export function keepContextFrom(session, userMsg, assistantMsg) {
 
 // ---------- 入口按钮 ----------
 
-// attachKnowledgeEntry 在回答消息节点下方渲染保存入口（仅完成的回答调用：
-// 流式成功结束与历史渲染两条路径）。所有场景统一为「把这次理解留下来」
-// 胶囊主入口：无划词时打开面板后划词区留空，用户按需补填。
+// 在已完成的回答节点下方渲染保存入口
 export function attachKnowledgeEntry(msgNode, ctx) {
   const row = document.createElement('div');
   row.className = 'msg-actions keep-actions';
@@ -309,7 +305,7 @@ async function doSave(ctx, $) {
     }));
     if (openState) {
       openState.saved = true;
-      markEntrySaved(openState.entryBtn); // 入口同步定格「已保存」，不再诱导重复保存
+      markEntrySaved(openState.entryBtn);
     }
     saveBtn.disabled = false;
     saveBtn.classList.remove('is-loading');
@@ -406,12 +402,9 @@ function autoGrow(el) {
   el.style.height = el.scrollHeight + 'px';
 }
 
-// ---------- M3.1 关联卡片 ----------
+// ---------- 关联卡片 ----------
 
-// attachAssociations 在回答消息节点下方渲染低干扰关联卡片（后端有命中才调用）。
-// 收起态仅一行（「与你之前的理解有关（N）」），展开逐条列出候选：
-// 观点归属区分「你认为 / 你保存过」（userUnderstanding 为空 = 只保存过原文，
-// 不得表述为个人观点）；每条附来源证据与「比较新旧理解」入口。
+// 在回答消息节点下方渲染低干扰关联卡片（后端有命中时调用）
 export function attachAssociations(msgNode, payload) {
   const cands = (payload && payload.candidates) || [];
   if (!cands.length) return;
@@ -492,8 +485,7 @@ function clipText(s, n) {
   return r.length > n ? r.slice(0, n).join('') + '…' : r.join('');
 }
 
-// prefillCompare 比较入口（M3.2 前的轻量形态）：把比较式提问预填进输入框
-// 并聚焦光标到末尾，不直接发送——发不发、怎么问由用户决定（低干扰原则）。
+// 把比较式提问预填进输入框并聚焦末尾，不自动发送
 function prefillCompare(title) {
   const el = document.getElementById('questionInput');
   if (!el) return;

@@ -1,9 +1,6 @@
-// 多模态消息构建：正文 marker [[absorb-image:id]] 与图片 part 的交错组装。
-// 剪贴板图文粘贴（design/multimodal-input-tasks.md G2）要求图片出现在文字的
-// 原始位置：只把图片追加在全文之后无法表达该顺序，须把最终 prompt 按标记切分
-// 成有序 ContentParts（text/image 交替）。SDK 的 OpenAI 兼容层按 ContentParts
-// 顺序序列化（Content 与 ContentParts 共存时 Content 会成为首个 part，故交错
-// 形态下 Content 置空、纯用 ContentParts 承载）。
+// 多模态消息构建：将正文中的 [[absorb-image:id]] 标记与图片 part 交错组装为有序 ContentParts。
+// SDK 的 OpenAI 兼容层在 Content 与 ContentParts 共存时会把 Content 作为首个 part，
+// 故交错形态下 Content 置空、纯用 ContentParts 承载。
 package chat
 
 import (
@@ -31,10 +28,8 @@ func restoreImageMarkers(text string) string {
 	return imageRefRe.ReplaceAllString(text, "[图片]")
 }
 
-// buildMultimodalMessage 组装 user message：prompt 中标记处插入对应图片 part，
-// 实现真实交错顺序。无标记时退回既有形态（Content 字符串 + 尾部图片 part），
-// 请求体与旧版本逐字节一致；有标记时按标记切分，未知 ID 原位替换为缺失提示
-// （构建不失败——重申/工作集等来源的历史文本可能残留已不存在的图片标记）。
+// buildMultimodalMessage 组装 user message：有 [[absorb-image:id]] 标记时按位置交错插入图片，
+// 未知 ID 原位替换为缺失提示；无标记时直接用 Content 字符串并在末尾追加图片。
 func buildMultimodalMessage(prompt string, images []ImageInput) model.Message {
 	refs := imageRefRe.FindAllStringSubmatchIndex(prompt, -1)
 	if len(refs) == 0 {

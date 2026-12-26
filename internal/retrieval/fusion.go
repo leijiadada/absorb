@@ -1,4 +1,4 @@
-// RRF（Reciprocal Rank Fusion，doc1 §6.4）：双路检索结果融合。
+// RRF（Reciprocal Rank Fusion）：双路检索结果融合。
 // 不比较 bm25 与余弦的原始分（语义不可通约），只按名次计分：
 //
 //	score(chunk) = Σ 1/(k + rank_i)，k=60

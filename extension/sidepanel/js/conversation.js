@@ -161,12 +161,8 @@ const STREAM_RENDER_INTERVAL_MS = 80;
 // 确认类单题余量），达上限不再弹卡，防模型无限追问
 const MAX_PENDING_CHAIN = 4;
 
-// ---------- 划词消费编排（数据 + UI 互斥单元）----------
-// init / onChanged / 流结束补消费统一走这里：state 层数据消费与 chip 落框（UI）
-// 在同一个互斥单元内完成。submitQuestion 开头等待 _consumeInFlight 清空，
-// 保证 extract 读到的输入框 chip 与会话 quotes 一致——根治"流结束瞬间提交"竞态
-// （消费链 saveState 的 IPC 窗口内提交 → s.quotes=[] 抹掉刚写入的引用 → chip 迟到
-// 落框成"幽灵" → 下一轮提问裸 [[1]] 且无参考材料）。
+// 划词消费与 UI 落框互斥单元：submitQuestion 开头等待 _consumeInFlight 清空，
+// 防止消费链 saveState 窗口内提交导致输入框 chip 与 session.quotes 竞态错位。
 let _consumeInFlight = null;
 
 export function consumeAndRenderChips() {
@@ -249,9 +245,7 @@ export async function submitQuestion() {
   const s = picked.session;
   // 提交时经宿主采集当前页/文档上下文
   const page = await host.document.getActivePage();
-  // 页面正文配图随问发送（W9）：过了评分门槛的内容图本就是正文的一部分，随当轮
-  // 一并发给模型（等价"复制正文包含图片"语义）；手动已带图时不叠加，避免稀释
-  // 用户刻意挑选的附件。下载失败/无达标图完全静默，走原链路
+  // 页面正文配图随问发送：手动已带图时不叠加，避免稀释用户挑选的附件；下载失败静默降级
   let sendImages = images;
   if (!images.length && host.capabilities.pageImages && hasVisionModel() && page && Array.isArray(page.images) && page.images.length) {
     const extras = getAppExtras();
@@ -320,12 +314,9 @@ export async function submitFullDocument(instanceId) {
 // 追问上下文由 Go 端 RecentReferenceMaterial 从 SQLite 兜底重申,不依赖前端 context
 async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, opts) {
   const preserveComposer = !!(opts && opts.preserveComposer);
-  // 摘要快照(仅 text + url,剥离 pageMd 防 storage 膨胀),供历史渲染引用前缀与
-  // M2 知识保存组装来源(url 是证据的一部分:保存时 sourceUrl 存真实页面地址)
+  // 引用摘要快照（剥离 pageMd 防 storage 膨胀），供历史渲染与知识保存组装来源
   const ctxDisplay = refQuotes.map((q) => ({ text: q.text, url: q.url || '' }));
-  // 图片存轻量尺寸 + 192px 缩略（持久化）+ 内存态原图 full（方案 D：当轮点击放大
-  // 用原图，saveState 序列化时剥离 full 不落 storage，重开面板后仅剩缩略）。
-  // id/alt/source（F7）：历史气泡按 id 行内还原缩略图（对齐正文 [[absorb-image:id]] 标记）
+  // 存尺寸 + 192px 持久化缩略 + 内存态原图 full（saveState 剥离 full 不落 storage）
   const msgImages = (Array.isArray(images) && images.length)
     ? images.map((m) => ({ id: m.id, alt: m.alt, source: m.source, w: m.w, h: m.h, thumb: m.thumb, full: m.dataUrl }))
     : undefined;
@@ -333,7 +324,7 @@ async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, op
     role: 'user', content: displayQ, ts: Date.now(),
     context: {
       quotes: ctxDisplay,
-      // 页面定位(M2):知识保存的来源回链用;只存 url+title,pageMd 不落 storage
+      // 页面定位供知识保存来源回链；pageMd 不落 storage
       page: page && page.url ? { url: page.url, title: page.title || '' } : undefined
     },
     images: msgImages
@@ -354,12 +345,8 @@ async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, op
   return { invalidated: false };
 }
 
-// 调用 Go 服务，把流式 token 追加渲染到消息气泡。
-// 中断恢复（后端两阶段编排）：一次 SSE 连接内可能收到 {type:"phase"} 边界事件
-// （恢复轮续答结束、用户问题轮开始）→ switchPhase 定格当前气泡并开启新气泡，
-// 恢复续答与问题回答分两条消息独立渲染、独立挂知识入口。
+// 流式接收并渲染助手回复；收到 phase 事件时定格当前气泡并开启新气泡。
 export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, images) {
-  // M2:流成功后用末条 user 消息(本轮回话的提问快照)组装知识保存上下文
   const userMsg = s.messages[s.messages.length - 1];
   els.emptyTip.style.display = 'none';
 
@@ -508,9 +495,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       cur.bubble.innerHTML = renderMarkdown(cur.msg.content, s.sessionId);
       // 服务未连上谈不上思考：移除空的"思考中"占位，避免误导
       if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
-      // 1210 纠偏（B2，只提示不重试）：模型实际拒收图片（如元数据错标的 GLM）→
-      // 错误文案已随气泡展示，此处回写软闸即时禁用图片入口；重开面板按后端
-      // capabilities 重新校准（见 state.markImageUnsupported 的边界说明）
+      // 模型实际拒收图片（1210）时即时关闭视觉软闸，下次重开面板按 /api/capabilities 校准
       if (err && err.code === 'model.image_unsupported') {
         markImageUnsupported();
         if (getHost().capabilities.imageAttach) {
@@ -518,14 +503,14 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           if (typeof extras.setImageGate === 'function') extras.setImageGate(hasVisionModel());
         }
       }
-      // 连接类失败或端口探测判定桌面端未就绪 → 显示重连条（固定于输入区上方，不随消息滚动）
+      // 连接类失败或端口探测判定桌面端未就绪 → 显示重连条
       if (err instanceof TypeError || (err && err.name === 'AbortError') ||
           (err && err.code === 'desktop.not_ready')) {
         els.reconnectBar.classList.add('error');
         els.reconnectBar.hidden = false;
         els.reconnectMsg.textContent = t('errors.testConnFailed');
       }
-      // 错误路径全程无 token、无滚动（L140 不执行），补一次滚底让错误气泡进入视野
+      // 错误路径无 token 触发滚动，补滚底让错误气泡进入视野
       scrollToBottom();
     }
   }
@@ -544,11 +529,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     renderStream(true);
     s.sessionId = streamResult.sessionId || s.sessionId;
     if (streamResult.pending && streamResult.askUser) {
-      // ask_user 挂起（官方 HITL）：本轮以模型提问终止。气泡定格题干（多题编号列表），
-      // 渲染批量回答卡片；回答经 /api/ask/answer 续答进新气泡，续答轮再提问（连环）
-      // 继续弹卡至链上限，知识入口挂最后非 pending 轮的 requestId。
-      // pending 轮无 token（后端静默丢弃收尾输出），思考占位不会经 token 回调收尾，
-      // 用 settleReasoning 手动清理
+      // ask_user 挂起：渲染逐题回答卡片，回答经 /api/ask/answer 续答；pending 轮无 token，需手动收尾思考块
       const settleReasoning = () => {
         if (cur.reasoningDone) return;
         cur.reasoningDone = true;
@@ -650,7 +631,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           ask = contResult.askUser; // 该气泡保持空 content，下一轮循环定格为续问题干
           continue;
         }
-        // 正常收尾：知识入口挂最后一轮 requestId（M2 幂等锚点）
+        // 正常收尾：挂接知识保存入口
         if (contResult.requestId && userMsg && userMsg.role === 'user' && getHost().capabilities.knowledge) {
           cur.msg.requestId = contResult.requestId;
           const extras = getAppExtras();
@@ -668,10 +649,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
         cur.bubble.appendChild(mark);
       }
     } else if (streamResult.requestId && userMsg && userMsg.role === 'user') {
-      // M2:done 事件携带 requestId(幂等锚点)→ 写入消息快照并挂"留下来"入口;
-      // 断流(broken)无 requestId 天然不挂,重试成功后由新一轮补挂。
-      // 两阶段恢复：done 是最后一轮(用户问题轮)的,挂在其气泡上——知识上下文的
-      // userMsg 即用户真实问题,恢复续答只是前置铺垫。
+      // done 携带 requestId（断流无此字段，天然不挂），写入消息快照并挂知识保存入口
       cur.msg.requestId = streamResult.requestId;
       if (getHost().capabilities.knowledge) {
         const extras = getAppExtras();
@@ -696,8 +674,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   if (c) c.remove();
   // 流式结束：mermaid 代码块此时语法已完整，替换为 SVG 图（失败降级保持代码块）
   decorateMermaid(cur.bubble);
-  // 终帧长高后补滚底:关联卡片/知识留存条/mermaid SVG 都插在最后一次 token 滚动之后,
-  // 不补滚会停在旧位置,关联卡片被滚动边界切掉一半(用户实测反馈)
+  // 终帧长高后补滚底（关联卡片/知识条/mermaid 插在末次 token 滚动之后）
   if (follow) scrollToBottom();
 
   // 断流恢复:流中断开(未收到 done)→ 半截回答尾部提供手动重试。
@@ -718,8 +695,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       const i = s.messages.indexOf(cur.msg);
       if (i >= 0) s.messages.splice(i, 1);
       cur.node.remove();
-      // 原样重发:不重复 push user 消息(UI 已有),Go 端会追加新一轮问答
-      // （question 修正：displayQ 在本作用域不存在，原写法重试会抛 ReferenceError）
+      // 原样重发（不重复 push user 消息）；重试不经 runConversationOn，需手动补传镜像
       streamAssistantReply(s, question, sendQ, ctxQuotes, page).then(async (outcome) => {
         if (outcome && outcome.invalidated) return;
         await saveState();
@@ -798,15 +774,8 @@ function navChevron(dir) {
   return svg;
 }
 
-// 在提问气泡内渲染逐题向导卡片：一轮只呈现一道题，前进/后退由用户控制，
-// 走到末题统一提交（答案数组按 questionId 对齐卡片帧编号）。答案常驻卡片
-// 生命周期，返回上一题即回填；非必答题（required=false）可留空，提交时以
-// （未回答）占位——服务端"答案恰好覆盖全部问题且非空"的校验因此原样通过。
-// 提问全量题干仍由调用方写入气泡（cur.msg.content，刷新后气泡文本持久、
-// 卡片消失的既有语义不变），卡片内重复展示当前题干供逐题交互定位。
-// kind 只影响标题（clarify 澄清 / confirm 发布确认），交互形状同构无特判分支。
-// 卡片等待期监听 _currentAbort：用户点"停止"→ resolve(null)（不提交部分答案，
-// 气泡标记已停止）。
+// 在 dock 渲染逐题向导卡片并返回全部答案（按 questionId 对齐）；
+// 非必答题留空时以"（未回答）"占位以满足服务端全覆盖校验；abortSignal 中断时返回 null。
 function waitAskAnswers(cur, askUser, abortSignal) {
   return new Promise((resolve) => {
     const questions = Array.isArray(askUser.questions) ? askUser.questions : [];

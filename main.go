@@ -2,17 +2,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"trpc.group/trpc-go/trpc-agent-go/memory"
 	"trpc.group/trpc-go/trpc-agent-go/runner"
 
 	"absorb-agent/internal/bridge"
@@ -64,7 +65,11 @@ func bridgePortPath(dataRoot string) string {
 // removeBridgePort 清理由当前实例写入的端口文件；内容不是当前端口时保留，
 // 避免退出流程误删新实例覆盖后的端口。
 func removeBridgePort(dataRoot string, port int) {
-	path := bridgePortPath(dataRoot)
+	removePortFile(bridgePortPath(dataRoot), port)
+}
+
+// removePortFile 仅当端口文件内容与当前实例端口一致时删除，防误删新实例覆盖的端口。
+func removePortFile(path string, port int) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -120,17 +125,35 @@ func main() {
 	runDesktop()
 }
 
-// runCLI 原有命令行服务形态：加载配置 → 初始化 → 起前台 HTTP 服务。
-// 桌面化后保留该模式，供无窗口环境调试与扩展链路回归测试。
-func runCLI() {
-	cfgPath := "config/config.yaml"
-	if len(os.Args) > 2 {
-		cfgPath = os.Args[2]
-	}
-	if abs, err := filepath.Abs(cfgPath); err == nil {
-		cfgPath = abs
-	}
+// coreRuntime CLI 与桌面形态共用的运行时实例集合（由 initRuntime 统一装配）。
+type coreRuntime struct {
+	cfg        conf.Config
+	cfgH       *conf.Handle
+	runner     runner.Runner
+	sessionSvc *store.SessionService
+	prompt     *chat.PromptBuilder
+	memReader  memory.Reader
+	memGate    *chat.MemoryGate
+	dm         *chat.DynamicModel
+	reg        *chat.RunRegistry
+	bridge     *bridge.Bridge
+	token      string
+}
 
+// Close 按初始化逆序释放公共核心资源（幂等）。
+func (rt *coreRuntime) Close() {
+	if rt.runner != nil {
+		_ = rt.runner.Close()
+	}
+	if rt.sessionSvc != nil {
+		_ = rt.sessionSvc.Close()
+	}
+	obs.Close()
+}
+
+// initRuntime 初始化 CLI 与桌面形态共用的全部后端核心：配置 → 日志 → 观测 →
+// 语义检索 → 会话与 Runner → 内嵌 HTTP 桥（路由、鉴权、超时基线单一真相源）。
+func initRuntime(cfgPath string) *coreRuntime {
 	// 缺失则按内嵌默认生成配置/提示词，避免 LoadConfig 因文件不存在而 panic
 	ensureDefaultConfig(cfgPath)
 
@@ -141,91 +164,160 @@ func runCLI() {
 		fmt.Fprintf(os.Stderr, "init logging failed: %v\n", err)
 		os.Exit(1)
 	}
-	// 生产链路追踪（默认关闭；失败降级为告警，不阻断服务）
+	// 生产链路追踪（默认关闭；失败降级为告警，不阻断服务）。
+	// 桌面端 Close 另挂在 app.shutdown，此处由 rt.Close() 兜底（幂等）。
 	if err := obs.Init(cfg.Telemetry, cfg.Log, telemetryOpts(cfg)...); err != nil {
 		log.Warnf("[Absorb] telemetry init failed (tracing disabled): %v", err)
 	}
-	defer obs.Close()
-	// M3 语义检索装配：云 API（bge 时代 local 子进程模式已移除）；
-	// 未配置 APIKey = 禁用（纯词法）。失败降级词法，不阻断启动。
-	setupEmbedding(cfg, func() string { return cfg.Proxy.URL })
 
-	r, sessionSvc, strategy, _, dm := startCore(cfg, cfgPath, func() string { return cfg.Proxy.URL })
-	defer sessionSvc.Close()
-	defer r.Close()
+	// 配置运行时句柄：桌面端设置页保存后热切换，CLI 端同样复用同一读取路径
+	cfgH := conf.NewHandle(cfg)
+	proxyFn := func() string { return cfgH.Get().Proxy.URL }
 
-	mux := http.NewServeMux()
-	reg := chat.NewRunRegistry()
-	// 知识持久化端点（M1）：与问答共用同一 SQLite 实例与归属维度
-	ksvc := knowledge.NewService(sessionSvc.Storage())
-	knowledge.NewHTTP(ksvc, chat.AppName, chat.UserID).
-		SetDraft(knowledge.NewDraftFn(dm)).Register(mux)
-	// 扩展端会话镜像同步端点（恢复通道，与知识端点同归属维度）
-	extsync.NewHTTP(sessionSvc.Storage(), chat.AppName, chat.UserID).Register(mux)
-	// 文档准备端点（PDF 解读 PR2）：与问答同款代理/上限配置（CLI 调试形态静态读取）
-	newDocumentAPI(sessionSvc, func() string { return cfg.Proxy.URL },
-		func() int64 { return int64(cfg.Fetch.MaxContentMB) * 1024 * 1024 }).Register(mux)
-	// 链路查看器（telemetry.sqlite 形态才有值）
-	if th := obs.TraceHTTP(); th != nil {
-		th.Register(mux)
-	}
-	// method-aware 模式与方法校验同 bridge 包保持一致
-	mux.HandleFunc("POST /api/ask", chat.AskHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg,
-		func() conf.WorkingSetConfig { return cfg.WorkingSet }, ksvc)) // CLI 调试形态：配置静态读取
-	mux.HandleFunc("OPTIONS /api/ask", bridge.CorsPreflight)
-	mux.HandleFunc("POST /api/cancel", chat.CancelHandler(r, reg))
-	mux.HandleFunc("OPTIONS /api/cancel", bridge.CorsPreflight)
-	// ask_user 提问的用户回答端点（官方 HITL：更新 JSON 作为新 user message 续答）
-	mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg))
-	mux.HandleFunc("OPTIONS /api/ask/answer", bridge.CorsPreflight)
-	// 能力下发与 GUI 桥保持同链路（扩展端视觉软闸数据源；GUI 侧注册见 bridge.Deps.Capabilities）
-	mux.HandleFunc("GET /api/capabilities", chat.CapabilitiesHandler(sessionSvc, chat.AppName))
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"service": "absorb-agent",
-			"version": versionDisplay(),
-			"ok":      true,
-		})
-	})
+	// 语义检索装配：未配置 APIKey 时仅使用词法检索；代理经 cfgH 热生效
+	setupEmbedding(cfg, proxyFn)
 
-	token, terr := bridge.GenerateToken()
-	if terr != nil {
-		log.Fatalf("generate bridge token failed: %v", terr)
-	}
+	r, sessionSvc, prompt, memReader, memGate, dm := startCore(cfg, cfgPath, proxyFn)
 
-	// 动态端口（127.0.0.1:0）：调试形态无固定端口需求，端口被占不再起不来。
-	// 端口发现对齐桌面 bridge.port 机制：写数据目录下的 cli.port（独立命名，
-	// 避免与桌面实例的 bridge.port 互相覆盖）；实际地址另打启动日志供人工查看。
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	br, token, reg, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memReader, memGate)
 	if err != nil {
-		log.Fatalf("listen failed: %v", err)
+		_ = r.Close()
+		_ = sessionSvc.Close()
+		obs.Close()
+		log.Fatalf("build HTTP bridge failed: %v", err)
 	}
-	log.Infof("Absorb agent started: http://%s (config: %s) (log: %s)", l.Addr(), cfgPath, cfg.Log.Dir)
+
+	return &coreRuntime{
+		cfg:        cfg,
+		cfgH:       cfgH,
+		runner:     r,
+		sessionSvc: sessionSvc,
+		prompt:     prompt,
+		memReader:  memReader,
+		memGate:    memGate,
+		dm:         dm,
+		reg:        reg,
+		bridge:     br,
+		token:      token,
+	}
+}
+
+// buildBridge 统一装配内嵌 HTTP 桥（CLI 与桌面端唯一路由真相源）：
+// 共享同一套路由表、Protect 鉴权/CORS/body 上限中间件与 http.Server 超时加固。
+func buildBridge(
+	cfgH *conf.Handle,
+	r runner.Runner,
+	prompt *chat.PromptBuilder,
+	sessionSvc *store.SessionService,
+	dm *chat.DynamicModel,
+	memReader memory.Reader,
+	memGate *chat.MemoryGate,
+) (*bridge.Bridge, string, *chat.RunRegistry, error) {
+	token, err := bridge.GenerateToken()
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("generate bridge token: %w", err)
+	}
+	reg := chat.NewRunRegistry()
+	// 知识持久化端点
+	ksvc := knowledge.NewService(sessionSvc.Storage())
+	kapi := knowledge.NewHTTP(ksvc, chat.AppName, chat.UserID).
+		SetDraft(knowledge.NewDraftFn(dm))
+	// 文档准备端点：代理与内容上限经 cfgH 实时读取
+	docAPI := newDocumentAPI(
+		sessionSvc,
+		func() string { return cfgH.Get().Proxy.URL },
+		func() int64 { return int64(cfgH.Get().Fetch.MaxContentMB) * 1024 * 1024 },
+	)
+
+	br := bridge.New(0, versionDisplay(), token, bridge.Deps{
+		Ask: chat.AskHandler(r, chat.AppName, chat.UserID, reg, chat.InvocationDeps{
+			SessionSvc:   sessionSvc,
+			Prompt:       prompt,
+			WSFn:         func() conf.WorkingSetConfig { return cfgH.Get().WorkingSet },
+			Knowledge:    ksvc,
+			MemoryReader: memReader,
+			ProfilePath:  cfgH.Get().Memory.Profile.FilePath,
+			MemoryGate:   memGate,
+		}),
+		Cancel:       chat.CancelHandler(r, reg),
+		Capabilities: chat.CapabilitiesHandler(sessionSvc, chat.AppName),
+		Extra: func(mux *http.ServeMux) {
+			kapi.Register(mux)
+			docAPI.Register(mux)
+			// 扩展端会话镜像同步端点
+			extsync.NewHTTP(sessionSvc.Storage(), chat.AppName, chat.UserID).Register(mux)
+			// ask_user 提问的用户回答端点（官方 HITL 续答；OPTIONS 由 bridge.Protect 统一处理）
+			mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, sessionSvc, chat.AppName, chat.UserID, reg))
+			// 面板可视化解析告警上报（降级率/错误类型分布观测；telemetry 关闭时仅结构化日志）
+			obs.NewVisualEventHTTP().Register(mux)
+			if th := obs.TraceHTTP(); th != nil { // 链路查看器（telemetry.sqlite 形态才有值）
+				th.Register(mux)
+			}
+		},
+	})
+	return br, token, reg, nil
+}
+
+// resolveCLIPortDir 计算 CLI 模式的端口与 token 文件目录（优先数据库目录，兜底日志目录）。
+func resolveCLIPortDir(cfg conf.Config) string {
 	portDir := filepath.Dir(cfg.Store.SQLite.Path)
 	if portDir == "" || portDir == "." {
 		portDir = filepath.Dir(cfg.Log.Dir)
 	}
+	return portDir
+}
+
+// serveCLI 启动 CLI 模式的桥服务，写入 cli.port 与 bridge.token，
+// 阻塞至 ctx 取消后优雅停机并清理端口与 token 文件（拆分便于单测验证生命周期）。
+func serveCLI(ctx context.Context, cfgPath string, rt *coreRuntime) error {
+	rt.bridge.Start()
+	if err := rt.bridge.StartErr(); err != nil {
+		return err
+	}
+	port := rt.bridge.Port()
+	log.Infof("Absorb agent started: http://127.0.0.1:%d (config: %s) (log: %s)", port, cfgPath, rt.cfg.Log.Dir)
+
+	// 写入 cli.port（独立命名，避免与桌面实例的 bridge.port 互相覆盖）。
+	portDir := resolveCLIPortDir(rt.cfg)
 	portFile := filepath.Join(portDir, "cli.port")
-	if werr := os.WriteFile(portFile, []byte(strconv.Itoa(l.Addr().(*net.TCPAddr).Port)), 0o644); werr != nil {
+	if werr := os.WriteFile(portFile, []byte(strconv.Itoa(port)), 0o644); werr != nil {
 		log.Warnf("write cli port file failed: %v", werr)
 	} else {
-		defer os.Remove(portFile) // 正常退出清理；强杀残留由下次启动覆盖
+		defer removePortFile(portFile, port)
 	}
-	if werr := bridge.WriteTokenFile(portDir, token); werr != nil {
+	if werr := bridge.WriteTokenFile(portDir, rt.token); werr != nil {
 		log.Warnf("write bridge token failed: %v", werr)
 	} else {
 		defer bridge.RemoveTokenFile(portDir)
 	}
-	handler := bridge.Protect(mux, token, bridge.MaxBodyBytes)
-	if err := http.Serve(l, handler); err != nil {
-		log.Fatalf("server exited: %v", err)
+
+	<-ctx.Done()
+	rt.bridge.Stop()
+	return nil
+}
+
+// runCLI 命令行服务形态：与桌面端共用同一套 initRuntime / bridge.Bridge，
+// 前台阻塞至 SIGINT/SIGTERM 后优雅停机并清理端口与 token 文件。
+func runCLI() {
+	cfgPath := "config/config.yaml"
+	if len(os.Args) > 2 {
+		cfgPath = os.Args[2]
+	}
+	if abs, err := filepath.Abs(cfgPath); err == nil {
+		cfgPath = abs
+	}
+
+	rt := initRuntime(cfgPath)
+	defer rt.Close()
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := serveCLI(sigCtx, cfgPath, rt); err != nil {
+		log.Fatalf("listen failed: %v", err)
 	}
 }
 
-// newDocumentAPI 文档准备端点（PDF 解读 PR2）：复用 fetch 公共获取服务，代理与
-// 内容上限经闭包实时读取（与 fetch_page 同款热生效约定；CLI 形态传静态闭包）。
-// M3：embedding 配置启用时注入语义向量化（SharedEmbedder 为 nil 即纯词法）。
+// newDocumentAPI 装配文档准备端点；SharedEmbedder 为 nil 时仅使用词法检索。
 func newDocumentAPI(sessionSvc *store.SessionService, proxyFn func() string, maxBytesFn func() int64) *document.API {
 	return document.NewAPI(document.NewService(
 		sessionSvc.Storage(),
@@ -234,9 +326,7 @@ func newDocumentAPI(sessionSvc *store.SessionService, proxyFn func() string, max
 	).WithEmbedder(retrieval.SharedEmbedder()))
 }
 
-// setupEmbedding 语义检索装配（M3）：云 API 构造共享 Embedder（可选 Reranker）。
-// bge 时代的 local llama-server 子进程模式（LocalEmbeddingServer/WithMaxChars(500)）
-// 已随 bge 一并移除；未配置 APIKey = 禁用（纯词法）。
+// setupEmbedding 装配云端语义检索 Embedder 与可选 Reranker；未配置 APIKey 时禁用（纯词法）。
 func setupEmbedding(cfg conf.Config, proxyFn func() string) {
 	emb := cfg.Embedding
 	if strings.TrimSpace(emb.APIKey) == "" {
@@ -257,84 +347,32 @@ func setupEmbedding(cfg conf.Config, proxyFn func() string) {
 	}
 }
 
-// runDesktop 桌面形态：数据根解析 → 初始化（同 CLI）→ 内嵌 HTTP 桥 → Wails 窗口 + 托盘
+// runDesktop 桌面形态：数据根解析 → 统一核心初始化 → 内嵌 HTTP 桥 → Wails 窗口 + 托盘
 func runDesktop() {
 	dataRoot := resolveDataRoot()
-
 	cfgPath := filepath.Join(dataRoot, "config", "config.yaml")
-	ensureDefaultConfig(cfgPath)
 
-	cfg := conf.LoadConfig(cfgPath)
+	rt := initRuntime(cfgPath)
+	defer rt.Close()
 
-	if err := log.InitLogging(cfg.Log); err != nil {
-		fmt.Fprintf(os.Stderr, "init logging failed: %v\n", err)
-		os.Exit(1)
-	}
-	// 生产链路追踪（默认关闭；失败降级为告警，不阻断服务）。Close 挂在
-	// app.shutdown（wails.OnShutdown），此处兜底一份（幂等）。
-	if err := obs.Init(cfg.Telemetry, cfg.Log, telemetryOpts(cfg)...); err != nil {
-		log.Warnf("[Absorb] telemetry init failed (tracing disabled): %v", err)
-	}
-	defer obs.Close()
-	// M3 语义检索装配（同 CLI 分支）：云 API，无需子进程生命周期管理
-	setupEmbedding(cfg, func() string { return cfg.Proxy.URL })
-
-	// 配置运行时句柄：设置页保存后经句柄更新，请求侧实时读取（热切换）
-	cfgH := conf.NewHandle(cfg)
-	r, sessionSvc, strategy, memGate, dm := startCore(cfg, cfgPath, func() string { return cfgH.Get().Proxy.URL })
-	defer sessionSvc.Close()
-	defer r.Close()
-
-	// 扩展问答入口：内嵌 HTTP 桥（复用原 handler，问答唯一链路）。
-	// 端口由 OS 动态分配（不使用 cfg.Server.Port），实际端口写入数据根的
-	// bridge.port 供 Native 宿主与扩展发现；写失败仅告警，不影响服务运行。
-	reg := chat.NewRunRegistry()
-	// 知识持久化端点（M1）：与问答共用同一 SQLite 实例与归属维度，经 Extra 整组注册进桥
-	ksvc := knowledge.NewService(sessionSvc.Storage())
-	kapi := knowledge.NewHTTP(ksvc, chat.AppName, chat.UserID).
-		SetDraft(knowledge.NewDraftFn(dm))
-	// 文档准备端点（PDF 解读 PR2）：代理与内容上限经闭包实时读取（热生效，同 fetch_page）
-	docAPI := newDocumentAPI(sessionSvc, func() string { return cfgH.Get().Proxy.URL },
-		func() int64 { return int64(cfgH.Get().Fetch.MaxContentMB) * 1024 * 1024 })
-	bridgeToken, tokErr := bridge.GenerateToken()
-	if tokErr != nil {
-		log.Fatalf("generate bridge token failed: %v", tokErr)
-	}
-	br := bridge.New(0, versionDisplay(), bridgeToken, bridge.Deps{
-		Ask:          chat.AskHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg, func() conf.WorkingSetConfig { return cfgH.Get().WorkingSet }, ksvc),
-		Cancel:       chat.CancelHandler(r, reg),
-		Capabilities: chat.CapabilitiesHandler(sessionSvc, chat.AppName),
-		Extra: func(mux *http.ServeMux) {
-			kapi.Register(mux)
-			docAPI.Register(mux)
-			extsync.NewHTTP(sessionSvc.Storage(), chat.AppName, chat.UserID).Register(mux)
-			// ask_user 提问的用户回答端点（官方 HITL 续答）
-			mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, strategy, sessionSvc, chat.AppName, chat.UserID, reg))
-			mux.HandleFunc("OPTIONS /api/ask/answer", bridge.CorsPreflight)
-			// 面板可视化解析告警上报（降级率/错误类型分布观测；telemetry 关闭时仅结构化日志）
-			obs.NewVisualEventHTTP().Register(mux)
-			if th := obs.TraceHTTP(); th != nil { // 链路查看器（telemetry.sqlite 形态才有值）
-				th.Register(mux)
-			}
-		},
-	})
-	br.Start()
-	if err := br.StartErr(); err != nil {
+	// 端口由 OS 动态分配，实际端口与鉴权 token 写入数据根供 Native 宿主与扩展发现；
+	// 写失败仅告警，不影响服务运行。
+	rt.bridge.Start()
+	if err := rt.bridge.StartErr(); err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
 	} else {
 		if werr := os.WriteFile(bridgePortPath(dataRoot),
-			[]byte(strconv.Itoa(br.Port())), 0o644); werr != nil {
+			[]byte(strconv.Itoa(rt.bridge.Port())), 0o644); werr != nil {
 			log.Warnf("write bridge port file failed (extension cannot discover port automatically): %v", werr)
 		}
-		if werr := bridge.WriteTokenFile(dataRoot, bridgeToken); werr != nil {
+		if werr := bridge.WriteTokenFile(dataRoot, rt.token); werr != nil {
 			log.Warnf("write bridge token failed (clients cannot authorize): %v", werr)
 		}
 	}
 
-	app := NewApp(cfgH, cfgPath, dataRoot, r, strategy, sessionSvc, reg, br, memGate, nil)
+	app := NewApp(rt.cfgH, cfgPath, dataRoot, rt.runner, rt.sessionSvc, rt.reg, rt.bridge, rt.memGate, nil)
 
-	// 方案 B：桌面内嵌 WPS 加载项静态资源（偏好 3901，对齐既有 publish.xml）。
-	// 无 ribbon.xml 时跳过，不影响普通桌面启动；可用 ABSORB_WPS_ADDON_DIR 指定根目录。
+	// 桌面内嵌 WPS 加载项静态资源；无 ribbon.xml 时跳过，可用 ABSORB_WPS_ADDON_DIR 指定根目录。
 	if addon, aerr := wpsaddon.Start(dataRoot); aerr != nil {
 		log.Warnf("wps addon static failed to start: %v", aerr)
 	} else {
@@ -343,15 +381,15 @@ func runDesktop() {
 
 	// 升级服务（桌面形态）：Notifier 经 Wails 事件推前端，PreApplyHook 做升级前备份。
 	// 装配发生在 App 创建后（Notifier 需要 app.ctx），配置关闭时保持 nil。
-	if cfg.Upgrade.On() {
-		app.upg = newUpgradeService(cfg, upgradeHost{
+	if rt.cfg.Upgrade.On() {
+		app.upg = newUpgradeService(rt.cfg, upgradeHost{
 			version: desktopVersion,
 			builtAt: builtAt,
-			channel: cfg.Upgrade.Channel,
+			channel: rt.cfg.Upgrade.Channel,
 			dataDir: dataRoot,
 		},
 			upgrade.WithNotifier(updateNotifier{app: app}),
-			upgrade.WithPreApply(storeMaintainer{svc: sessionSvc}),
+			upgrade.WithPreApply(storeMaintainer{svc: rt.sessionSvc}),
 		)
 	}
 
@@ -361,7 +399,7 @@ func runDesktop() {
 		Height:           680,
 		MinWidth:         800,
 		MinHeight:        560,
-		Frameless:        true, // 无边框：品牌蓝顶栏兼做标题栏（拖拽/双击最大化/窗口控制按钮在前端），对齐 Docker Desktop
+		Frameless:        true, // 无边框窗口，标题栏与窗口控制由前端实现
 		AssetServer:      &assetserver.Options{Assets: frontendAssets},
 		BackgroundColour: &options.RGBA{R: 247, G: 248, B: 250, A: 255},
 		OnStartup:        app.startup,
@@ -409,7 +447,7 @@ func telemetryOpts(cfg conf.Config) []obs.Option {
 // proxyFn 返回当前代理地址，设置保存后经其即时生效（桌面端闭包捕获配置句柄）。
 // 返回记忆运行时开关（与画像注入/蒸馏共用），桌面端设置页热切换记忆时翻转它；
 // 另返回动态模型实例——问答与知识草稿共用，跟随"默认模型"切换即时生效。
-func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.Runner, *store.SessionService, chat.PromptStrategy, *chat.MemoryGate, *chat.DynamicModel) {
+func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.Runner, *store.SessionService, *chat.PromptBuilder, memory.Reader, *chat.MemoryGate, *chat.DynamicModel) {
 	dbPath, err := filepath.Abs(cfg.Store.SQLite.Path)
 	if err != nil {
 		log.Fatalf("resolve db path failed: %v", err)
@@ -424,8 +462,7 @@ func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.R
 		log.Fatalf("create storage backend %q failed: %v", cfg.Store.Backend, err)
 	}
 
-	// token 用量统计（telemetry 第一批）：内存聚合 + SQLite 流水异步落库（旁路：
-	// sink 在独立 goroutine 中执行，失败仅告警，绝不影响问答主链路）。
+	// token 用量异步落库（旁路：失败仅告警，不影响问答主链路）。
 	tokentracker.SetSink(func(rec tokentracker.Record) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -458,12 +495,8 @@ func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.R
 	// 记忆运行时开关：初始值取配置，设置页保存后热切换（服务常驻，仅翻转开关）
 	gate := chat.NewMemoryGate(cfg.Memory.Enabled)
 
-	strategy, err := chat.NewPromptStrategy(cfg.Model.Variant,
-		chat.WithProfilePath(cfg.Memory.Profile.FilePath), chat.WithProfileGate(gate))
-	if err != nil {
-		log.Fatalf("create prompt strategy failed: %v", err)
-	}
-	log.Infof("prompt strategy: %s (%s)", strategy.ID(), chat.PromptDigest())
+	prompt := chat.NewPromptBuilder(cfg.Model.Variant)
+	log.Infof("prompt builder: %s (%s)", prompt.ID(), chat.PromptDigest())
 
 	if cfg.Skills.Root != "" {
 		if abs, err := filepath.Abs(cfg.Skills.Root); err == nil {
@@ -474,11 +507,11 @@ func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.R
 
 	// 动态模型：问答、摘要、画像蒸馏与知识草稿共用同一实例（跟随默认模型切换）
 	dm := chat.NewDynamicModel(sessionSvc, proxyFn)
-	r, err := chat.NewRunner(cfg, proxyFn, dm, strategy, sessionSvc, gate)
+	r, memReader, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessionSvc, gate)
 	if err != nil {
 		log.Fatalf("create runner failed: %v", err)
 	}
-	return r, sessionSvc, strategy, gate, dm
+	return r, sessionSvc, prompt, memReader, gate, dm
 }
 
 // logDefaultModel 记录当前默认模型；未配置时告警（问答将返回引导错误）。

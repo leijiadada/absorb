@@ -1,14 +1,5 @@
 // genicon 从方形源图生成 Windows 多尺寸 ICO。
-//
-// 背景：build/windows/icon.ico 曾因手工生成写入损坏的图像数据（各尺寸渲染为
-// 噪点），导致安装器/卸载器图标异常，而 exe 侧走 wails 的 appicon.png 链路
-// 不受影响——两套链路的差异使问题被掩盖了很久。本工具统一从 appicon.png
-// 一键再生成，消除手工环节。
-//
-// 编码规则：≤128px 走 BMP-in-ICO（BITMAPINFOHEADER + 自底向上 BGRA + AND
-// 掩码，兼容性最好）；256px 走 PNG 内嵌（Vista+ 标准，省体积）。
-//
-// 用法：go run ./cmd/genicon -src build/appicon.png -out build/windows/icon.ico
+// ≤128px 使用 BMP-in-ICO（兼容性最好），256px 使用 PNG 内嵌（Vista+ 标准）。
 package main
 
 import (

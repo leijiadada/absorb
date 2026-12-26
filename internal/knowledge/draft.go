@@ -16,10 +16,8 @@ import (
 	"absorb-agent/internal/telemetry/tokentracker"
 )
 
-// M2 吸收闭环：保存面板预填草稿（AI 建议标题 + AI 提炼）。
-// LLM 调用以 DraftFunc 注入（NewDraftFn 构造，经 ModelResolver 接入问答侧动态
-// 模型，本包不感知模型客户端细节）；draftFn 为 nil 时端点仍注册，直接走降级
-// 路径——前端只有一条逻辑（ok=false 兜底），无需探测能力。
+// 保存面板预填草稿（AI 建议标题 + AI 提炼）。
+// draftFn 为 nil 时端点仍正常注册并直接走 ok=false 降级路径。
 
 // DraftPrompt 草稿生成的输入材料。三字段均可空，由处理器裁剪后传给 DraftFunc。
 type DraftPrompt struct {
@@ -46,8 +44,7 @@ const (
 	draftMaxTitle    = 24 // 降级兜底标题长度
 )
 
-// DraftSystemPrompt 草稿生成系统提示词。输出严格 JSON；材料不足时置空标题
-// 交由上层降级（防幻觉：宁可手写，不要编造）。chat 包的 LLM 实现引用同一来源。
+// DraftSystemPrompt 草稿生成系统提示词：要求严格 JSON，材料不足时置空标题由上层降级。
 const DraftSystemPrompt = `你是阅读吸收助手。根据一次 AI 问答的材料，为用户的个人知识库生成保存预填内容。
 只输出严格 JSON，无代码围栏、无任何多余文本：{"title":"...","summary":"..."}
 规则：
@@ -120,9 +117,7 @@ func clampRunes(s string, n int) string {
 
 // ---------- 草稿生成的 LLM 实现 ----------
 
-// ModelResolver 草稿生成的模型解析契约：每次调用实时解析当前默认模型（与问答
-// 侧 DynamicModel 同源），切换默认模型即时生效；解析失败（如尚未配置模型）原样
-// 返回，由 HTTP 层统一降级。
+// ModelResolver 草稿生成的模型解析契约：每次调用实时解析当前默认模型，失败由 HTTP 层降级。
 type ModelResolver interface {
 	Current(ctx context.Context) (model.Model, *store.ModelConfig, error)
 }

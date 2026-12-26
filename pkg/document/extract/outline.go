@@ -1,14 +1,6 @@
-// outline.go PDF 原生书签树（/Outlines）提取（F8）：用 pdftohtml -xml 读出
-// 书签的层级/标题/页码，替代 docling 模糊匹配产出的断行/错配 Path。
-//
-// 设计约束（与 poppler.go 双跑同哲学）：
-//   - 增强不是依赖——解析失败/pdftohtml 不可用/无书签时返回空，调用方静默
-//     回退 docling Path，行为与 F8 前完全一致；
-//   - 只产 Path 文案，不产 Offset/Title——Offset/Title 保持 docling 的正文
-//     物理行，不变式 text[Offset:] 以 Title 开头零破坏；
-//   - 书签页码与 pdftotext 物理页 1-based 对齐（实测主书 page=32 标题就在
-//     第 32 页页首），页码→Offset 匹配只在目标页窗口内找，精度高于 docling
-//     的 ±2 页窗口。
+// outline.go 使用 pdftohtml -xml 提取 PDF 原生书签树（/Outlines），
+// 修正或补全 HeadingMark 的层级面包屑；不可用或无书签时静默回退 docling 结果。
+// 约束：仅覆盖 Path 或按物理行首新建 mark，维护 text[Offset:] 以 Title 开头的不变量。
 package extract
 
 import (
@@ -26,9 +18,7 @@ import (
 // outlineTimeout 单次 pdftohtml 解析超时（347 页实测 ~5s，取 12 倍裕量）。
 const outlineTimeout = 60 * time.Second
 
-// pdftohtmlBin 解析 pdftohtml 可执行文件路径：与 pdftotextBin 同策略
-// （环境变量 ABSORB_PDFTOHTML → 捆绑运行时 runtime/poppler → PATH）。
-// 可用性与超时独立——缺任一引擎都静默回退。
+// pdftohtmlBin 解析 pdftohtml 可执行文件路径（ABSORB_PDFTOHTML → runtime/poppler → PATH）。
 func pdftohtmlBin() string {
 	return popplerToolBin(bundledBases(), "ABSORB_PDFTOHTML", "pdftohtml")
 }
@@ -41,8 +31,7 @@ type OutlineItem struct {
 	Path  []string
 }
 
-// pdf2xml / outline / item 只取 F8 需要的字段；其余 XML 节点（page/fontspec/text）
-// 由 encoding/xml 自动忽略。
+// pdf2xmlDoc 仅解码书签字段，其余 XML 节点由 encoding/xml 忽略。
 type pdf2xmlDoc struct {
 	XMLName  xml.Name         `xml:"pdf2xml"`
 	Outlines []xmlOutlineNode `xml:"outline"`
@@ -91,7 +80,7 @@ func PopplerOutlines(ctx context.Context, data []byte) ([]OutlineItem, error) {
 	// （书签标题不依赖正文 text 节点，但保留以防个别 PDF 把书签文字标为 hidden）。
 	cmd := exec.CommandContext(runCtx, bin, "-xml", "-hidden", "-stdout", tmpPath)
 	hideConsole(cmd)
-	// 捆绑布局下注入 POPPLER_DATADIR（与 PopplerText 同款，CID/unicode 映射）
+	// 捆绑布局下注入 POPPLER_DATADIR 以支持 CID/unicode 映射
 	if dataDir := popplerDataDir(bin); dataDir != "" {
 		cmd.Env = append(os.Environ(), "POPPLER_DATADIR="+dataDir)
 	}
@@ -155,13 +144,8 @@ func absInt(x int) int {
 	return x
 }
 
-// ApplyOutlinePaths 用书签完整 Path 覆盖 docling marks 的 Path（F8 hybrid）。
-// 只改 Path 文案，Offset/Title 保持 docling 的正文物理行——不变式零破坏。
-// 每条书签在自己的页码窗口内找最像的标题行（允许跨行拼接），命中的 mark
-// （含断行拆出的两条）全部设为该书签的完整 Path。返回被覆盖的 mark 数。
-//
-// 页码窗口 ±1 页（实测对齐，留一页裕量抗页号微偏）。匹配不到（相似度不足）
-// 的书签跳过，对应 mark 保留 docling Path（前言区 docling-only 天然保留）。
+// ApplyOutlinePaths 用书签完整 Path 覆盖匹配的 docling marks，邻近无 mark 时新建。
+// 仅在书签页码 ±1 页窗口内匹配（允许跨 1~3 行拼接），返回更新后的 marks 及覆盖/新建数。
 func ApplyOutlinePaths(marks []HeadingMark, outlines []OutlineItem, text string) ([]HeadingMark, int) {
 	if len(outlines) == 0 {
 		return marks, 0
@@ -330,12 +314,8 @@ func matchOutlineInPage(title string, rs []rune, start, end int) (int, int, floa
 	return bestS, bestE, bestSim
 }
 
-// HybridOutlinePaths 用 PDF 原生书签树修正 docling marks 的 Path（F8 入口）。
-// content 必须正是 overlayMarks 匹配的同一份文本（marks.Offset 的口径），且含
-// \f 分页符——书签页码才能与正文页对齐。switched=false 的主路文本无分页符、
-// marks 口径不同，直接跳过回退 docling（避免错位覆盖）。
-// marks 可为空——docling 质量门挡掉的书（人月神话/go 程序设计语言）由书签
-// 独立生成 marks。返回可能扩充的 marks 与覆盖/新建数；失败时原样返回 marks。
+// HybridOutlinePaths 用 PDF 原生书签树修正或补建 HeadingMark。
+// content 须含 \f 分页符以对齐书签页码；无分页或解析失败时原样返回 marks。
 func HybridOutlinePaths(ctx context.Context, marks []HeadingMark, data []byte, content string) ([]HeadingMark, int) {
 	if len(data) == 0 || !strings.Contains(content, "\f") {
 		return marks, 0 // 无分页：主路文本口径不匹配，回退 docling

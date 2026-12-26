@@ -284,7 +284,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
                     {{ displayName(m) }}
                     <span v-if="m.isDefault" class="ml-1 align-middle text-xs text-success">当前使用</span>
                   </div>
-                  <!-- 方案 A：副标题只留模型 ID，与标题重复时（未填展示名）隐藏 -->
+                  <!-- 副标题显示模型 ID，未填展示名（与主标题重复）时隐藏 -->
                   <div v-if="m.displayName" class="truncate text-xs text-muted">{{ m.modelId }}</div>
                 </div>
               </div>

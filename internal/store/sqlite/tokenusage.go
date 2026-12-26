@@ -9,11 +9,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// token_usage 流水表直查实现（telemetry 第一批）：只增不改，一次模型调用一行。
-// 与 ext_session_mirror 等表同约定——无外键、时间戳 Unix 秒；聚合/查询留给
-// 后续批次（第一批只用于日志），写入失败由调用方（tokentracker sink 装配处）
-// 记日志降级，不影响主链路。
-// telemetry 第二批新增 TokenUsageStats 聚合查询（展示层数据源）。
+// token_usage 流水表写入与聚合查询实现（只增不改，ts 为 Unix 秒）。
 
 // InsertTokenUsage 插入一条 token 用量流水（tokentracker sink 装配处调用）。
 func (ss *sqliteStore) InsertTokenUsage(ctx context.Context, rec storage.TokenUsageRecord) error {
@@ -39,17 +35,14 @@ func scanUsageTotals(row *sql.Row) (storage.UsageTotals, error) {
 	return t, err
 }
 
-// TokenUsageStats 聚合 token 用量统计（telemetry 第二批，桌面端"Token 用量"卡片数据源）：
-// 今日（本地当日 0 点起）、全期合计、按 kind 的全期分布与今日缓存命中率。
-// 三次轻量聚合查询（ts 列有索引），经全局写锁串行执行——展示是旁路链路，
-// 失败由调用方（绑定层）记日志降级，不影响页面。
+// TokenUsageStats 聚合今日（本地当日 0 点起）、全期、按 kind 分布的 token 用量及今日缓存命中率。
 func (ss *sqliteStore) TokenUsageStats(ctx context.Context) (storage.TokenUsageStatsResult, error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
 	res := storage.TokenUsageStatsResult{ByKind: map[string]storage.UsageTotals{}}
 
-	// 今日边界：本地当日 0 点的 Unix 秒（写入侧 ts 也是本地时间取 Unix，口径一致）
+	// 今日边界：本地当日 0 点的 Unix 秒
 	n := time.Now().In(time.Local)
 	midnight := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.Local)
 

@@ -10,18 +10,17 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/memory"
 )
 
-// ===== GLM 策略 =====
+// ===== PromptBuilder =====
 
-func TestGLMStrategy_ID(t *testing.T) {
-	s := &glmStrategy{}
-	if got := s.ID(); got != "glm" {
-		t.Errorf("ID() = %q, want %q", got, "glm")
+func TestPromptBuilder_ID(t *testing.T) {
+	s := &PromptBuilder{}
+	if got := s.ID(); got != "default" {
+		t.Errorf("ID() = %q, want %q", got, "default")
 	}
 }
 
-// newTestGLMStrategy 构造指定内容的 GLM 策略（system prompt 已内嵌，测试直接注入字段）。
-func newTestGLMStrategy(content string) *glmStrategy {
-	return &glmStrategy{systemPrompt: content}
+func newTestGLMStrategy(content string) *PromptBuilder {
+	return &PromptBuilder{systemPrompt: content}
 }
 
 func TestGLMStrategy_SystemInstruction(t *testing.T) {
@@ -54,17 +53,14 @@ func TestGLMStrategy_SystemInstruction_PassesThroughContent(t *testing.T) {
 }
 
 func TestGLMStrategy_newGLMStrategy_EmbeddedPromptLoaded(t *testing.T) {
-	s, err := newGLMStrategy()
-	if err != nil {
-		t.Fatalf("newGLMStrategy 失败: %v", err)
-	}
+	s := NewPromptBuilder("glm")
 	if strings.TrimSpace(s.SystemInstruction()) == "" {
 		t.Errorf("内嵌 system prompt 不应为空")
 	}
 }
 
 func TestGLMStrategy_BuildUserMessage_WithParagraph(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		SelectedText: "区块链",
 		Paragraph:    "区块链是一种分布式账本技术，通过密码学保证数据不可篡改。",
@@ -104,7 +100,7 @@ func TestGLMStrategy_BuildUserMessage_WithParagraph(t *testing.T) {
 }
 
 func TestGLMStrategy_BuildUserMessage_FollowUpWithReferenceMaterial(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		ReferenceMaterial: "梯度下降是优化算法",
 		Question:          "它和随机梯度下降有什么区别",
@@ -131,7 +127,7 @@ func TestGLMStrategy_BuildUserMessage_FollowUpWithReferenceMaterial(t *testing.T
 // 多引用（同页）：材料在 <reference_material> 块内按【引用n】分节，编号与 question
 // 中 [[n]] 替换出的锚点一致；问题段不再拼接材料文本（旧版拼接进 question 的行为已移除）。
 func TestGLMStrategy_BuildUserMessage_MultiQuote(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		SelectedText: "第一条",
 		QuoteTexts:   []string{"第一条", "第二条", "第三条"},
@@ -161,7 +157,7 @@ func TestGLMStrategy_BuildUserMessage_MultiQuote(t *testing.T) {
 // 兼容回归：QuoteTexts 为空（旧扩展单引用）或单元素时，<reference_material> 内容
 // 与历史格式逐字节一致——原文直出、无【引用1】编号（追问恢复正则依赖该格式）。
 func TestGLMStrategy_BuildUserMessage_SingleQuoteCompat(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	for name, quotes := range map[string][]string{
 		"QuoteTexts为空":  nil,
 		"QuoteTexts单元素": {"第二条"},
@@ -183,7 +179,7 @@ func TestGLMStrategy_BuildUserMessage_SingleQuoteCompat(t *testing.T) {
 
 // 追问轮重申：材料块含多节分节文本时，恢复的整块原样重申（分节边界保留）。
 func TestGLMStrategy_BuildUserMessage_FollowUpMultiQuoteBlock(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		ReferenceMaterial: "【引用1】\n第一条\n\n【引用2】\n第二条",
 		Question:          "再对比一次",
@@ -195,7 +191,7 @@ func TestGLMStrategy_BuildUserMessage_FollowUpMultiQuoteBlock(t *testing.T) {
 }
 
 func TestGLMStrategy_BuildUserMessage_NoParagraph(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		SelectedText: "Change Buffer",
 		Question:     "这是什么",
@@ -216,7 +212,7 @@ func TestGLMStrategy_BuildUserMessage_NoParagraph(t *testing.T) {
 }
 
 func TestGLMStrategy_BuildUserMessage_EmptyContext(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{Question: "你好"}
 	got := s.BuildUserMessage(ctx)
 	if !strings.Contains(got, "问题：你好") {
@@ -234,11 +230,8 @@ func TestGLMStrategy_BuildUserMessage_EmptyContext(t *testing.T) {
 func TestPromptStrategy_VisualRuleInDefaultPath(t *testing.T) {
 	strategies := map[string]string{}
 	for _, v := range []string{"glm", "deepseek"} {
-		ps, err := NewPromptStrategy(v)
-		if err != nil {
-			t.Fatalf("NewPromptStrategy(%s): %v", v, err)
-		}
-		strategies[v] = ps.SystemInstruction()
+		pb := NewPromptBuilder(v)
+		strategies[v] = pb.SystemInstruction()
 	}
 	for name, instr := range strategies {
 		t.Run(name, func(t *testing.T) {
@@ -262,7 +255,7 @@ func TestPromptStrategy_VisualRuleInDefaultPath(t *testing.T) {
 // ===== 当前浏览页 URL 注入 =====
 
 func TestGLMStrategy_BuildUserMessage_PageURL_NoQuote(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		URL:       "https://example.com/article",
 		PageTitle: "流处理与概率方法",
@@ -288,7 +281,7 @@ func TestGLMStrategy_BuildUserMessage_PageURL_NoQuote(t *testing.T) {
 }
 
 func TestGLMStrategy_BuildUserMessage_PageURL_FollowUpOrder(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		URL:               "https://example.com/article",
 		ReferenceMaterial: "上轮划词材料",
@@ -309,7 +302,7 @@ func TestGLMStrategy_BuildUserMessage_PageURL_FollowUpOrder(t *testing.T) {
 }
 
 func TestGLMStrategy_BuildUserMessage_PageURL_SkippedWithQuote(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{
 		SelectedText: "布隆过滤器",
 		URL:          "https://example.com/a",
@@ -331,7 +324,7 @@ func TestGLMStrategy_BuildUserMessage_PageURL_SkippedWithQuote(t *testing.T) {
 }
 
 func TestGLMStrategy_BuildUserMessage_PageURL_Absent(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{Question: "你好"}
 	got := s.BuildUserMessage(ctx)
 	if strings.Contains(got, "<page_url>") {
@@ -341,100 +334,72 @@ func TestGLMStrategy_BuildUserMessage_PageURL_Absent(t *testing.T) {
 
 // ===== 工厂选择 =====
 
-func TestNewPromptStrategy_GLM(t *testing.T) {
-	ps, err := NewPromptStrategy("glm")
-	if err != nil {
-		t.Fatalf("glm variant 应成功: %v", err)
+func TestNewPromptBuilder_SharedPromptAcrossVariants(t *testing.T) {
+	glm := NewPromptBuilder("glm")
+	qwen := NewPromptBuilder("qwen")
+	if glm.ID() != "glm" || qwen.ID() != "qwen" {
+		t.Fatalf("ID 应保留归一化后的 variant：glm=%q qwen=%q", glm.ID(), qwen.ID())
 	}
-	if ps.ID() != "glm" {
-		t.Errorf("glm variant 应返回 glm 策略，got ID=%q", ps.ID())
+	if qwen.SystemInstruction() != glm.SystemInstruction() {
+		t.Error("所有 variant 应共用同一份 system prompt")
 	}
-	if _, ok := ps.(*glmStrategy); !ok {
-		t.Errorf("glm variant 应返回 *glmStrategy，got %T", ps)
-	}
-}
-
-func TestNewPromptStrategy_UnknownVariant(t *testing.T) {
-	// 未注册 variant 复用 GLM 提示词与 user message 模板，仅 ID 保留模型名
-	ps, err := NewPromptStrategy("qwen")
-	if err != nil {
-		t.Errorf("未知 variant 不应报错: %v", err)
-	}
-	if ps.ID() != "qwen" {
-		t.Errorf("未知 variant 应保留 variant 名，got ID=%q", ps.ID())
-	}
-	if _, ok := ps.(*glmStrategy); !ok {
-		t.Errorf("未知 variant 应返回 *glmStrategy，got %T", ps)
-	}
-	// 提示词必须与 GLM 完全一致：默认路径没有第二套实现
-	glm, err := NewPromptStrategy("glm")
-	if err != nil {
-		t.Fatalf("NewPromptStrategy(glm): %v", err)
-	}
-	if ps.SystemInstruction() != glm.SystemInstruction() {
-		t.Error("未知 variant 应复用 GLM system prompt")
-	}
-	if got := ps.BuildUserMessage(AskContext{SelectedText: "缓存", Question: "解释下"}); !strings.HasPrefix(got, "请基于以下材料解释问题") {
-		t.Errorf("未知 variant 应复用 GLM user message 模板。got: %q", got)
+	if got := qwen.BuildUserMessage(AskContext{SelectedText: "缓存", Question: "解释下"}); !strings.HasPrefix(got, "请基于以下材料解释问题") {
+		t.Errorf("所有 variant 应共用同一套 user message 模板。got: %q", got)
 	}
 }
 
-func TestNewPromptStrategy_CaseInsensitive(t *testing.T) {
+func TestNewPromptBuilder_CaseInsensitive(t *testing.T) {
 	for _, v := range []string{"glm", "GLM", "Glm"} {
-		ps, err := NewPromptStrategy(v)
-		if err != nil {
-			t.Errorf("variant=%q 应成功: %v", v, err)
-		}
-		if ps.ID() != "glm" {
-			t.Errorf("variant=%q 应命中 glm 策略，got ID=%q", v, ps.ID())
+		pb := NewPromptBuilder(v)
+		if pb.ID() != "glm" {
+			t.Errorf("variant=%q 应归一化为 glm，got ID=%q", v, pb.ID())
 		}
 	}
 }
 
-// ===== 用户画像注入 =====
+// ===== 用户画像采集与纯渲染 =====
 
-// TestPromptStrategy_ProfileInjection 画像注入：文件存在拼 <user_profile> 块且置于消息最前，缺失/未配置路径不注入。
-func TestPromptStrategy_ProfileInjection(t *testing.T) {
+func TestLoadUserProfile_AndRender(t *testing.T) {
 	profilePath := filepath.Join(t.TempDir(), "profile.md")
-	ctx := AskContext{SelectedText: "测试句子", Question: "这是什么"}
+	gate := NewMemoryGate(true)
 
-	ps, err := NewPromptStrategy("glm", WithProfilePath(profilePath))
-	if err != nil {
-		t.Fatalf("NewPromptStrategy: %v", err)
+	if got := loadUserProfile(profilePath, gate); got != "" {
+		t.Fatalf("画像缺失时应返回空串: %q", got)
 	}
-
-	if got := ps.BuildUserMessage(ctx); strings.Contains(got, "<user_profile>") {
-		t.Fatalf("画像缺失时不应注入: %q", got[:80])
-	}
-
 	if err := os.WriteFile(profilePath, []byte("用户是后端工程师"), 0o644); err != nil {
 		t.Fatalf("写画像: %v", err)
 	}
-	got := ps.BuildUserMessage(ctx)
+	profile := loadUserProfile(profilePath, gate)
+	if profile != "用户是后端工程师" {
+		t.Fatalf("loadUserProfile = %q", profile)
+	}
+
+	// 热关闭记忆门控：不读取画像
+	gate.Set(false)
+	if got := loadUserProfile(profilePath, gate); got != "" {
+		t.Fatalf("记忆关闭时不应加载画像: %q", got)
+	}
+
+	pb := NewPromptBuilder("glm")
+	got := pb.BuildUserMessage(AskContext{UserProfile: profile, SelectedText: "测试句子", Question: "这是什么"})
 	if !strings.HasPrefix(got, "<user_profile>\n用户是后端工程师\n</user_profile>\n\n") {
 		t.Fatalf("画像应注入在消息最前: %q", got[:80])
 	}
 	if !strings.Contains(got, "测试句子") {
 		t.Fatalf("原始 user message 内容丢失: %q", got[:120])
 	}
-
-	ps2, err := NewPromptStrategy("glm")
-	if err != nil {
-		t.Fatalf("NewPromptStrategy: %v", err)
-	}
-	if got := ps2.BuildUserMessage(ctx); strings.Contains(got, "<user_profile>") {
-		t.Fatalf("未配置画像路径时不应注入")
-	}
 }
 
-// fakeMemReader 相关记忆检索假实现（Reader 最小实现，仅覆盖两个读方法）。
+// fakeMemReader 相关记忆检索假实现（记录收到的 userKey 验证 app/user 透传）。
 type fakeMemReader struct {
 	entries     []*memory.Entry // SearchMemories 返回
 	readEntries []*memory.Entry // ReadMemories 返回（缺省复用 entries）
 	err         error
+	lastKey     memory.UserKey
 }
 
 func (f *fakeMemReader) ReadMemories(ctx context.Context, userKey memory.UserKey, limit int) ([]*memory.Entry, error) {
+	f.lastKey = userKey
 	if f.readEntries == nil {
 		return f.entries, f.err
 	}
@@ -442,82 +407,73 @@ func (f *fakeMemReader) ReadMemories(ctx context.Context, userKey memory.UserKey
 }
 
 func (f *fakeMemReader) SearchMemories(ctx context.Context, userKey memory.UserKey, query string, opts ...memory.SearchOption) ([]*memory.Entry, error) {
+	f.lastKey = userKey
 	return f.entries, f.err
 }
 
-// ===== relatedMemoriesBlock =====
+// ===== searchRelatedMemories & relatedMemoriesBlock =====
 
-// 检索有结果：注入 <related_memories> 块，位于画像之后、正文之前。
-func TestRelatedMemoriesBlock_Assembly(t *testing.T) {
-	s := &glmStrategy{memReader: &fakeMemReader{entries: []*memory.Entry{
+func TestRelatedMemories_AssemblyAndTenantPropagation(t *testing.T) {
+	reader := &fakeMemReader{entries: []*memory.Entry{
 		{Memory: &memory.Memory{Memory: "用户此前学过 GMP 调度与 work stealing"}},
-	}}}
-	ctx := AskContext{Question: "图的邻接表和哈希表有什么联系"}
-	got := s.BuildUserMessage(ctx)
+	}}
+	mems := searchRelatedMemories(context.Background(), "custom-app", "custom-user", "图的邻接表和哈希表有什么联系", reader)
+	if reader.lastKey.AppName != "custom-app" || reader.lastKey.UserID != "custom-user" {
+		t.Fatalf("应透传 app/user 而非硬编码常量: %+v", reader.lastKey)
+	}
 
+	pb := NewPromptBuilder("")
+	got := pb.BuildUserMessage(AskContext{
+		UserProfile:     "后端工程师",
+		RelatedMemories: mems,
+		Question:        "图的邻接表和哈希表有什么联系",
+	})
 	if !strings.Contains(got, "<related_memories>") || !strings.Contains(got, "GMP 调度") {
 		t.Fatalf("应注入相关记忆块: %q", got)
 	}
 	ip, ir := strings.Index(got, "<user_profile>"), strings.Index(got, "<related_memories>")
 	ib := strings.Index(got, "图的邻接表")
-	if !(ip < ir && ir < ib) {
+	if !(ip >= 0 && ip < ir && ir < ib) {
 		t.Fatalf("顺序应为 画像→相关记忆→正文: profile=%d related=%d body=%d", ip, ir, ib)
 	}
 }
 
-// 无 reader（eval 工具链）/空问题：不注入。
-func TestRelatedMemoriesBlock_NoReaderOrEmptyQuestion(t *testing.T) {
-	s := &glmStrategy{}
-	if got := s.BuildUserMessage(AskContext{Question: "这是什么"}); strings.Contains(got, "<related_memories>") {
-		t.Fatalf("无 reader 不应注入")
+func TestSearchRelatedMemories_NoReaderOrEmptyQuestion(t *testing.T) {
+	if got := searchRelatedMemories(context.Background(), AppName, UserID, "这是什么", nil); len(got) != 0 {
+		t.Fatalf("无 reader 不应返回记忆")
 	}
-	s2 := &glmStrategy{memReader: &fakeMemReader{}}
-	if got := s2.BuildUserMessage(AskContext{}); strings.Contains(got, "<related_memories>") {
-		t.Fatalf("空问题不应注入")
+	if got := searchRelatedMemories(context.Background(), AppName, UserID, "", &fakeMemReader{}); len(got) != 0 {
+		t.Fatalf("空问题不应返回记忆")
 	}
 }
 
-// 检索失败：回退 ReadMemories；两者都空/都失败：降级为空串，不阻断消息构建。
-func TestRelatedMemoriesBlock_SearchError(t *testing.T) {
-	s := &glmStrategy{memReader: &fakeMemReader{err: context.DeadlineExceeded}}
-	got := s.BuildUserMessage(AskContext{Question: "什么意思"})
-	if strings.Contains(got, "<related_memories>") {
-		t.Fatalf("检索失败且回退失败应降级不注入: %q", got)
+func TestSearchRelatedMemories_FallbackAndError(t *testing.T) {
+	if got := searchRelatedMemories(context.Background(), AppName, UserID, "什么意思", &fakeMemReader{err: context.DeadlineExceeded}); len(got) != 0 {
+		t.Fatalf("检索失败且回退失败应降级为空: %v", got)
 	}
-	if !strings.Contains(got, "什么意思") {
-		t.Fatalf("正文不应受影响")
+	got2 := searchRelatedMemories(context.Background(), AppName, UserID, "什么意思", &fakeMemReader{
+		readEntries: []*memory.Entry{{Memory: &memory.Memory{Memory: "回退到的最近记忆"}}},
+	})
+	if len(got2) != 1 || got2[0] != "回退到的最近记忆" {
+		t.Fatalf("空结果应回退 ReadMemories: %v", got2)
 	}
-	s2 := &glmStrategy{memReader: &fakeMemReader{readEntries: []*memory.Entry{
-		{Memory: &memory.Memory{Memory: "回退到的最近记忆"}},
-	}}}
-	got2 := s2.BuildUserMessage(AskContext{Question: "什么意思"})
-	if !strings.Contains(got2, "<related_memories>") || !strings.Contains(got2, "回退到的最近记忆") {
-		t.Fatalf("空结果应回退 ReadMemories 注入: %q", got2)
-	}
-	s3 := &glmStrategy{memReader: &fakeMemReader{}}
-	if got3 := s3.BuildUserMessage(AskContext{Question: "什么意思"}); strings.Contains(got3, "<related_memories>") {
-		t.Fatalf("无任何记忆时不应注入空壳块")
+	if got3 := searchRelatedMemories(context.Background(), AppName, UserID, "什么意思", &fakeMemReader{}); len(got3) != 0 {
+		t.Fatalf("无任何记忆时应返回空: %v", got3)
 	}
 }
 
-// 超预算：只取头部条目，块内总字符不超过 relatedMemoryMaxRunes。
 func TestRelatedMemoriesBlock_BudgetTruncation(t *testing.T) {
 	long := strings.Repeat("忆", 1200)
-	entries := make([]*memory.Entry, 0, 4)
-	for i := 0; i < 4; i++ {
-		entries = append(entries, &memory.Entry{Memory: &memory.Memory{Memory: long}})
-	}
-	s := &glmStrategy{memReader: &fakeMemReader{entries: entries}}
-	got := s.relatedMemoriesBlock(AskContext{Question: "问"})
+	got := relatedMemoriesBlock([]string{long, long, long, long})
 	n := len([]rune(got))
-	if n > relatedMemoryMaxRunes+200 { // 头尾说明文本预留余量
+	if n > relatedMemoryMaxRunes+200 {
 		t.Errorf("块应按预算截断（got %d runes）", n)
 	}
 }
 
 // 无划词 + 扩展端已采集页面内容：注入 <page_content>，不再提示 fetch_page。
 func TestGLMStrategy_PageContentBlock_NoQuote(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{URL: "https://x.example.com/a", PageMd: "页面正文内容甲", Question: "这页讲什么？"}
 	got := s.BuildUserMessage(ctx)
 	if !strings.Contains(got, "<page_content>") || !strings.Contains(got, "页面正文内容甲") {
@@ -530,7 +486,7 @@ func TestGLMStrategy_PageContentBlock_NoQuote(t *testing.T) {
 
 // 有划词时不注入 <page_content>（reference_material 锚定来源页）。
 func TestGLMStrategy_PageContentBlock_WithSelection(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	ctx := AskContext{SelectedText: "术语", URL: "https://x.example.com/a", PageMd: "页面正文内容甲", Question: "是什么？"}
 	got := s.BuildUserMessage(ctx)
 	if strings.Contains(got, "<page_content>") {
@@ -556,7 +512,7 @@ func TestPageContentBlock_HeadBudget(t *testing.T) {
 
 // ContentStatus 上报时渲染 <page_content_status> 状态块；未上报（空值）不渲染，提示词与历史行为一致。
 func TestContentStatusBlock(t *testing.T) {
-	s := &glmStrategy{}
+	s := &PromptBuilder{}
 	withStatus := AskContext{SelectedText: "划词内容", ContentStatus: "selected_only", Question: "是什么？"}
 	got := s.BuildUserMessage(withStatus)
 	if !strings.Contains(got, "<page_content_status>selected_only</page_content_status>") {

@@ -1,4 +1,4 @@
-// Package tokentracker 是 LLM token 用量的统计采集层（telemetry 第一批）。
+// Package tokentracker 是 LLM token 用量的统计采集层。
 //
 // 职责：接收 chat/draft/summary 三类调用点的用量上报，做内存聚合（按本地日/kind/model
 // 累加），并把原始流水交给 sink 落库（SQLite token_usage 表，由 main 装配注入）。

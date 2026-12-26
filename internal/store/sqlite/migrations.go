@@ -14,15 +14,11 @@ import (
 )
 
 // ---------- schema 迁移引擎 ----------
-//
-// 设计约束（详见 design/migration.md）：
-//   - 迁移由「新代码启动时」执行，不由「旧代码驱动的升级流程」执行——旧二进制
-//     不可能知道新 schema，且升级入口可被绕过（手动替换 exe / 绿色版 / 批量部署）。
-//   - 版本权威是 schema_migrations 账本，用单调递增整数，不用 semver 文本
-//     （避免 "0.10.0" < "0.9.0" 字典序陷阱）。
-//   - 每条迁移一个事务，DDL 与账本写入同事务提交：中途崩溃自动回滚，下次启动重跑。
-//   - 有 pending 迁移时先自动备份（VACUUM INTO，一致性由 SQLite 保证）。
-//   - 库版本高于代码版本时拒绝启动，防止旧代码写坏新库（降级保护）。
+// 约束：
+//   - 版本权威是 schema_migrations 账本（单调递增整数）；
+//   - 每条迁移在单事务内完成 DDL 与账本写入，崩溃自动回滚；
+//   - 有 pending 迁移时先以 VACUUM INTO 自动备份；
+//   - 库版本高于代码版本时拒绝启动（降级保护）。
 
 // schemaVersion 本版本代码所支持的数据库 schema 版本。
 // 每次增改表结构或数据语义：migrations 追加一条，并把此常量 +1。
@@ -96,11 +92,7 @@ var migrations = []migration{
 	},
 }
 
-// migrateDocumentHeadingMarks 0011：document_contents 增加章节标题元数据列
-// （F3a 结构进元数据）。heading_marks 存 []extract.HeadingMark 的 JSON（rune
-// 偏移+层级+标题+面包屑链），可空——旧文档空值 = 全链路行为不变。正文一个
-// 字节不动，结构只进元数据层；Marks 随正文落库（BuildIndex 只有文本无 PDF
-// 字节，docling 无法重算）。
+// migrateDocumentHeadingMarks 0011：为 document_contents 增加可空的 heading_marks 列（章节标题元数据 JSON）。
 func migrateDocumentHeadingMarks(ctx context.Context, tx *sql.Tx) error {
 	var cols int
 	if err := tx.QueryRowContext(ctx,
@@ -114,17 +106,8 @@ func migrateDocumentHeadingMarks(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// migrateDocumentVectorState 0010：词法与向量索引生命周期解耦（P0 修复）。
-// 1）document_index_state 增加向量索引状态四列（vector_model/vector_status/
-//
-//	vector_count/vector_error）：向量缺失/失败/换模型可被独立检测并补建，
-//	不再被词法 ready 挡住；chunks 重建时向量随事务一并作废。
-//
-// 2）document_chunk_vectors 主键 chunk_id → (chunk_id, model)：旧单列主键下
-//
-//	同一 chunk 只能存一个模型向量，换模型重新嵌入撞 UNIQUE(chunk_id)，向量
-//	永远无法随模型更换重建。SQLite 改主键无原地 ALTER，走建新表 → 拷行 →
-//	删旧 → 改名。新库 DDL 已是目标形态，两项均 pragma 守卫幂等跳过。
+// migrateDocumentVectorState 0010：为 document_index_state 增加向量状态四列，
+// 并将 document_chunk_vectors 主键从 chunk_id 重建为 (chunk_id, model)（SQLite 无原地改主键 ALTER）。
 func migrateDocumentVectorState(ctx context.Context, tx *sql.Tx) error {
 	for _, col := range []struct {
 		name string
@@ -180,28 +163,19 @@ func migrateDocumentVectorState(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// migrateChunkVectors 0009：文档 chunk 向量表（M3 混合检索语义召回路）。
-// vector 存 float32 little-endian 打包 BLOB（SQLite 无原生向量类型，内存暴力
-// 扫描足够——万级 chunk × 1024 维 ≈ 数十 MB）。model 入库：不同模型的向量
-// 不可比，加载按当前模型过滤，换模型即等效未建（待重建）。
+// migrateChunkVectors 0009：建文档 chunk 向量表。
 func migrateChunkVectors(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, chunkVectorsDDL)
 	return err
 }
 
-// migrateDocumentIndex 0008：建文档检索索引三件套（M1）——document_chunks、
-// document_chunks_fts（FTS5）、document_index_state。只追加新表，不触碰任何
-// 既有表/行；DDL 与 schemaDDL 共用 documentIndexDDL 单一文本源；
-// CREATE TABLE/VTABLE IF NOT EXISTS 幂等，新库上为空操作，可安全重跑。
-// FTS5 可用性已在 modernc.org/sqlite v1.29.0 实测（虚拟表+中文 MATCH+bm25）。
+// migrateDocumentIndex 0008：建文档检索索引三表（document_chunks / FTS5 / index_state）。
 func migrateDocumentIndex(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, documentIndexDDL)
 	return err
 }
 
-// migrateModelConfigs 0001：补 model_configs 新列，并把 thinking 的旧布尔语义
-// （0=关 1=开）迁移为三态（0=跟随默认 1=开 2=关）。
-// 新库由 schemaDDL 直接建成含新列，本迁移对其为空操作（幂等，可安全重跑）。
+// migrateModelConfigs 0001：补 model_configs 新列并将 thinking 转为三态（0=跟随默认 1=开 2=关）。
 func migrateModelConfigs(ctx context.Context, tx *sql.Tx) error {
 	var cols int
 	if err := tx.QueryRowContext(ctx,
@@ -223,19 +197,13 @@ func migrateModelConfigs(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// migrateKnowledgeTables 0002：补建知识持久化两张表与索引（M1）。
-// 只追加新表，不触碰任何既有表/行——"数据库升级不破坏既有会话和用户画像数据"
-// 由结构保证。DDL 与 schemaDDL 共用 knowledgeTablesDDL 单一文本源；
-// CREATE TABLE IF NOT EXISTS 天然幂等，新库上为空操作，可安全重跑。
+// migrateKnowledgeTables 0002：建知识持久化两表与索引。
 func migrateKnowledgeTables(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, knowledgeTablesDDL)
 	return err
 }
 
-// migrateDocuments 0003：建 documents 聚合表，并给 knowledge_sources 补
-// source_document_id 列（M2.5 总结/吸收分离：Document 锚点）。DDL 与 schemaDDL
-// 共用单一文本源；加列走 pragma 守卫（同 0001 范本），新库上为空操作。
-// 开发环境不清洗旧 manual 来源行（重装即净）；conversation 语义由服务层强制。
+// migrateDocuments 0003：建 documents 表，并为 knowledge_sources 补 source_document_id 列。
 func migrateDocuments(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, documentsDDL); err != nil {
 		return err

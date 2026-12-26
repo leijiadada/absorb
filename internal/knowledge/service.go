@@ -13,13 +13,10 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// Service 知识持久化业务服务（M1）。在 storage 契约之上补充业务语义：
-// dedup_key 计算与幂等创建、入参校验（来源 ≥ 1）、状态枚举、存在性校验。
-// 桥接层（M1 第三步）依赖本模块而非直接操作 storage。
+// Service 知识持久化业务服务，提供幂等创建、入参校验、状态流转与变更事件通知。
 type Service struct {
 	st storage.Storage
-	// ks 关键词生成源（M3.1 检索）：nil 时 SearchRelevant 惰性取规则源；
-	// 评测/确定性测试经 SetKeywordSource 注入固定源。
+	// ks 关键词生成源；nil 时 SearchRelevant 惰性使用规则源。
 	ks       KeywordSource
 	onChange func(KnowledgeEvent) // 变更事件出口（SetOnChange 注册；nil=关闭）
 }
@@ -53,14 +50,11 @@ type CreateInput struct {
 	UserUnderstanding string
 	OriginSessionID   string
 	OriginEventID     string
-	Sources           []SourceInput // ≥ 1：M1 知识均来自阅读，必须有原始引用
+	Sources           []SourceInput // ≥ 1，至少包含一条来源
 }
 
-// Create 创建知识条目。幂等：同一回答事件（Origin 二元组相同）重复提交
-// 返回既有条目与 created=false，不产生重复记录。
-// M2.5 增强：L1 来源会话校验（不创建缺少依据的记录）；带 URL 的来源按 URL
-// upsert documents 锚点回填 source_document_id；conversation 来源强制清空
-// quote（服务端不变量，防客户端旧逻辑/误用把非原文文本写进证据字段）。
+// Create 幂等创建知识条目（按 Origin 二元组去重，命中既有条目时 created=false）。
+// 校验来源会话存在，按来源 URL 维护 documents 锚点，并对 conversation 来源强制清空 quote。
 func (s *Service) Create(ctx context.Context, app, user string, in CreateInput) (*storage.KnowledgeItem, bool, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" {

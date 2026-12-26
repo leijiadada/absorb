@@ -59,7 +59,7 @@ type recallInput struct {
 	SeqRange []int64  `json:"seq_range,omitempty"`
 }
 
-// recallOutput 工具输出（与 expand_context 同形状：content 或 message 二选一）。
+// recallOutput 工具输出（content 与 message 二选一）。
 type recallOutput struct {
 	Success bool   `json:"success"`
 	Content string `json:"content,omitempty"`

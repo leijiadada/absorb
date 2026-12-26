@@ -11,8 +11,7 @@ import (
 //go:embed static/traces.html
 var tracesPageHTML []byte
 
-// HTTP 链路查询端点与查看器（/debug/traces）。仅 telemetry sqlite 落库形态可用；
-// 只读、无鉴权、无写操作——本地单用户调试页。
+// HTTP 链路查询只读端点与查看器（/debug/traces），仅在 telemetry sqlite 落库形态启用。
 type HTTP struct{ db *sql.DB }
 
 func newTraceHTTP(db *sql.DB) *HTTP { return &HTTP{db: db} }

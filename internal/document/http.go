@@ -9,8 +9,7 @@ import (
 	"absorb-agent/internal/log"
 )
 
-// API 文档准备 HTTP 端点（PDF 解读 PR2）：路由注册经 Register 注入宿主 mux
-// （bridge.Deps.Extra / CLI mux 共用同一实现，同 knowledge/extsync 端点组）。
+// API 文档准备 HTTP 端点，经 Register 挂载到宿主 mux。
 type API struct {
 	svc *Service
 }
@@ -25,7 +24,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /api/page/prepare", corsPreflight)
 }
 
-// corsPreflight 跨域预检（写端点需要；同 bridge.CorsPreflight 的 POST 集合）。
+// corsPreflight 处理 POST 端点的跨域预检。
 func corsPreflight(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")

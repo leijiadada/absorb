@@ -25,8 +25,7 @@ import (
 // 蒸馏为后台 goroutine：启动补跑一次，此后每 interval 按水位（新增原子记忆条数）
 // 达标才触发，进程退出即停（原子写中断安全）。
 
-// distillSystemPrompt 蒸馏器系统提示词：增量三分法、证据强度冲突处理、稳定优先、禁止罗列原始条目。
-// 冲突规则与增量对照源自 nuwa-skill 蒸馏框架的启发（A/B 实验验证：相似度 0.48→0.93）。
+// distillSystemPrompt 蒸馏器系统提示词：增量对照、按证据强度处理冲突、稳定优先、禁止罗列原始条目。
 const distillSystemPrompt = `你是一个用户画像蒸馏器。输入为「现有画像」与「长期记忆库中的原子事实」，输出一份蒸馏后的稳定用户画像（Markdown）。
 要求：
 - 只保留对长期交互有指导意义的稳定信息：身份/技术背景、交互偏好、兴趣领域、学习轨迹概要。
@@ -94,8 +93,7 @@ func writeProfileAtomic(path, content string) error {
 // profileTracer 蒸馏链路观测（telemetry 关闭时全局为 noop tracer，零开销）。
 var profileTracer = otel.Tracer("absorb.profile")
 
-// maxProfileOutputRunes 蒸馏输出篇幅兜底（与 prompt 上限 3500 字、注入截断 4000 runes
-// 对齐）：超限截到最后一个段落边界，避免 maxTokens 截断的半句话外溢进画像文件。
+// maxProfileOutputRunes 蒸馏输出篇幅上限，超限时截断到最后一个段落边界。
 const maxProfileOutputRunes = 3500
 
 // clampProfileOutput 超长画像输出收敛到段落边界。

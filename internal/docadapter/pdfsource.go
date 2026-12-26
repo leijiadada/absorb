@@ -27,9 +27,8 @@ type pdfFetch struct {
 	maxBytesFn func() int64
 }
 
-// NewPDFFetch 构建主路获取端口。svc 为 nil 时 Fetch 返回网络错误（同旧
-// extract.PDFExtractor.Fetch==nil 语义）；proxyFn/maxBytesFn 为字节下载
-// 参数，可为 nil（走系统代理解析链与默认上限）。
+// NewPDFFetch 构建主路获取端口。svc 为 nil 时 Fetch 返回网络错误；
+// proxyFn/maxBytesFn 为 nil 时使用系统代理与默认内容上限。
 func NewPDFFetch(svc *fetch_page.FetchPageService, proxyFn func() string, maxBytesFn func() int64) extract.PrimaryFetch {
 	return pdfFetch{svc: svc, proxyFn: proxyFn, maxBytesFn: maxBytesFn}
 }
@@ -50,8 +49,7 @@ func (f pdfFetch) Fetch(ctx context.Context, u string) (*extract.PrimaryDoc, err
 	}, nil
 }
 
-// FetchBytes 下载原始 PDF 字节：与主路共用代理解析链与内容上限（超限按
-// 失败处理保持主路结果，与 httpfetch 的 PDF 超限报错语义对齐）。
+// FetchBytes 下载原始 PDF 字节，共用代理解析链与内容上限，超限返回错误。
 func (f pdfFetch) FetchBytes(ctx context.Context, u string) ([]byte, error) {
 	maxBytes := int64(0)
 	if f.maxBytesFn != nil {
@@ -89,9 +87,7 @@ func (f pdfFetch) FetchBytes(ctx context.Context, u string) ([]byte, error) {
 	return data, nil
 }
 
-// classify 把 FetchError 映射为产品状态（httpfetch 错误语义，见其 fetch.go：
-// PDF 超限 "pdf response body exceeds per-url content limit"；加密走
-// "read pdf: ..." 解析错误；扫描件提取出空文本）。
+// classify 将 FetchError 映射为产品级 extract.Error 状态。
 func classify(err error) error {
 	var fe *fetch_page.FetchError
 	if !errors.As(err, &fe) {

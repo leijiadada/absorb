@@ -1,7 +1,5 @@
-// 粘贴图片筛选与图文配对（8.md §2.2 诚实降级原则）。
-// 原则：无法可靠匹配时不随机配对——File 放文本末尾并由调用方明示提示；
-// 但 HTML 图位本身位置已知，http(s) 引用可远程下载落位（ChatGPT 同款）。
-// 全量筛出图片文件（F1 只取第一张，F3 起支持多图）
+// 粘贴图片筛选与图文配对：无法可靠匹配时不随机配对，File 放文本末尾并提示降级；
+// HTML 中位置已知的 http(s) 引用可远程下载落位。
 export function resolveImageFiles(files) {
   return files.filter((f) => f && f.type && f.type.startsWith('image/'));
 }

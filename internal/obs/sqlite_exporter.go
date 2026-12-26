@@ -80,11 +80,8 @@ type extractedAttrs struct {
 	json, app, user, session, request string
 }
 
-// extractAttrs 序列化属性为 JSON（redactExporter 已在更早一环剔除消息正文，
-// 此处收到的属性均已过滤），同时把归属字段提取为独立列（键与 chat/handler.go
-// 的 ask span 埋点约定一致：app_name/user_id/session_id/request_id）。
-// 注意按 Value 类型取原生 Go 值：Emit() 会把切片/布尔一律转成字符串形态，
-// 落库后查看器无法区分结构与字面量。
+// extractAttrs 将属性序列化为 JSON 并提取 app_name/user_id/session_id/request_id 独立列。
+// 按 Value 类型取原生 Go 值：Emit() 会把切片/布尔一律转成字符串，查看器将无法区分结构与字面量。
 func extractAttrs(kvs []attribute.KeyValue) extractedAttrs {
 	m := make(map[string]any, len(kvs))
 	var out extractedAttrs

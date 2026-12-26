@@ -1,8 +1,5 @@
-// chunker（M1）：document_contents.content_text → 检索片段。
-// 设计约束（doc2 §3.2）：偏移量是唯一可靠定位手段（提取器无页码/章节），
-// 因此 Chunk 的 [StartOffset,EndOffset) 必须满足 text[o.Start:o.End] == o.Content
-// （rune 偏移，与 CharCount 同口径）。v4 起 section_path 承载标题面包屑——
-// 仅 HTML(Markdown) 提取产物含 # 标题行；PDF 纯文本自动降级为无面包屑窗口切块。
+// chunker：将文档正文切分为带 rune 偏移的检索片段。
+// 不变量：每个 Chunk 的 [CharFrom, CharTo) 满足 []rune(text)[CharFrom:CharTo] == []rune(Text)。
 package document
 
 import (
@@ -12,42 +9,16 @@ import (
 	"absorb-agent/pkg/document/extract"
 )
 
-// ChunkerVersion 切块规则版本：窗口/边界策略变化时 +1，触发全量索引重建。
-// v2（2026-11-15）：目标块 800→400——bge 系 embedding 训练上下文 512 token
-// （中文 ≈1 token/字），块超限时尾部内容不进向量（llama-server 直接拒绝超长
-// 输入，客户端截断兜底），语义检索对块尾部信息天然失明；块尺寸对齐模型上下文。
-// v3（2026-11-17）：断点优先级细化为 空行(\n\n) > 单换行 > 句末标点——此前
-// 单换行与空行同级（注释与实现不符）。HTML(Markdown) 与 PDF 两条提取路径的
-// 段落/页界信号都是空行，单换行仅代表普通结构行；断点优先落真正的段落边界，
-// 改善页界与 Markdown 分段的切块质量。
-// v4（2026-11-17，借鉴 WeKnora）：标题感知切块——围栏外 ATX 标题行开启分区，
-// ≤目标块的分区整段成块且 SectionPath 记标题面包屑（向量化输入前置面包屑，
-// 检索召回携带章节语境）；超长分区退回滑动窗口。围栏代码块为保护区：不在代码
-// 行中间切割、围栏内 # 不误判标题；重叠起点向前吸附到最近自然边界。
-// 无标题文本（PDF 提取产物）行为与 v3 一致。
-// v5（2026-11-18）：bge 移除、语义路换 Qwen3-Embedding-4B（32K token 窗口）
-// 后目标块 400→900——400 约束随 bge 消失；48 题 22 个全 miss 的失败模式是
-// 「查询与锚点无共同字眼，只能靠语义路桥接」，而语义路的原料是块内上下文
-// 完整性（400~800 字小节被滑窗切碎）。900（≈600~900 token，占窗口 2~3%）
-// 让绝大多数书籍小节整段成块；1500+ 语义稀释风险大不采用。配套参数：
-// 重叠/碎块阈值/断点回看/吸附预算按窗口比例放大。若 900 仍不足，后备方案
-// 父子分块（1500 父 + 400 子）另行评估。
-// v5（2026-11-18）：bge 移除、语义路换 Qwen3-Embedding-4B（32K token 窗口）
-// 后目标块 400→900——400 约束随 bge 消失；48 题 22 个全 miss 的失败模式是
-// 「查询与锚点无共同字眼，只能靠语义路桥接」，而语义路的原料是块内上下文
-// 完整性（400~800 字小节被滑窗切碎）。900（≈600~900 token，占窗口 2~3%）
-// 让绝大多数书籍小节整段成块。1200 档按预注册规则两轮对照未达标（均值
-// Recall@10 54.5%<57%、MRR 0.37<0.46，单轮 57% 峰值系噪声），维持 900。
-// 后备方案父子分块（1500 父+400 子）另行评估。
+// ChunkerVersion 切块规则版本：窗口或边界策略变化时递增，触发索引重建。
 const ChunkerVersion = 5
 
 const (
-	chunkTargetRunes  = 900 // 目标块长（rune）：≈600~900 token（Qwen3 中文压缩），整节成块承载完整论证链
-	chunkOverlapRunes = 180 // 相邻块重叠：目标块的 20%，跨块边界的句子不因切割而检索丢失
-	minChunkRunes     = 160 // 碎块合并阈值：块变大后避免产出只有一两句的碎块
-	breakLookback     = 450 // 断句点向前搜索的最大距离（半个窗口内必有自然边界）
-	overlapSnapMax    = 72  // 重叠起点向前吸附的最大距离：更远保持原位（重叠预算充裕）
-	SectionPathMax    = 96  // 面包屑总长上限（rune）：900 块体 + 96 + 1 ≈ 1000，Qwen3 窗口内无截断
+	chunkTargetRunes  = 900 // 目标块长（rune）
+	chunkOverlapRunes = 180 // 相邻块重叠（rune，目标块长的 20%）
+	minChunkRunes     = 160 // 碎块合并阈值（rune）
+	breakLookback     = 450 // 断点向前搜索最大距离（rune）
+	overlapSnapMax    = 72  // 重叠起点向前吸附最大距离（rune）
+	SectionPathMax    = 96  // 面包屑总长上限（rune）
 	HeadingTitleMax   = 40  // 单级标题文本上限（rune）
 )
 
@@ -150,8 +121,7 @@ func chunkBySections(rs []rune, headings []heading, fences []fenceSpan) []Chunk 
 	return out
 }
 
-// chunkByWindow 滑动窗口切块（v3 算法 + 保护区约束 + 重叠吸附），限定 [lo, hi)
-// 内：块尾优先自然断点，重叠回退并向语义边界吸附，块尾剩余不足目标直接收尾。
+// chunkByWindow 在 [lo, hi) 内执行滑动窗口切块，遵守围栏保护区并向自然边界吸附重叠起点。
 func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []Chunk {
 	var out []Chunk
 	start := lo
@@ -185,9 +155,7 @@ func chunkByWindow(rs []rune, lo, hi int, path string, fences []fenceSpan) []Chu
 	return out
 }
 
-// coalesceTiny 碎块归并（含原尾块合并语义）：小于 minChunkRunes 的块并入邻块
-// ——当前块过小并入前块（面包屑保留前块），前块过小被当前块吸收（面包屑保留
-// 当前块）。覆盖装箱边界处面包屑不同导致无法预合并的孤立小区。
+// coalesceTiny 归并小于 minChunkRunes 的碎块：前块过小由当前块吸收，当前块过小并入前块。
 func coalesceTiny(rs []rune, chunks []Chunk) []Chunk {
 	var out []Chunk
 	for _, c := range chunks {
@@ -409,14 +377,8 @@ func TruncatePath(path string) string {
 	return path
 }
 
-// AssignSectionPaths marks 中点赋值（F3a/F3c 定稿形态，2026-11-18 评审契约）：
-// chunk 的 SectionPath = 满足 mark.Offset ≤ chunk 起点 + 块长/2 的最后一个
-// mark 的面包屑——标题命名其后内容，取中点让「标题后内容占块多数」的块归新
-// 章节。只补元数据不动块边界：Text/CharFrom/CharTo 均为 ChunkText 原样产物，
-// 与 plain 基线逐位一致。marks 为空不赋值（HTML 路径走标题分区）；中点在
-// 首个标题前（导语区）保持空面包屑。marks 无需有序，函数内按 Offset 升序
-// 排序保证二分正确。（F3b 软边界切块曾替代本函数，两轮 -5pp 未达标回滚
-// ——F3b 实验记录见 design/5.md。）
+// AssignSectionPaths 按中点规则为切块赋予 SectionPath：取满足 mark.Offset ≤ 块中点
+// 的最后一个 mark 的面包屑；只填元数据不动块边界。marks 为空时无操作，输入无需有序。
 func AssignSectionPaths(pieces []Chunk, marks []extract.HeadingMark) {
 	if len(pieces) == 0 || len(marks) == 0 {
 		return
@@ -435,9 +397,8 @@ func AssignSectionPaths(pieces []Chunk, marks []extract.HeadingMark) {
 	}
 }
 
-// MarkBreadcrumb mark 面包屑拼接：Path 链（含自身标题）逐级截断（v4 同款
-// 单级 40 rune）后以 " > " 连接，总长截断（v4 同款 96 rune 自最老一级丢弃，
-// 深层标题更具区分度）——与标题分区路径 breadcrumbPaths 产物同形态。
+// MarkBreadcrumb 将 HeadingMark.Path 逐级截断（HeadingTitleMax）并以 " > " 拼接，
+// 超出 SectionPathMax 时自最老一级丢弃。
 func MarkBreadcrumb(m extract.HeadingMark) string {
 	parts := make([]string, 0, len(m.Path))
 	for _, t := range m.Path {

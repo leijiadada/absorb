@@ -24,8 +24,7 @@ function safeUrl(raw, base) {
   const trimmed = raw.trim();
   if (/^(https?|mailto):/i.test(trimmed)) return trimmed;
   if (trimmed.startsWith('data:image/')) return trimmed;
-  // 相对路径：仅当剪贴板 HTML 自带 <base> 能确定来源时才转绝对，
-  // 无法确定来源时不擅自拼接成看似有效的链接（8.md §2.3）
+  // 相对路径仅在 HTML 自带 <base> 能确定来源时转绝对，否则不拼接
   if (!base) return null;
   try {
     const u = new URL(trimmed, base);
@@ -56,9 +55,7 @@ function inline(node, base, ctx) {
     return t ? `\`${t}\`` : '';
   }
   if (tag === 'A') {
-    // 链接内含图片（网页文章的典型结构 <a href="原图"><img></a>）：图片本身已按
-    // img 规则处理（哨兵落位或 Markdown 图），不再套 [内容](url) 包装——否则哨兵
-    // 落位后正文残留 "[" "]（url)" 文本（e2e 实测）
+    // 链接内含图片（<a href="原图"><img></a>）直接按 img 规则处理，避免外层套 [内容](url) 产生残留括号
     if (node.querySelector('img')) return inlineChildren(node, base, ctx);
     const t = inlineChildren(node, base, ctx).trim();
     const url = safeUrl(node.getAttribute('href'), base);

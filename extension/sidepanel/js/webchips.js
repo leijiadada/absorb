@@ -1,14 +1,5 @@
-// webchips.js —— 普通网页的建议提问 chips（doc-suggestions-design.md §4.4）：
-// 活动标签页非注册文档类型（DOC_TYPES 未命中，普通网页无文档卡）时，内容区
-// 尾部问题块（#webChips，位于提问框上方）显示 2 个基于页面章节标题的成句
-// 问题——视觉归属内容区（灰底无框），和输入区之间靠悬浮卡片分开。
-// 素材 = grab.js 采集的 pageMd 标题行（客户端就地抽取，零服务端往返）；
-// 组句 = 客户端轻模板（语言跟随文档/页面，不新增服务端 i18n）。
-// 点击落输入框走 submitQuestion 全链路（无划词采集当前页注入 pageMd，回答
-// 基于页面正文，不经 search_document——未 prepare）。
-// 与文档卡互斥：PDF/注册文档类型活动页时不出现 chips（文档卡负责展示）。
-// 提问提交后隐藏当前页 chips（notifyAsked，conversation.js 在提问成立时调用），
-// 同页刷新不再出现；换到其他页面后 refresh 解除并按新页重新组句。
+// 普通网页的建议提问 chips：非注册文档页时基于 pageMd 标题生成建议问题，与文档卡互斥。
+// 提问成立后隐藏当前页 chips，换页后重新评估。
 import { detectDocType } from './doccard.js';
 import { t } from './i18n.js';
 import { captureActivePage } from './page-context.js';

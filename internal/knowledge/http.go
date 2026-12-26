@@ -13,15 +13,13 @@ import (
 	"absorb-agent/internal/log"
 )
 
-// HTTP 知识持久化 HTTP 端点（M1 第三步）：把 Service 暴露给前端（扩展侧栏 / 桌面 GUI），
-// 并把 Service 变更事件以 SSE 广播。路由注册经 Register 注入宿主 mux
-// （bridge.Deps.Extra / CLI mux 共用同一实现）。
+// HTTP 知识持久化 HTTP 端点，经 Register 挂载到宿主 mux，并将变更事件以 SSE 广播。
 type HTTP struct {
 	svc     *Service
-	app     string // 会话归属维度（与问答链路同值，M1 仅做数据隔离）
+	app     string
 	user    string
 	hub     *hub
-	draftFn DraftFunc // 草稿 LLM 实现（M2，SetDraft 注入；nil=端点走降级路径）
+	draftFn DraftFunc // nil 时草稿端点走降级路径
 }
 
 // NewHTTP 构造端点集，并把 Service 变更事件接到内部广播器（进程内 fan-out，非阻塞）。
@@ -31,11 +29,10 @@ func NewHTTP(svc *Service, app, user string) *HTTP {
 	return h
 }
 
-// Register 注册全部知识端点（由宿主在组装路由时调用；Go 1.22 method-aware 模式，
-// 方法不符由 ServeMux 自动 405 带 Allow 头，处理器内不再手工校验 req.Method）。
+// Register 注册知识端点与跨域预检（Go 1.22 method-aware 路由）。
 func (h *HTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/knowledge", h.create)
-	mux.HandleFunc("POST /api/knowledge/draft", h.draft) // M2：保存面板预填草稿（字面段，不与 {id} 冲突）
+	mux.HandleFunc("POST /api/knowledge/draft", h.draft) // 字面段优先于 {id}，不冲突
 	mux.HandleFunc("GET /api/knowledge", h.list)
 	mux.HandleFunc("GET /api/knowledge/events", h.events) // 字面段优先于 {id}，不冲突
 	mux.HandleFunc("GET /api/knowledge/{id}", h.get)
@@ -48,7 +45,7 @@ func (h *HTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /api/knowledge/{id}", corsPreflight)
 }
 
-// corsPreflight 知识端点跨域预检：方法集覆盖本组全部动词（区别于 bridge.CorsPreflight 的 POST-only）。
+// corsPreflight 知识端点跨域预检，放行本组全部 HTTP 方法。
 func corsPreflight(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
@@ -185,9 +182,7 @@ func (h *HTTP) del(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// events GET /api/knowledge/events：知识变更 SSE 流。data-only 帧（与问答流同编码约定），
-// type ∈ knowledge.created/updated/deleted，item 为变更后条目快照。连接生命周期内
-// 持续推送；断连由 req.Context 取消感知并退订。
+// events GET /api/knowledge/events：知识变更 SSE 流（data-only 帧），断连时自动退订。
 func (h *HTTP) events(w http.ResponseWriter, req *http.Request) {
 	setCORS(w)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -263,11 +258,10 @@ func (h *hub) publish(ev KnowledgeEvent) {
 
 // ---------- 通用 ----------
 
-// setCORS 跨域响应头（GET 简单请求浏览器要求响应带头才可读）。
 func setCORS(w http.ResponseWriter) {
 }
 
-// writeErr 错误响应体与 /api/cancel 同形状（{"code":1,"message":...}）。
+// writeErr 输出标准错误响应（{"code":1,"message":...}）。
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"code": 1, "message": msg})
 }

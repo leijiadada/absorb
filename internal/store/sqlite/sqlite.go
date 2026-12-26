@@ -163,9 +163,8 @@ func (ss *sqliteStore) ListScopeURLs(ctx context.Context, app, user, sessionID s
 }
 
 // latestTagContent 倒序扫描会话事件，返回最近一条含 <openTag>…</closeTag> 块的文本内容。
-// filterKey 非空时只考虑该 scope 事件（含无标事件，语义与 loadScopeEvents 一致）。
-// 事件先 json.Unmarshal 解码再从消息文本提取——json.Marshal 会把 "<" 转义为 \u003c，
-// 对原始 JSON 做字面量搜索永远无法命中。坏 JSON 行跳过（辅助链路，单行损坏不中断查询）。
+// 事件须先 json.Unmarshal 再提取：json.Marshal 会将 "<" 转义为 \u003c，不能对原始 JSON 字面搜索。
+// 坏 JSON 行跳过，不中断查询。
 func (ss *sqliteStore) latestTagContent(
 	ctx context.Context, app, user, sessionID, filterKey, openTag, closeTag string,
 ) (string, error) {
@@ -280,9 +279,7 @@ func (ss *sqliteStore) CreateSession(
 	}, nil
 }
 
-// GetSession 读取会话（含全部历史 events）。未找到返回 (nil, nil)。
-// 坏 JSON 行跳过并告警（与 latestTagContent/loadScopeEvents 语义一致）：
-// 单行损坏降级为缺一条历史，不再拖垮整个会话的主链路加载。
+// GetSession 读取会话（含全部历史 events）；未找到返回 (nil, nil)，坏 JSON 行跳过并告警。
 func (ss *sqliteStore) GetSession(
 	ctx context.Context, key session.Key, _ ...session.Option,
 ) (*session.Session, error) {
@@ -448,12 +445,8 @@ func (ss *sqliteStore) AppendEvent(
 		sess.AppName, sess.UserID, sess.ID).Scan(&maxSeq)
 	nextSeq := maxSeq.Int64 + 1
 
-	// 多模态：落库前对图片 content part 降级（方案 A）——dataURL 图生成 192px 缩略图
-	// 替换（控体积且跨轮保留视觉参考），外链图原样保留（仅 URL 数十字节），降级失败
-	// （解码错误/不支持格式如 webp）维持旧策略丢弃。策略详见 thumbnail.go。
-	// 在落库副本上降级（shallowDowngradeEvent），不得原地改写 evt：UpdateUserSession
-	// 已把 parts 底层数组同步进内存 sess，原地降级会让当轮模型请求也只见缩略图——
-	// 原图必须在当轮存活（SDK 请求与工具轮上下文），仅跨轮历史使用落库缩略图。
+	// 落库副本上对图片 part 降级为缩略图（shallowDowngradeEvent），不得原地改写 evt：
+	// UpdateUserSession 已把 parts 引用写入内存 sess，当轮模型请求须保留原图。
 	evtJSON, err := json.Marshal(shallowDowngradeEvent(evt))
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
@@ -477,14 +470,8 @@ func (ss *sqliteStore) AppendEvent(
 // 两轮问答含工具链通常 ≤ 60 事件，200 行余量充足；窗口内凑不满完整轮次则返回已找到的。
 const recentRoundsScanLimit = 200
 
-// RecentGlobalRounds 按全局 seq 取某会话最近 maxRounds 个完整问答轮次（L1 数据源），
-// 返回按时间升序。实现见 storage.Storage 接口注释。seq 为 (app,user,session) 会话级
-// 全局递增（AppendEvent），跨 scope 时序天然成立；本层不做 scope 过滤，去重由调用方
-// 按分支判定（workingset.go）。坏 JSON 行跳过 + 告警（与 GetSession/loadScopeEvents 语义一致）。
-//
-// 锁策略：ss.mu 是整个 store 的全局写锁。锁内只做行扫描（廉价），JSON 反序列化移到
-// 锁外执行——锁内解码 200 行（含单条可达 16KB 的大工具结果事件）会阻塞其他会话的
-// GetSession/AppendEvent 与摘要 worker 的 SaveSummaries。
+// RecentGlobalRounds 按全局 seq 取某会话最近 maxRounds 个完整问答轮次（时间升序）。
+// 锁内仅扫描原始行，JSON 反序列化放在锁外执行，避免大事件解码阻塞其他会话读写。
 func (ss *sqliteStore) RecentGlobalRounds(ctx context.Context, key session.Key, maxRounds int) ([]storage.RecentRound, error) {
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
@@ -608,8 +595,7 @@ func isToolRelated(e *event.Event) bool {
 // recallPreviewRunes 目录条目预览的截取长度（rune）。
 const recallPreviewRunes = 200
 
-// LoadSummaries 读取某会话的持久化摘要（仅 summaries 列，不加载事件）。
-// 会话不存在返回 (nil, nil)；坏 JSON 降级为 nil（与 GetSession 同语义）。
+// LoadSummaries 读取某会话的持久化摘要；不存在返回 (nil, nil)，坏 JSON 降级为 nil。
 func (ss *sqliteStore) LoadSummaries(ctx context.Context, key session.Key) (map[string]*session.Summary, error) {
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
@@ -635,10 +621,8 @@ func (ss *sqliteStore) LoadSummaries(ctx context.Context, key session.Key) (map[
 	return summaries, nil
 }
 
-// loadScopeEvents 加载某会话 scope 内的全部事件（seq 升序）。调用方须持有 ss.mu。
-// scope 语义与摘要 scopedEvents 一致：filterKey 非空时保留 FilterKey==filterKey 或
-// 无标（FilterKey==""）事件；filterKey 为空查全会话。坏 JSON 行跳过（召回为辅助链路，
-// 单行损坏不中断整个查询）。
+// loadScopeEvents 加载某会话 scope 内的全部事件（seq 升序），调用方须持有 ss.mu。
+// filterKey 非空时保留 FilterKey==filterKey 或 FilterKey=="" 事件；坏 JSON 行跳过。
 func (ss *sqliteStore) loadScopeEvents(ctx context.Context, key session.Key, filterKey string) ([]storage.RecallEvent, error) {
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT seq, event FROM session_events WHERE app_name=? AND user_id=? AND session_id=? ORDER BY seq`,

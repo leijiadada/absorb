@@ -1,6 +1,4 @@
-// 检索编排（design §7.1）：①查询预处理 → ②查询重写（可选）→ ③查询向量化 →
-// ④词法/向量双路召回 → ⑤RRF 融合 → ⑥精排池重排（可选）→ ⑦邻块补全（可选）→
-// ⑧输出。M2 多样性裁剪（去重/轮转）属展示层策略，留在接入端工具层执行。
+// 检索编排：查询预处理 → 查询重写（可选）→ 双路召回 → RRF 融合 → 精排池重排（可选）→ 邻块补全（可选）。
 package document
 
 import (
@@ -10,7 +8,7 @@ import (
 	"sort"
 )
 
-// 检索默认值（design §7.2）：TopK 缺省 8，recall 缺省 max(4*TopK, 24)。
+// 检索默认值：TopK 缺省 8，recall 缺省 max(4*TopK, 24)。
 const (
 	DefaultTopK        = 8
 	defaultRecallFloor = 24
@@ -33,12 +31,9 @@ type poolEntry struct {
 	matched string
 }
 
-// Search 检索管线入口（稳定面③）。
-// 降级矩阵：词法路错误上抛（该路必须完整可用）；语义路失败静默降级纯词法
-// （warn 日志）；词法与向量源均未注入返回 ErrNoRetrievalSource；预处理后
-// 无有效词项返回 ErrInvalidInput。
-// 口径说明：TopK 不在库内截断输出——接入端的多样性裁剪需要完整融合榜；
-// TopK 仅参与默认 recall 推导。
+// Search 检索管线入口。
+// 词法路错误上抛，语义路失败静默降级纯词法；无任何数据源返回 ErrNoRetrievalSource，
+// 预处理后无有效词项返回 ErrInvalidInput。TopK 仅参与默认 recall 推导，不在库内截断输出。
 func (p *Pipeline) Search(ctx context.Context, q Query) ([]Hit, error) {
 	res, err := p.SearchWithStats(ctx, q)
 	return res.Hits, err
@@ -61,8 +56,7 @@ func (p *Pipeline) SearchWithStats(ctx context.Context, q Query) (SearchResult, 
 	}
 	filter := Filter{Scope: q.Scope, DocIDs: q.DocIDs}
 
-	// ① 查询预处理：无改写时与接入端参考实现同构——预处理后无有效词项
-	// 即无效查询，短路返回
+	// 无改写时直接预处理校验：无有效词项则短路返回
 	if p.rewriter == nil && prepQuery(q.Text) == "" {
 		return SearchResult{}, fmt.Errorf("%w: 查询无有效词项", ErrInvalidInput)
 	}
@@ -127,10 +121,8 @@ func (p *Pipeline) SearchWithStats(ctx context.Context, q Query) (SearchResult, 
 	return SearchResult{Hits: hits, LexicalCount: len(lexAll), VectorCount: len(vecAll), Reranked: applied}, nil
 }
 
-// rerankPool 精排池重排（F4b 三路种子 + F11 词法种子）：池 = 融合榜 topN ∪
-// 向量种子 ∪ 词法种子，按块去重（融合序→向量序→词法序），整池重排；池外
-// 融合尾保持原融合序缀后，融合榜本身不触碰。精排失败/未配置降级原融合榜，
-// 返回 applied=false 供接入端观测（off=未配置 / applied / fallback）。
+// rerankPool 精排池重排：池 = 融合榜 topN ∪ 向量种子 ∪ 词法种子（按块去重），
+// 整池重排后将池外融合尾按原融合序缀后；未配置或失败时降级原融合榜并返回 applied=false。
 func (p *Pipeline) rerankPool(ctx context.Context, query string, fused []fusedChunk, lexSeeds, vecSeeds []Scored) ([]Hit, bool) {
 	if p.reranker == nil || len(fused) == 0 {
 		return hitsFromFused(fused, false), false
@@ -202,8 +194,7 @@ func (p *Pipeline) rerankPool(ctx context.Context, query string, fused []fusedCh
 	return poolHits, true
 }
 
-// rerankList 池内整排：按精排分降序稳定重排（并列保持池内序）。长度不匹配 /
-// 全哨兵 / 调用失败均降级原池序（applied=false），语义与宿主参考实现一致。
+// rerankList 按精排分降序稳定重排候选池；长度不匹配、全哨兵分或调用失败时返回 applied=false。
 func (p *Pipeline) rerankList(ctx context.Context, query string, pool []poolEntry) ([]Hit, bool) {
 	docs := make([]string, len(pool))
 	for i := range pool {
@@ -244,9 +235,7 @@ func (p *Pipeline) rerankList(ctx context.Context, query string, pool []poolEntr
 	return out, true
 }
 
-// expandNeighbors 邻块补全（draft 语义，待邻块评测定稿；生产未注入 ChunkStore
-// 时为直通）：对每个命中取下一相邻块，正文范围与命中不重叠时作为扩展命中
-// 紧随其后（Expanded 标记），不挤占主命中名额。
+// expandNeighbors 邻块补全：对每个命中取下一相邻块，范围不重叠时以 Expanded=true 紧随其后。
 func (p *Pipeline) expandNeighbors(ctx context.Context, hits []Hit) []Hit {
 	if p.chunkStore == nil || len(hits) == 0 {
 		return hits

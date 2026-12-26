@@ -1,13 +1,8 @@
 package chat
 
-// 工作集上下文：把全局最近的完整问答轮次注入每轮请求（不落库、逐 run 提供，
-// 经 agent.WithLateContextMessages 自动插到最新 user 轮之前）。
-// 去重与预算规则基于 SDK 的行为事实：
-//   - 分支过滤默认 Prefix 模式 → evt.Filter(filterKey)：filterKey 或事件 FilterKey 为空即纳入；
-//   - 同 run 全部事件共享同一 FilterKey（InjectIntoEvent 统一打标），一轮不会跨 scope；
-//   - handler 恒打标（文章哈希或 kind.ScopeGeneral），不再产生空标事件；无页面轮次
-//     落通用 scope，对文章请求 Filter=false → 由此注入（跨文章连续性），对 general
-//     请求 Filter=true → 丢弃（SDK 已原样重放同 scope 历史）。
+// 工作集上下文：把全局最近的完整问答轮次注入每轮请求（不落库、逐 run 经
+// agent.WithLateContextMessages 插到最新 user 轮之前），用于跨文章连续性。
+// 去重依赖 SDK 分支过滤语义：evt.Filter(filterKey) 为真表示该轮已在当前 scope 历史中，需丢弃。
 
 import (
 	"fmt"
@@ -36,25 +31,12 @@ func estimateTokens(s string) int {
 	return (r*2 + 2) / 3
 }
 
-// buildWorkingSetL1 由原始轮次（升序输入）组装 L1 注入消息（升序输出）：
+// buildWorkingSetL1 由升序原始轮次组装 L1 注入消息：
+//   - 去重：UserEvent.Filter(filterKey) 为真的轮次已被 SDK 按 scope 重放或摘要覆盖，整轮丢弃。
+//   - 预算裁剪：超预算时从最旧轮开始剔除直至入限，避免单次大轮占满窗口导致后续提问死锁。
+//   - keepImages：为 true 时保留落库缩略图 image part，为 false 时过滤。
 //
-//   - 去重：一轮若 UserEvent.Filter(当前 filterKey) 为真，说明该轮已被 SDK 按 scope
-//     原样重放（cutoff 后）或已被摘要卡覆盖（cutoff 前），再注入即重复，整轮丢弃；
-//     分支外轮次保留——L1 的价值正是补上跨 scope 的对话连续性（含 general 轮对
-//     文章请求的注入）。filterKey 为空时 SDK 本就重放全会话，全部丢弃（防御分支，
-//     当前调用方恒传非空标）。
-//
-//   - 超预算：从最旧轮开始剔除直到入限（保留最近轮次，确定性结果：同数据同裁法），
-//     不再报错终止——旧"报错不裁剪"在窗口被巨轮占满时会死锁（报错轮不成完整轮次，
-//     窗口无法滑动，后续提问持续失败）；单轮即超预算时全部剔除（L1 空注入）。
-//     模型窗口的最终防线由 openai 层 token tailoring 兜底，两层互不替代。
-//
-// keepImages 控制注入消息是否保留 image part（库内形态=落库缩略图，见
-// store/sqlite/thumbnail.go）：按默认模型视觉能力门控（调用点传 mc.ImageSupport），
-// 非视觉模型不注入。兜底链：openai 层 WithTextOnlyMessageContent 本就会对非视觉
-// 模型剥离 image part，本参数属防御层（不依赖框架行为 + 省去无谓负载）。
-//
-// rounds 为空或全部去重丢弃时返回 (nil, stats)。
+// rounds 为空或全部丢弃时返回 (nil, stats)。
 func buildWorkingSetL1(rounds []storage.RecentRound, filterKey string, maxTokens int, keepImages bool) ([]model.Message, l1Stats) {
 	stats := l1Stats{Selected: len(rounds)}
 	kept := make([]storage.RecentRound, 0, len(rounds))
@@ -105,10 +87,8 @@ func buildWorkingSetL1(rounds []storage.RecentRound, filterKey string, maxTokens
 	return msgs, stats
 }
 
-// l1UserMessage 由用户事件还原原生 user 消息。
-// image part（库内形态=落库缩略图，见 store/sqlite/thumbnail.go）按 keepImages 门控：
-// 视觉模型保留（跨轮视觉参考），非视觉模型过滤；保留时在文本前缀注入图片存在性标记，
-// 该标记随文本自然流进 L2/L3 摘要——与 Trae 压缩后「图片仅剩文字提及」同构。
+// l1UserMessage 由用户事件还原原生 user 消息；keepImages 为 true 时保留缩略图
+// 并在文本前缀注入图片存在性标记。
 func l1UserMessage(evt *event.Event, keepImages bool) model.Message {
 	m := evt.Response.Choices[0].Message
 	// 图片标记还原为文字提及（restoreImageMarkers，multimodal.go）：标记只在产出

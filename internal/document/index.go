@@ -1,7 +1,5 @@
-// 索引构建（M1）：document_contents 全文 → 分块 → 分词 → 事务内整体替换写入
-// document_chunks / document_chunks_fts / document_index_state。
-// 索引是派生数据：构建失败不阻塞 prepare（提取是事实、索引是加速器），
-// 只标 failed 待重建；重建由下次 prepare 或未来按 index_state 调度。
+// 索引构建：将已落库正文分块、分词并在事务内整体替换索引表。
+// 索引属于派生数据，构建失败只标记 failed，不阻塞 prepare 主流程。
 package document
 
 import (
@@ -21,22 +19,15 @@ import (
 	"absorb-agent/pkg/document/extract"
 )
 
-// WithEmbedder 注入语义向量化接缝（M3 混合检索）：nil = 禁用，词法兜底。
-// 由装配层按配置注入（conf.Embedding.APIKey 非空时）。
+// WithEmbedder 注入语义向量化客户端；nil 表示仅使用词法索引。
 func (s *Service) WithEmbedder(e retrieval.Embedder) *Service {
 	s.embedder = e
 	return s
 }
 
-// BuildIndex 为已落库正文构建检索索引并整体替换。失败不返回错误（调用方是
-// Prepare 主流程）：标 failed、记日志，旧索引保留（宁可用旧索引也不错删）。
-// 幂等判断按词法/向量两个域拆分（0010 起）：
-//   - 词法域：index_state ready 且 content_hash / 切块与分词版本均未变化时跳过
-//     （重复 prepare 不重复分词——20 万字正文省 1~2s，也是 document_index_state
-//     存在的本意：事实数据与派生索引的生命周期分离）。
-//   - 向量域：vector_status=ready 且 vector_model=当前模型 且 vector_count=chunk_count
-//     才视为就绪——向量缺失、上次 embed 失败、换模型都能被独立检测并补建，
-//     不再被词法 ready 挡住（P0 修复）。补建复用库内现有 chunks，不重写词法索引。
+// BuildIndex 为已落库正文构建检索索引并整体替换，失败时保留旧索引并标记 failed。
+// 词法域与向量域独立判定幂等：词法已就绪时仅原地刷新 section_path，
+// 并在向量缺失、失败或切换模型时复用现有 chunks 仅补建向量。
 func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage.DocumentContent) {
 	if documentID == "" || dc == nil || strings.TrimSpace(dc.ContentText) == "" {
 		return
@@ -46,9 +37,7 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 		st.IndexedContentHash == dc.ContentHash &&
 		st.ChunkerVersion == pkgdoc.ChunkerVersion &&
 		st.TokenizerVersion == pkgdoc.TokenizerVersion {
-		// 词法已就绪：正文/块边界未变，但 marks 可能新增（撤销门控后存量文档
-		// 重新 prepare 落了新 heading_marks）——按新 marks 重算面包屑，仅把
-		// 变化原地刷新 section_path，不重建 chunk、不 re-embed。
+		// 词法已就绪：若新落了 heading_marks，原地刷新 section_path，不重建 chunk 或向量。
 		s.refreshSectionPaths(ctx, documentID, dc)
 		// 是否需要补向量只由向量域决定
 		if s.embedder == nil {
@@ -95,11 +84,8 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 	s.embedChunks(ctx, documentID, chunks)
 }
 
-// embedChunks 索引期语义向量化（M3）：chunks 已就绪后按 chunk_index 批量向量
-// 入库。chunks 为 nil 时复用库内现有 chunks（词法 ready、向量缺失/失败/换模型的
-// 补建路径——不重写词法索引）。向量是派生数据的派生数据：失败标 failed 只告警，
-// 下次 prepare/BuildIndex 自动补建；chunk_id 与库内 chunks 一致，余弦路按 model
-// 过滤加载。向量域状态经 UpdateDocumentVectorState 独立记录（不与词法 ready 混用）。
+// embedChunks 批量生成 chunk 向量并落库；chunks 为 nil 时复用库内现有 chunks。
+// 失败仅记录 vector_status=failed 并告警，不影响词法索引。
 func (s *Service) embedChunks(ctx context.Context, documentID string, chunks []*storage.DocumentChunk) {
 	if s.embedder == nil {
 		return
@@ -160,22 +146,14 @@ func (s *Service) markVectorState(ctx context.Context, documentID string, vs sto
 	}
 }
 
-// embeddingInput 索引期向量输入（F3c，2026-11-18）：纯正文。F3a 归因实证：
-// 面包屑前缀在 Qwen3-Embedding-4B 上稀释正文语义（48 题两轮稳定 -7pp
-// Recall@5，词法路逐题不变、伤害全走向量路）——向量吃纯正文，结构只走
-// FTS section_path 加权元数据层。v4 时代 HTML 面包屑前置（借鉴 WeKnora
-// ContextHeader）随同规则移除：正文内 # 标题已携带结构、前置冗余且从无
-// A/B 证据；统一规则使 re-embed 路径无需文档类型即可复现一致输入。
+// embeddingInput 返回向量化输入（纯正文）。
+// 不拼接章节面包屑前缀：前缀会稀释正文语义导致向量召回下降，结构信息仅由 FTS section_path 承担。
 func embeddingInput(c *storage.DocumentChunk) string {
 	return c.Content
 }
 
-// buildChunks 分块 + 分词 + 组装存储行。search_text 与 content 分离：原文供
-// LLM 与偏移回链，分词文本仅供 FTS 索引（换分词器无需动原文即可重建）。
-// SectionPath 为标题面包屑：HTML 路径来自 chunker v4（# 标题行分区）；PDF
-// 路径来自 marks 中点规则赋值（F3a/F3c 定稿形态——块边界与 plain 基线逐位
-// 一致，结构只进元数据层；F3b 软边界切块两轮评测 -5pp 未达标已回滚，
-// 见 design/5.md）。marks 为空时不赋值（HTML/旧文档不变）。
+// buildChunks 对正文分块、分词并按 heading_marks 赋 SectionPath。
+// search_text 与 content 分离，便于更换分词器时无需改动原文即可重建索引。
 func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*storage.DocumentChunk, error) {
 	a := pkgdoc.SharedAnalyzer()
 	pieces := pkgdoc.ChunkText(text)
@@ -204,9 +182,7 @@ func (s *Service) buildChunks(text string, marks []extract.HeadingMark) ([]*stor
 	return out, nil
 }
 
-// parseHeadingMarks 解析落库的 heading_marks JSON（F3a）。空串（HTML 路径/
-// 旧文档）返回 nil，全链路行为不变；解析失败按无结构处理并告警（marks 是
-// 派生元数据，宁缺勿错，不阻塞索引构建）。Offset 升序排序保证赋值二分正确。
+// parseHeadingMarks 解析 heading_marks JSON 并按 Offset 升序排序；空串或解析失败返回 nil。
 func parseHeadingMarks(s string) []extract.HeadingMark {
 	if strings.TrimSpace(s) == "" {
 		return nil
@@ -220,12 +196,8 @@ func parseHeadingMarks(s string) []extract.HeadingMark {
 	return marks
 }
 
-// refreshSectionPaths 存量文档章节导航原地刷新（撤销门控后）：词法索引已就绪、
-// 正文/块边界未变，但本次 prepare 新落了 heading_marks（旧文档在门控下无 marks）。
-// 用库内 chunk 偏移 + 新 marks 按同一中点规则重算面包屑，仅把与库内不同的按
-// chunk_id 原地 UPDATE section_path——不重建 chunk、不改 chunk_id、不 re-embed
-// （向量吃纯正文，与 section_path 无关，见 embeddingInput）。marks 为空时跳过，
-// 避免清空 HTML 路径等本来就有面包屑的文档。
+// refreshSectionPaths 用最新 heading_marks 重算已有 chunk 的 section_path 并原地更新，
+// 不重建 chunk 或重新向量化。marks 为空时跳过，避免覆盖 HTML 文档自带的面包屑。
 func (s *Service) refreshSectionPaths(ctx context.Context, documentID string, dc *storage.DocumentContent) {
 	marks := parseHeadingMarks(dc.HeadingMarks)
 	if len(marks) == 0 {

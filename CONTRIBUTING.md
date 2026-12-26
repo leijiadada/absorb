@@ -30,6 +30,7 @@ Use `make run-cli` to start the headless CLI service when debugging the extensio
 
 - Go: follow `gofmt` / `go vet`; place new business logic in the appropriate `internal/` submodule. General document-processing capabilities (extraction, chunking, retrieval pipelines) live in the standalone `pkg/document` module, referenced by the host via a `go.mod` replace.
 - Frontend / extension: Vue 3 + Vite + Tailwind; components and scripts should have vitest coverage.
+- Comments: only explain non-obvious *why* (compatibility workarounds, security boundaries, concurrency invariants) and concise interface contracts. Avoid milestone/PR tags, design doc paths, historical migration diaries, and long comments that restate the code.
 - Commit messages: describe *what* and *why* clearly, in Chinese or English.
 
 ## PR workflow

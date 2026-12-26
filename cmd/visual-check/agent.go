@@ -1,6 +1,4 @@
-// visual-check 共用组装与断言逻辑：生产链路（conf → chat.NewRunner，与
-// cmd/absorb-eval 同款）封装成 newCheckEnv，供 main.go（CLI 入口）与
-// check_test.go（integration 端到端回归）共用。CLI 与测试各自独立组装环境。
+// visual-check 共用环境组装与断言逻辑，供 CLI 与集成测试复用。
 package main
 
 import (
@@ -76,15 +74,10 @@ func newCheckEnv(configPath string, initLog bool) (*checkEnv, error) {
 	}
 
 	gate := chat.NewMemoryGate(false)
-	strategy, err := chat.NewPromptStrategy(cfg.Model.Variant, chat.WithProfileGate(gate))
-	if err != nil {
-		sessSvc.Close()
-		os.RemoveAll(tmpDir)
-		return nil, err
-	}
+	prompt := chat.NewPromptBuilder(cfg.Model.Variant)
 	proxyFn := func() string { return cfg.Proxy.URL }
 	dm := chat.NewDynamicModel(sessSvc, proxyFn)
-	r, err := chat.NewRunner(cfg, proxyFn, dm, strategy, sessSvc, gate)
+	r, _, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessSvc, gate)
 	if err != nil {
 		sessSvc.Close()
 		os.RemoveAll(tmpDir)
@@ -96,8 +89,9 @@ func newCheckEnv(configPath string, initLog bool) (*checkEnv, error) {
 			Question: question, SessionID: sessionID,
 		}, chat.InvocationDeps{
 			SessionSvc: sessSvc,
-			PS:         strategy,
+			Prompt:     prompt,
 			WSFn:       func() conf.WorkingSetConfig { return cfg.WorkingSet },
+			MemoryGate: gate,
 		})
 		if err != nil {
 			return "", err
@@ -238,7 +232,7 @@ func regressionCases() []visualCase {
 			wantVisual: true, mustContain: []string{"sequenceDiagram"}},
 		{id: "compare", question: "RAG、微调、长上下文三种方案怎么选？请对比并图示化。",
 			wantVisual: true, mustContain: []string{"|"}, maxTableDataCols: 4},
-		// 数量对比：走 chart 组件（新组件回归）。两种写法都合法，任一命中即可。
+		// 数量对比：围栏/冒号两种 chart 写法均合法，任一命中即可。
 		{id: "chart", question: "Go、Rust、C 三门语言编译同一个 Hello World 的耗时大概各是多少？请用图表对比这三者的数值。",
 			wantVisual: true, anyOf: []string{"```chart", ":::chart"}},
 	}

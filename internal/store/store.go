@@ -23,10 +23,8 @@ type ModelConfig = storage.ModelConfig
 // 供 chat 层统一事件 FilterKey/摘要 key 与页面缓存的 scope 身份。
 func NormalizeScopeID(raw string) string { return storage.NormalizeScopeID(raw) }
 
-// ScopeID 透传 storage.ScopeID：文章 URL → 定长 scope 标识。
-// 全仓唯一入口：任何地方要把 URL 当作 scope 键（事件 FilterKey/摘要 key/页面缓存
-// scopeID/recall 工具入参）都必须经过本函数，禁止直接使用裸 URL，否则会分裂出
-// 第二套 scope 身份（哈希与 URL 永不相等，老数据静默失效）。
+// ScopeID 将文章 URL 映射为定长 scope 标识。
+// 任何将 URL 用作 scope 键的路径都必须经过本函数，禁止直接使用裸 URL。
 func ScopeID(rawURL string) string { return storage.ScopeID(rawURL) }
 
 // ScopeIDLen 透传 storage.ScopeIDLen：定长标识的十六进制字符数（测试与日志校验用）。
@@ -136,13 +134,17 @@ func (s *SessionService) LoadPageText(ctx context.Context, app, user, sessionID,
 	return s.store.LoadPageText(ctx, app, user, sessionID, scopeID)
 }
 
-// LoadDocumentContentByID 按 documents.id（UUID）读文档正文（M0 统一身份）。
-// 查无返回 (nil, nil)；PDF 解读组装层据此注入 <page_content>。
+// FindDocumentByURL 按 (app,user,url) 只读查询文档锚点；查无返回 (nil, nil)。
+func (s *SessionService) FindDocumentByURL(ctx context.Context, app, user, url string) (*storage.Document, error) {
+	return s.store.FindDocumentByURL(ctx, app, user, url)
+}
+
+// LoadDocumentContentByID 按 documents.id（UUID）读文档正文；查无返回 (nil, nil)。
 func (s *SessionService) LoadDocumentContentByID(ctx context.Context, app, user, documentID string) (*storage.DocumentContent, error) {
 	return s.store.LoadDocumentContentByID(ctx, app, user, documentID)
 }
 
-// LoadDocumentContent 按 URL 读文档正文（M0 前旧语义，兼容窗口内回退查询用）。
+// LoadDocumentContent 按 URL 读文档正文；查无返回 (nil, nil)。
 func (s *SessionService) LoadDocumentContent(ctx context.Context, app, user, url string) (*storage.DocumentContent, error) {
 	return s.store.LoadDocumentContent(ctx, app, user, url)
 }
@@ -153,11 +155,8 @@ func (s *SessionService) RecentPageURL(ctx context.Context, app, user, sessionID
 	return s.store.RecentPageURL(ctx, app, user, sessionID)
 }
 
-// HasDanglingToolCall 判断会话末事件是否为"悬挂 tool_calls"：最后一条持久化事件是
-// 完整的 assistant 响应且携带 tool_calls、其后没有 tool 结果——即上一轮在工具调用
-// 阶段被中断（用户停止 / maxRunDuration 超时）。恢复轮据此触发 WithResume 补执行。
-// 判定口径与框架 llmflow.maybeResumePendingToolCalls 一致（!IsPartial + IsValidContent
-// + IsToolCallResponse），避免两套标准对同一状态给出不同答案。
+// HasDanglingToolCall 判断会话末事件是否为未完成的 tool_calls（完整 assistant
+// 响应携带 tool_calls 且其后无 tool 结果），用于恢复轮触发 WithResume。
 func (s *SessionService) HasDanglingToolCall(ctx context.Context, app, user, sessionID string) (bool, error) {
 	if sessionID == "" {
 		return false, nil
@@ -199,13 +198,12 @@ func (s *SessionService) RecentGlobalRounds(ctx context.Context, key session.Key
 	return s.store.RecentGlobalRounds(ctx, key, maxRounds)
 }
 
-// InsertTokenUsage 追加一条 token 用量流水（telemetry 第一批，委派 Storage）。
+// InsertTokenUsage 追加一条 token 用量流水。
 func (s *SessionService) InsertTokenUsage(ctx context.Context, rec storage.TokenUsageRecord) error {
 	return s.store.InsertTokenUsage(ctx, rec)
 }
 
-// TokenUsageStats token 用量统计（telemetry 第二批，委派 Storage）：
-// 今日/全期合计/按 kind 分布/今日缓存命中率，桌面端展示层数据源。
+// TokenUsageStats 返回 token 用量聚合统计（今日/全期/按 kind/今日缓存命中率）。
 func (s *SessionService) TokenUsageStats(ctx context.Context) (storage.TokenUsageStatsResult, error) {
 	return s.store.TokenUsageStats(ctx)
 }
@@ -266,7 +264,7 @@ func (s *SessionService) MigrateLegacyModelConfig(ctx context.Context, app, name
 		APIFormat: "openai_chat",
 		BaseURL:   strings.TrimSpace(baseURL),
 		APIKey:    strings.TrimSpace(apiKey),
-		// 旧 config.yaml 的 thinking 是两态开关：true=开、false=关，映射为三态 1/2
+		// config.yaml 的 thinking 为布尔值，映射为三态 1/2
 		Thinking:     triFromBool(thinking),
 		ImageSupport: true,
 	}

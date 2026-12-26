@@ -131,12 +131,9 @@ func setup(t *testing.T, provider string, imageSupport, failWith1210 bool, okStr
 	cfg := conf.Config{}
 	cfg.Memory.DBPath = ":memory:" // 记忆库用内存模式，避免测试结束时文件锁导致 t.TempDir 清理失败
 	cfg.Fetch.TimeoutSeconds = 30
-	ps, err := NewPromptStrategy("")
-	if err != nil {
-		t.Fatalf("NewPromptStrategy: %v", err)
-	}
+	pb := NewPromptBuilder("")
 	dm := NewDynamicModel(svc, func() string { return "" })
-	r, err := NewRunner(cfg, func() string { return "" }, dm, ps, svc, NewMemoryGate(false))
+	r, _, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
@@ -148,7 +145,12 @@ func setup(t *testing.T, provider string, imageSupport, failWith1210 bool, okStr
 	if opt.ksOn {
 		opt.ks = knowledge.NewService(svc.Storage())
 	}
-	h := AskHandler(r, ps, svc, AppName, "absorb-user", reg, opt.wsFn, opt.ks)
+	h := AskHandler(r, AppName, "absorb-user", reg, InvocationDeps{
+		SessionSvc: svc,
+		Prompt:     pb,
+		WSFn:       opt.wsFn,
+		Knowledge:  opt.ks,
+	})
 	return h, c, svc
 }
 

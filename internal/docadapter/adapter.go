@@ -37,8 +37,7 @@ func (s lexicalSource) Search(ctx context.Context, q string, f document.Filter, 
 	return hitsToScored(hits), nil
 }
 
-// vectorSource 语义向量端口：LoadVectorHits 拉当前模型全量有效向量 +
-// TopKByCosine 路内余弦排序（与融合层共用同一参考实现，保证并列序一致）。
+// vectorSource 语义向量端口：按锚定模型加载有效向量并做余弦 TopK。
 type vectorSource struct {
 	st        VectorLoader
 	app, user string
@@ -101,10 +100,8 @@ func (r rerankerAdapter) Rerank(ctx context.Context, query string, texts []strin
 	return out, nil
 }
 
-// NewSearchPipeline 组装检索管线（词法+语义+精排池；重写/邻块补全未注入）。
-// emb 与 loader 须同时非空才启用语义路；rr 为 nil 时精排跳过——与共享单例
-// 装配语义一致。精排池三路种子取自共享配置（与旧调用时读取等价：装配层
-// 启动时 Set 一次，此后值不变）。
+// NewSearchPipeline 组装检索管线（词法 + 可选语义向量 + 可选精排）。
+// emb 与 loader 均非空时启用语义路；rr 非空时启用精排，池参数取自 retrieval 共享配置。
 func NewSearchPipeline(searcher ChunkSearcher, loader VectorLoader, app, user string, emb retrieval.Embedder, rr retrieval.Reranker) *document.Pipeline {
 	opts := []document.Option{
 		document.WithLexicalSource(lexicalSource{st: searcher, app: app, user: user}),

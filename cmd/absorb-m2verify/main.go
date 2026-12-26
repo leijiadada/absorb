@@ -1,14 +1,4 @@
-// absorb-m2verify M2 跨文档检索本地验证 CLI。
-//
-// 用真实文档（本地 PDF/txt/md）在临时库上走「生产同款提取 → 分块分词索引 →
-// FTS 检索 → 多样性融合」全链路，输出分组检索结果与观测数据。
-// PDF 经本地 HTTP 服务 + 生产 PDFExtractor（httpfetch 原品提取）；
-// txt/md 为纯文本直接读入（无转换必要）。
-//
-// 用法：
-//
-//	go run ./cmd/absorb-m2verify -dir "D:\docs" -query "问题一" -query "问题二"
-//	go run ./cmd/absorb-m2verify -file a.pdf -file b.md -file c.txt -query "..."
+// absorb-m2verify 跨文档检索本地验证 CLI，在临时 SQLite 库上验证文档提取、索引与检索链路。
 package main
 
 import (
@@ -77,8 +67,7 @@ func main() {
 	urlFor := servePDFs(pdfPaths)
 
 	fmt.Printf("== Absorb M2 跨文档检索验证 ==\n文档 %d 份：\n", len(paths))
-	// 内容上限放宽到 200MB：技术书 PDF 常超生产默认 10MB，本地服务无风险；
-	// 代理直连、双跑择优参数与主路一致
+	// 内容上限放宽到 200MB：本地技术书 PDF 常超默认 10MB 限制。
 	ex := extract.NewPDFExtractor(docadapter.NewPDFFetch(fetch.NewFetchPageService(func() string { return "" },
 		func() int64 { return 200 << 20 }), func() string { return "" },
 		func() int64 { return 200 << 20 }))
@@ -90,8 +79,7 @@ func main() {
 			fmt.Printf("  [跳过] %s（无可提取文本）\n", filepath.Base(p))
 			continue
 		}
-		// 与 Prepare 相同的落库三步（Prepare 含 SSRF 校验，本地 file:// 由本
-		// 程序自担——仅验证进程可达），DocumentID = documents.id UUID（M0 语义）。
+		// 本地验证跳过 SSRF 校验，直接落库并建索引。
 		url := "file://" + filepath.ToSlash(p)
 		doc, err := st.UpsertDocument(ctx, verifyApp, verifyUser, url, strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)))
 		if err != nil {
@@ -120,7 +108,7 @@ func main() {
 			dc.CharCount, status, time.Since(start).Round(time.Millisecond))
 	}
 
-	// 3. 查询验证：全部资料范围 + M2 融合
+	// 3. 执行全库检索并做跨文档多样性融合
 	a := pkgdoc.SharedAnalyzer()
 	for _, q := range queries {
 		fmt.Printf("\n── 查询：%q\n", q)
@@ -160,8 +148,7 @@ func main() {
 	}
 }
 
-// readDoc 提取单份文档正文：PDF 经本地 HTTP（生产同款），纯文本直读。
-// pdfURL 为空 = 非 PDF（直接读文件）。
+// readDoc 提取单份文档正文：pdfURL 非空时走 PDFExtractor，否则直接读文件。
 func readDoc(ctx context.Context, ex extract.Extractor, pdfURL, path string) (string, string) {
 	if pdfURL == "" {
 		b, err := os.ReadFile(path)

@@ -1,22 +1,5 @@
-// absorb-reindex 存量文档全量重建索引 CLI。
-//
-// chunker 分块规则升级（如 v3 断点优先级细化）后，存量文档的索引仍是旧版本
-// 产物——BuildIndex 幂等判断（index_state.ChunkerVersion == 当前值）会跳过
-// 它们，只有下次 prepare 才被动重建。本脚本对库内全部 documents 逐个调用
-// 生产同款 BuildIndex，立即完成全量重建：
-//
-//   - 词法域：分块 → 分词 → 事务内整体替换 chunks/FTS（旧向量同事务作废）；
-//   - 向量域：-config 提供且配置了 embedding（local sidecar 或云 API）时同步
-//     重嵌入；未提供时只建词法，向量域标记为待补建，下次 prepare 自动补。
-//
-// 幂等可重复运行：已达当前 ChunkerVersion 且 content_hash 未变的文档由
-// BuildIndex 内部跳过，不做无谓重建。
-//
-// 用法（重建前建议先退出 Absorb 应用，避免 SQLite 写并发触发 busy 冲突）：
-//
-//	go run ./cmd/absorb-reindex
-//	go run ./cmd/absorb-reindex -db "%APPDATA%\absorb-agent\data\sessions.db"
-//	go run ./cmd/absorb-reindex -config config/config.yaml   # 含向量域重建
+// absorb-reindex 存量文档全量重建索引 CLI（幂等，跳过已是当前版本的文档）。
+// 提供 -config 且配置了 embedding 时同步重建向量域，否则仅重建词法索引。
 package main
 
 import (
@@ -38,7 +21,6 @@ import (
 	_ "absorb-agent/internal/store/sqlite" // 注册 sqlite backend 与 "sqlite" 驱动
 )
 
-// documentChunkerVersion 重建目标版本（与 document 包当前切块规则一致）。
 const documentChunkerVersion = pkgdoc.ChunkerVersion
 
 func main() {
@@ -55,8 +37,7 @@ func main() {
 		fmt.Println("⚠ 检测到应用可能正在运行（bridge.port 存在），建议先退出 Absorb 再执行")
 	}
 
-	// 可选 embedding：与 main.go setupEmbedding 同款装配（只要 embedder，
-	// rerank 不参与索引期）。云 API，无子进程生命周期。
+	// 提供 -config 且配置了 embedding 时启用向量域重建（索引期无需 rerank）。
 	var embedder retrieval.Embedder
 	if *cfgPath != "" {
 		embedder = setupEmbedder(conf.LoadConfig(*cfgPath))
@@ -164,8 +145,7 @@ type docRef struct {
 	url   string
 }
 
-// sqlOpen 以生产同款参数打开原始 SQLite 连接（枚举/维护用短连接，
-// busy_timeout 与存储层一致）。
+// sqlOpen 打开带 busy_timeout 的短连接 SQLite。
 func sqlOpen(dbPath string) (*sql.DB, error) {
 	return sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
 }
@@ -207,9 +187,7 @@ func defaultDBPath() string {
 	return filepath.Join("data", "sessions.db")
 }
 
-// setupEmbedder 按配置构造索引期 Embedder（main.go setupEmbedding 的索引子集）：
-// 云 = OpenAI 兼容 API；未配置 = nil（纯词法）。bge 时代 local llama-server
-// sidecar 模式已随 bge 一并移除。
+// setupEmbedder 按配置构造索引期 Embedder，未配置 api_key 时返回 nil。
 func setupEmbedder(cfg conf.Config) retrieval.Embedder {
 	emb := cfg.Embedding
 	if strings.TrimSpace(emb.APIKey) == "" {

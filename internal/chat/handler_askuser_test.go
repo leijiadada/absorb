@@ -116,19 +116,19 @@ func setupAskUser(t *testing.T, scripts ...string) (askH, answerH http.HandlerFu
 	cfg := conf.Config{}
 	cfg.Memory.DBPath = ":memory:"
 	cfg.Fetch.TimeoutSeconds = 30
-	ps, err := NewPromptStrategy("")
-	if err != nil {
-		t.Fatalf("NewPromptStrategy: %v", err)
-	}
+	pb := NewPromptBuilder("")
 	dm := NewDynamicModel(svc, func() string { return "" })
-	r, err := NewRunner(cfg, func() string { return "" }, dm, ps, svc, NewMemoryGate(false))
+	r, _, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
 	reg := NewRunRegistry()
-	askH = AskHandler(r, ps, svc, AppName, "absorb-user", reg,
-		func() conf.WorkingSetConfig { return conf.WorkingSetConfig{} }, nil)
-	answerH = AnswerHandler(r, ps, svc, AppName, "absorb-user", reg)
+	askH = AskHandler(r, AppName, "absorb-user", reg, InvocationDeps{
+		SessionSvc: svc,
+		Prompt:     pb,
+		WSFn:       func() conf.WorkingSetConfig { return conf.WorkingSetConfig{} },
+	})
+	answerH = AnswerHandler(r, svc, AppName, "absorb-user", reg)
 	return askH, answerH, svc, c
 }
 
@@ -434,5 +434,34 @@ func TestAskUser_ConfirmKindShape(t *testing.T) {
 	qs, _ := card["questions"].([]any)
 	if len(qs) != 1 {
 		t.Errorf("卡片帧应携带 questions: %v", card)
+	}
+}
+
+func TestAskUser_AnswerFinishReasonIntercept(t *testing.T) {
+	// 续答轮返回 finish_reason=content_filter 时，统一事件泵应下发错误帧且不发 done。
+	filteredStream := "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"部分内容\"},\"finish_reason\":\"content_filter\"}]}\n\n" +
+		"data: [DONE]\n\n"
+	askH, answerH, _, _ := setupAskUser(t, askTwoQStream, ackStream2, filteredStream)
+
+	sse1 := postSSE(t, askH, "/api/ask", map[string]any{
+		"question":  "这个有什么问题？",
+		"sessionId": askSessionID,
+	})
+	card := extractAskUserCard(t, sse1)
+	if card == nil {
+		t.Fatalf("前置：第一轮应下发卡片帧。SSE: %s", sse1)
+	}
+	ticket, _ := card["ticketId"].(string)
+
+	sse2 := postSSE(t, answerH, "/api/ask/answer", map[string]any{
+		"sessionId": askSessionID,
+		"ticketId":  ticket,
+		"answers":   askAnswers(),
+	})
+	if !strings.Contains(sse2, `"type":"error"`) {
+		t.Errorf("续答轮 finish_reason=content_filter 应下发 error 帧。SSE: %s", sse2)
+	}
+	if strings.Contains(sse2, `"done":true`) {
+		t.Errorf("续答轮异常终止后不应下发 done。SSE: %s", sse2)
 	}
 }

@@ -1,6 +1,4 @@
-// Package retrieval M3 混合检索：Embedder 接缝（OpenAI 兼容 /v1/embeddings，
-// 硅基流动 bge-m3 等）+ RRF 双路融合。与 internal/document（词法索引）解耦，
-// 由 search_document 工具编排双路。
+// Package retrieval 提供语义检索组件：OpenAI 兼容 Embedder、Reranker 与 RRF 双路融合。
 package retrieval
 
 import (
@@ -17,14 +15,13 @@ import (
 	"absorb-agent/internal/netproxy"
 )
 
-// 共享实例（与 document.SharedAnalyzer 同模式）：embedding 配置进程级不变
-// （重启生效），装配层启动时 Set 一次，检索链路各处直接取用；未设置 = 禁用。
+// 进程级共享 Embedder，装配层启动时注入，未设置表示禁用语义检索。
 var (
 	sharedMu    sync.RWMutex
 	sharedEmbed Embedder
 )
 
-// SetSharedEmbedder 装配层注入共享实例（云 API 或本地 sidecar 包装），nil = 禁用。
+// SetSharedEmbedder 注入进程级共享 Embedder，nil 表示禁用。
 func SetSharedEmbedder(e Embedder) {
 	sharedMu.Lock()
 	defer sharedMu.Unlock()

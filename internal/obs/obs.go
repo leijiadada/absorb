@@ -40,7 +40,7 @@ import (
 	"absorb-agent/internal/log"
 )
 
-// tracerInstrumentName 框架埋点的 instrumentation 名（internal/telemetry.InstrumentName 同值）。
+// tracerInstrumentName 框架埋点的 instrumentation 名称。
 const tracerInstrumentName = "trpc.agent.go"
 
 // truncateMaxBytes 工具调用参数导出上限（超出截断：定位"模型为何这样调工具"
@@ -188,13 +188,9 @@ func policyOptions() []telemetrytrace.AttributePolicyOption {
 	return out
 }
 
-// initSQLiteExport 落库形态：span 经 redact 过滤层写入 SQLite 的 request_traces 表。
-// SimpleSpanProcessor 同步导出——本地单用户低频场景，落库即持久，无退出丢尾；
-// exporter 打开连接时幂等兜底建表（obs.Init 先于 store 建表执行，消除时序依赖）。
-// stop 闭包只做 provider Shutdown（SimpleSpanProcessor 在其中同步调 exporter 的
-// Shutdown，连接随之关闭）；返回查看器供 main 挂路由。debug_port>0 时把查看器
-// 额外固定挂 127.0.0.1:<port>（桌面桥端口动态分配，固定端口便于开发者收藏；
-// 端口被占则告警降级——查看器仍可经业务 mux 的 /debug/traces 访问）。
+// initSQLiteExport 启用 SQLite 落库形态：span 经属性过滤后由 SimpleSpanProcessor 同步写入
+// request_traces 表，避免进程退出丢尾。debug_port>0 时额外在 127.0.0.1:<port> 挂载固定端口查看器
+// （端口被占则告警降级，仍可经业务 mux 访问 /debug/traces）。
 func initSQLiteExport(cfg conf.TelemetryConfig, dbPath string) (func() error, *HTTP, error) {
 	exp, err := newSQLiteExporter(dbPath)
 	if err != nil {

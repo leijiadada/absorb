@@ -31,8 +31,7 @@ const (
 
 // nativeExtIDs Native 管道放行的扩展 ID 白名单。
 //   - 开发环境与 CWS 商店包：manifest 带 key，ID 由 key 推导固定（首项）；
-//   - Edge 商店包：Edge 禁止 manifest 含 key，ID 由 Edge 分配（2026-11-17
-//     从 Partner Center 读取），随桌面端发版生效。
+//   - Edge 商店包：Edge 禁止 manifest 含 key，ID 由 Edge 商店分配。
 var nativeExtIDs = []string{
 	"pgabpbnopahacdbfdmpgdmohbeppflgd", // 开发 / CWS 包（manifest key 推导）
 	"nfnkckljlhlcoppcpoiomcfhdgpmdfld", // Edge 商店版（Edge 分配）

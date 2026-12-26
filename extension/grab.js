@@ -1,20 +1,13 @@
-﻿// Absorb 阅读助手 - 划词上下文采集脚本
-// 以 chrome.scripting.executeScript({files:[...]}) 注入页面隔离世界执行，
-// 依赖同批注入的 vendor/defuddle.min.js（Defuddle 主内容提取）、html-pruner.js
-// （噪声剪枝，负选择）与 pageconvert.js（HTML → 结构化文本）提供的全局。
-// 文件末尾以 grabContextInPage() 表达式收尾，返回值经 results[0].result 回传。
+﻿// Absorb 阅读助手 - 划词上下文采集脚本（由 executeScript 注入页面隔离世界执行）
+// 依赖同批注入的 Defuddle、html-pruner.js 与 pageconvert.js 全局，末尾表达式作为执行结果回传。
 
-// 结构化文本（pageMd）上限：Go 端 pageTextMaxLen(30000) 截断仍兜底，100K 留足余量。
-// 顶层必须用 var（而非 const/let）：本文件会被 executeScript 重复注入同一隔离世界
-// （quote-collector 划词采集与 conversation.js 每次提问各注入一次），
-// const/let 二次声明直接 SyntaxError 使整份脚本求值失败；var 重复声明 = 重新赋值。
+// 顶层必须用 var：本文件会被 executeScript 重复注入同一隔离世界，const/let 二次声明会 SyntaxError。
 var MAX_PAGE_TEXT_CHARS = 100000;
 
-// 敏感日志开关：选中句/段落日志含页面文本内容，发布版保持静默，排查时临时打开
+// 敏感日志开关：含页面正文，发布版保持静默
 var DEBUG = false;
 
-// 收集选区内 <a> 链接：保留"显示文案+真实URL"对应关系内联进参考材料，
-// 供 LLM 结合上下文判断用 fetch_page 打开哪个链接。保持 text 纯文本做内部逻辑不变。
+// 收集选区内 <a> 链接，供 LLM 决定是否抓取引用页
 function collectSelectionLinks(s) {
   const map = new Map();
   for (let i = 0; i < s.rangeCount; i++) {
@@ -69,22 +62,14 @@ function grabPageContext(anchorEl) {
   return parts.join('\n');
 }
 
-// 逐级降级定位主内容区 HTML（pageMd 的输入源，转换见 pageconvert.js）：
-//   0. Defuddle 主内容提取（噪音过滤，评分算法 + 站点专用规则）
-//   1. 常见选择器（已知站点结构的精确回退）
-//   2. 选区所在大块级容器（划词语义锚定；BODY 含内——极简页面正文直挂 body）
-// 全部失败返回空串 → pageMd 为空 → 本次划词无页面缓存（宁缺勿错：
-// expand_context 返回无缓存信号，主问答不受影响；此时正文已完整存在于划词 text/paragraph）。
-// 避免全页 outerHTML 过大（如 GitHub 600K+）。
-// sel：当前选区（供第 2 级容器回溯定位用）
+// 逐级降级定位主内容区 HTML（Defuddle → 常见选择器 → 选区大容器/body）；
+// 全部失败返回空串，避免回退整页 outerHTML 导致体积膨胀。
 function grabPageHtml(sel) {
-  // 0. Defuddle 主内容提取（评分算法 + 站点专用规则，对陌生站点泛化最优）。
-  //    只做"提质不兜底"：解析异常或产出过薄时静默落回下方既有链路。
   try {
     if (typeof Defuddle === 'function') {
       const r = new Defuddle(document).parse();
       const bodyLen = ((document.body && document.body.textContent) || '').trim().length;
-      // 健康检查：>500 字符拦截"只抓到标题"；>正文全文 5% 拦截"导航壳页"
+      // >500 字符防只抓到标题；>正文全文 5% 防导航壳页
       if (r && r.content && r.content.length > 500 && (!bodyLen || r.content.length > bodyLen * 0.05)) {
         console.log('[Absorb] 内容区来源: Defuddle,', r.content.length, '字符');
         return r.content;
@@ -117,8 +102,7 @@ function grabPageHtml(sel) {
     }
   }
 
-  // 2. 选区所在大容器（选区向上找到第一个 >2000 字符的块级容器；BODY 含内——
-  //    极简页面正文直挂 body 时即命中，不再需要独立兜底层）
+  // 2. 选区所在大块级容器（含 BODY 以覆盖正文直挂 body 的极简页）
   if (sel && sel.anchorNode) {
     let el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
     while (el) {
@@ -135,13 +119,11 @@ function grabPageHtml(sel) {
     return document.body.innerHTML;
   }
 
-  // 全部失败：返回空串（宁缺勿错，见函数头注释）
+  // 全部失败返回空串，宁缺勿错
   return '';
 }
 
-// 噪声剪枝（负选择，规则与接缝见 html-pruner.js）：转换前剔除关闭态弹窗/隐藏元素等
-// 不应进入 pageMd 的 DOM（SPA 通知弹窗常驻 DOM 且 display:none，实测曾占满 30K 预算）。
-// 库缺失或异常时回退原始 HTML——只影响噪音过滤，不阻断采集主链路（宁缺勿错）。
+// 转换前剪除不可见 DOM（如常驻 DOM 的隐藏弹窗），库缺失或异常时回退原始 HTML
 function pruneNoise(rawHtml) {
   const P = (typeof globalThis.__absorbPrune === 'object' && globalThis.__absorbPrune) || null;
   if (!P || typeof P.pruneHtml !== 'function') return rawHtml;
@@ -158,9 +140,7 @@ function pruneNoise(rawHtml) {
   }
 }
 
-// 整页 HTML → 结构化文本（pageMd）+ 图片 Manifest，grabContextInPage 与 grabPageOnly
-// 共用。转换器缺失/异常/产出为空均返回空串（本次无页面缓存，宁缺勿错）。
-// W2（C4 同源）：转换与 Manifest 在 pageconvert 同一次 DOM walk 产出，grab 不重复扫描。
+// 整页 HTML → 结构化文本（pageMd）与图片 Manifest；转换不可用或异常时返回空结果
 function convertPageHtml(rawHtml) {
   if (!rawHtml) return { md: '', capture: '', images: [] };
   rawHtml = pruneNoise(rawHtml);
@@ -184,8 +164,7 @@ function convertPageHtml(rawHtml) {
   return { md: '', capture: '', images: [] };
 }
 
-// 无划词形态的页面采集（sidepanel 无划词提问时注入执行）：
-// 仅取整页结构化文本 + 图片 Manifest，无选区/段落上下文。grabPageHtml(null) 走 Defuddle/选择器/body 链。
+// 无划词形态的页面采集，仅返回整页结构化文本与图片 Manifest
 function grabPageOnly() {
   const r = convertPageHtml(grabPageHtml(null));
   return { url: location.href, pageMd: r.md, contentStatus: r.capture, images: r.images };
@@ -222,10 +201,7 @@ function grabContextInPage() {
   const pageContext = grabPageContext(sel.anchorNode && sel.anchorNode.nodeType === 1
     ? sel.anchorNode : (sel.anchorNode && sel.anchorNode.parentElement));
 
-  // 整页内容 → 结构化文本（pageMd）：扩展端直接转换（与 Go 端 ExtractPageText 同构，
-  // 见 pageconvert.js），Go 端免转换直读入页面缓存。
-  // 转换不可用或产出为空 → pageMd 为空，本次划词无页面缓存（宁缺勿错：
-  // expand_context 返回无缓存信号，主问答不受影响）；grabPageHtml 仍三级降级取最优内容区。
+  // 扩展端直接转换为结构化文本（与 Go 端 ExtractPageText 同构），失败则 pageMd 为空
   const conv = convertPageHtml(grabPageHtml(sel));
 
   const complete = isComplete(text);
@@ -256,7 +232,5 @@ function grabContextInPage() {
   return { text: finalText, paragraph: '', pageContext, url, pageMd: conv.md, contentStatus: conv.capture, images: conv.images, isComplete: true };
 }
 
-// 注入即执行（executeScript 的 result）：
-// 有划词 → 完整上下文 { text, paragraph, pageContext, url, pageMd, isComplete }（quote-collector 消费）；
-// 无划词 → { url, pageMd }（sidepanel 无划词提问时采集当前页，conversation.js 消费）
+// 注入即执行：有划词返回完整上下文，无划词返回整页快照
 grabContextInPage() || grabPageOnly();

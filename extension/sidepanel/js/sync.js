@@ -1,7 +1,6 @@
-// Absorb 阅读助手 - 会话镜像同步层（design/ext-session-sync-design.md）
-// 职责：整会话对象镜像上传（PUT mirror）、桌面端索引拉取与 diff 回灌、远端会话懒加载。
-// 桌面端 sessions.db 为权威源，宿主存储为工作集缓存；桌面不可达时按本地模式工作。
-// 上传为全量幂等覆盖，失败静默——下一轮问答自动重传自愈，无队列无重试。不碰 DOM。
+// Absorb 阅读助手 - 会话镜像同步层
+// 职责：整会话镜像上传（PUT mirror）、桌面端索引拉取与远端会话懒加载。
+// 桌面端 sessions.db 为权威源，上传采用全量幂等覆盖，失败静默并在下轮自动自愈。不碰 DOM。
 import { state, saveState, uid, stripFullImages } from './state.js';
 import { resolveBridgeCreds, authHeaders } from './net.js';
 import { getHost } from './host/index.js';
@@ -9,15 +8,13 @@ import { getHost } from './host/index.js';
 // 敏感日志开关：镜像含完整会话正文，发布版保持静默，排查时临时打开
 const DEBUG = false;
 
-// 索引缓存有效期：面板打开与历史抽屉打开时拉取（全量拉取为定稿决策），短 TTL
-// 仅防反复开关时重复请求；跨过 TTL 的下次打开抽屉重新拉取
+// 索引短 TTL 缓存，防反复开关抽屉时重复请求
 const INDEX_TTL_MS = 30_000;
 
-// 详情缓存上限（远端注入的会话计入 sessions 总量，超出驱逐最旧的远端缓存）
+// 详情缓存上限（超出优先驱逐最旧的远端缓存）
 const SESSION_CACHE_LIMIT = 50;
 
-// 远端索引 stubs：[{ sessionId, title, msgCount, createdAt, updatedAt }]（内存态，
-// 每次面板打开按决策重新全量拉取，不落 storage）
+// 远端索引 stubs（内存态，不落 storage）：[{ sessionId, title, msgCount, createdAt, updatedAt }]
 let _remoteIndex = null;
 let _remoteIndexAt = 0;
 
@@ -50,9 +47,7 @@ export function uploadMirror(s) {
 
 // ---------- 索引拉取与回灌 ----------
 
-// refreshRemoteIndex 全量拉取桌面端索引（TTL 内返回缓存）。触发时机：面板打开
-// （init）与历史抽屉打开，覆盖桌面端晚启动/索引中途变更场景。
-// 返回索引数组；桌面不可达/失败返回 null（调用方保持本地模式）。
+// 全量拉取桌面端索引（TTL 内返回缓存）；桌面不可达或失败返回 null
 export async function refreshRemoteIndex() {
   if (!getHost().capabilities.historySync) return null;
   if (_remoteIndex && Date.now() - _remoteIndexAt < INDEX_TTL_MS) {

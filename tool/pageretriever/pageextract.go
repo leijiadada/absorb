@@ -28,17 +28,14 @@ const (
 	// document_contents 状态判定（超出标 partial）与注入截断共用同一规格。
 	PageTextMaxLen = 30000
 
-	// ---------- 图片占位（与 JS pageconvert.js emitImage 同构） ----------
-	// 网页图片在纯文本管线中原本被静默丢弃；产出 Markdown 图片占位行
-	// ![alt|宽x高](src)，让模型感知图片的存在与主题（视觉识别走 images 数组）。
+	// 图片占位：产出 Markdown 图片占位行 ![alt|宽x高](src)，让模型感知图片的存在与主题。
 	imgMaxLines  = 20  // 单页占位行上限：防图片密集页挤占正文预算
 	imgLabelMax  = 60  // 占位标签（alt）长度上限（rune）
 	imgSrcMax    = 300 // 占位 URL 长度上限（rune）
 	imgFileBackg = "图片"
 )
 
-// decorImgRe 装饰图启发式：无 alt 且路径命中图标/占位关键词 → 跳过。
-// （与 JS DECOR_RE 同表：icon/logo/sprite/spacer）
+// decorImgRe 装饰图启发式：无 alt 且路径命中图标/占位关键词时跳过。
 var decorImgRe = regexp.MustCompile(`(?i)(icon|logo|sprite|spacer)`)
 
 // imgState 单次渲染的图片占位状态（超 IMG_MAX_LINES 只计数，收尾补省略行）。
@@ -57,9 +54,8 @@ func attrStr(n *html.Node, key string) string {
 	return ""
 }
 
-// imgLabel 占位标签：alt → title → 文件名（src 末段）→「图片」；宽高属性齐全时
-// 追加 |宽x高。label/src 含 ']' 或 ')' 时不转义——Markdown 严格解析会截断占位，
-// LLM 宽容读取下可接受，转义收益低于实现复杂度（与 JS 同边界）。
+// imgLabel 占位标签：alt → title → 文件名（src 末段）→「图片」；宽高属性齐全时追加 |宽x高。
+// label/src 含 ']' 或 ')' 时不转义，LLM 宽容读取下可接受。
 func imgLabel(n *html.Node, src string) string {
 	label := compactSpaces(attrStr(n, "alt"))
 	if label == "" {
@@ -119,11 +115,7 @@ func emitImage(n *html.Node, b *strings.Builder, st *imgState) {
 	b.WriteString("![" + label + "](" + src + ")")
 }
 
-// ExtractPageText 把 HTML 源码抽取为结构化文本。
-// 生产链路的转换由扩展端 pageconvert.js 承担（pageMd 直读入缓存），本函数保留：
-//  1. corpus 基准的同构交叉验证锚点（与 JS 实现互证，任一端行为漂移即失败）；
-//  2. pagesearch_test / expand_test 的 fixture 转换；
-//  3. Go 侧未来需要 HTML 转换时的现成实现。
+// ExtractPageText 把 HTML 源码抽取为结构化文本（用于语料交叉验证、测试夹具与 Go 侧 HTML 转换）。
 func ExtractPageText(htmlSrc string) string {
 	if len(strings.TrimSpace(htmlSrc)) == 0 {
 		return ""
@@ -145,7 +137,7 @@ func ExtractPageText(htmlSrc string) string {
 	}
 	st := &imgState{}
 	renderNode(body, &b, st)
-	// 超上限的图片统一补一行省略说明（与 JS extractPageText 收尾同构）
+	// 超上限的图片统一补一行省略说明
 	if st.omitted > 0 {
 		b.WriteString("\n（另省略 " + strconv.Itoa(st.omitted) + " 张图）\n")
 	}
@@ -177,15 +169,9 @@ func attrInt(n *html.Node, key string, def int) int {
 	return def
 }
 
-// renderPipeTable 尝试把 table 渲染为 Markdown 管道表格（行列关系保留）；
-// 返回 false 表示判定为布局表格或无有效行列，调用方回退通用块级渲染（散行）。
-// 规则（边界探针 32 用例 + 决策 A1-A4）：
-//   - colspan 横向占位、rowspan 纵向复制填充（每行自洽，LLM 检索友好）
-//   - 单元格内 | 直接移除（转义 \| 会引入反斜杠，破坏紧凑匹配一致性）
-//   - caption 输出为表格前独立行；多级表头取首个 tr，其余行自然并入体部
-//   - 布局表格（>50% 单元格内含 p/h1-h6 块级正文元素，借鉴 readability
-//     _cleanConditionally 思路）回退散行，避免排版垃圾变成管道表
-//   - 嵌套 table：内层文本并入外层单元格，不递归管道化；tr 外的游离文本忽略
+// renderPipeTable 尝试把 table 渲染为 Markdown 管道表格（保留行列关系）；
+// 判定为布局表格或无有效行列时返回 false，由调用方回退通用块级渲染。
+// colspan 横向占位、rowspan 纵向复制填充；单元格内 | 直接移除；布局表格（>50% 单元格含块级元素）回退散行。
 func renderPipeTable(table *html.Node, b *strings.Builder) bool {
 	var trs []*html.Node
 	var walk func(n *html.Node)
@@ -284,7 +270,7 @@ func renderPipeTable(table *html.Node, b *strings.Builder) bool {
 					for len(grid[ri+dr]) <= col+dc {
 						grid[ri+dr] = append(grid[ri+dr], "")
 					}
-					grid[ri+dr][col+dc] = text // 复制填充（A1b）
+					grid[ri+dr][col+dc] = text // 复制填充
 				}
 			}
 			col += cs
@@ -300,7 +286,7 @@ func renderPipeTable(table *html.Node, b *strings.Builder) bool {
 		return false
 	}
 
-	// caption（A2）：表格前独立行
+	// caption：表格前独立行
 	for c := table.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode && strings.EqualFold(c.Data, "caption") {
 			if capText := strings.TrimSpace(inlineText(c)); capText != "" {
@@ -367,10 +353,7 @@ func renderNode(n *html.Node, b *strings.Builder, st *imgState) {
 		b.WriteString("\n```\n" + preText(n) + "\n```\n\n")
 		return
 	case "ol":
-		// 有序列表：浏览器渲染的序号（1. 2. …）不在 DOM 文本中，渲染时补回。
-		// 支持 start 属性；嵌套 ol 递归时独立计数。JS 端 pageconvert.js 同构实现。
-		// li 走通用渲染（块级换行包裹），序号插到吃掉前置换行后的内容前，
-		// 保证 "1. 内容" 同行。
+		// 有序列表：浏览器渲染的序号不在 DOM 文本中，渲染时按 start 属性补回。
 		startNum := attrInt(n, "start", 1)
 		b.WriteString("\n")
 		i := startNum

@@ -11,23 +11,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// M3.1 相关知识检索——接口契约（评测先行：本文件先于实现落地）。
-//
-// 设计文档：design/m3.1-retrieval-service-design.md；
-// 评测集：design/eval/knowledge-recall/（corpus.yaml / cases.yaml），
-// harness 面向本文件的 RetrievalSearcher 契约运行，fake/真实实现可替换。
-//
-// 关键决策（已评审确认）：
-//   - 打分权重：title=3 / user_understanding=3 / ai_summary=2 / quote_text=1 / source_title=1；
-//     MinScore 默认 2，Limit 默认 5（实现步落地为常量，评测驱动调优）。
-//   - 关键词生成：M3.1 纯规则，不接 LLM；KeywordSource 是替换 seam，
-//     观测（关键词、命中归因日志）作为引入 LLM 关键词源的决策依据。
-
-// RetrievalKind 触发场景（与 M3.1 设计 §3/§6 对应，M3.2 增补 question）：
-//   - question：普通问答（无划词），生成前检索（M3.2）
-//   - summary：明确的整篇总结场景（保留类型；回答驱动的补充召回后续按评测决定启用）
-//   - selection：划词追问；SelectedText + UserQuestion 最精确
-//   - compare：用户明确要求比较；检索是本轮任务的一部分，直接执行
+// RetrievalKind 知识检索触发场景。
 type RetrievalKind string
 
 const (
@@ -74,17 +58,14 @@ type RetrievalCandidate struct {
 	MatchedKeywords   []string                 `json:"matchedKeywords"`
 }
 
-// RetrievalOptions 检索参数。零值字段由实现取默认值（Limit=5, MinScore=2）。
-// MinCoverage 零值 = 不过滤：仅在显式设置时生效，保证既有 M3.1 关联提示行为不变。
+// RetrievalOptions 检索参数；Limit/MinScore 零值取默认，MinCoverage 零值表示不过滤。
 type RetrievalOptions struct {
 	Limit       int
 	MinScore    int
 	MinCoverage float64 // 最低关键词覆盖率（命中关键词数 / 关键词总数），防长查询靠单个通用词命中
 }
 
-// KeywordSource 关键词生成源。M3.1 生产路径为纯规则实现；
-// LLM 关键词源为同接口替换（升级触发条件见设计文档 §9）。
-// 评测与确定性测试注入 FixedKeywordSource，保证结果可复现。
+// KeywordSource 关键词生成源接口，默认使用规则实现，测试可注入 FixedKeywordSource。
 type KeywordSource interface {
 	Keywords(ctx context.Context, q RetrievalQuery) ([]string, error)
 }
@@ -103,18 +84,13 @@ func (f *fixedKeywordSource) Keywords(context.Context, RetrievalQuery) ([]string
 	return f.kws, nil
 }
 
-// RetrievalSearcher 检索器契约。knowledge.Service 在实现步满足该接口；
-// 评测 harness 与上层调用方（任务 3 接线）面向本接口编程。
-//
-// 契约要点：
-//   - 返回的候选已按 Score 降序、updated_at 降序排列，条数 ≤ opts.Limit；
-//   - 空候选列表是合法结果（无可靠关联），调用方应静默，不得强行制造关联；
-//   - 第二个返回值为实际使用的关键词（归因与观测用）。
+// RetrievalSearcher 相关知识检索器契约。
+// 返回候选按 Score 降序、updated_at 降序排列且条数 ≤ opts.Limit；空列表为合法无命中结果。
 type RetrievalSearcher interface {
 	SearchRelevant(ctx context.Context, app, user string, q RetrievalQuery, opts RetrievalOptions) ([]*RetrievalCandidate, []string, error)
 }
 
-// ---- 打分常量（已评审确认；评测驱动调优，见设计文档 §5）----
+// ---- 打分常量 ----
 
 const (
 	scoreTitle         = 3 // 语义最浓缩
@@ -132,10 +108,7 @@ const (
 // 生产不调用（SearchRelevant 惰性取规则源）。
 func (s *Service) SetKeywordSource(ks KeywordSource) { s.ks = ks }
 
-// SearchRelevant 相关知识检索（RetrievalSearcher 实现，M3.1）。
-// 流程：关键词生成（注入源或规则源）→ storage LIKE 预筛召回 → 字段权重打分
-// → MinScore 过滤 → score desc / updated_at desc 排序 → Limit 截断。
-// 空候选是合法结果（无可靠关联），调用方应静默。
+// SearchRelevant 执行相关知识检索，返回按分数与更新时间排序的候选及实际使用的关键词。
 func (s *Service) SearchRelevant(ctx context.Context, app, user string, q RetrievalQuery, opts RetrievalOptions) ([]*RetrievalCandidate, []string, error) {
 	ks := s.ks
 	if ks == nil {
@@ -276,7 +249,7 @@ func normalizeKeywords(in []string) []string {
 	return out
 }
 
-// ---- 规则关键词源（M3.1 生产路径；LLM 关键词源为同接口替换，见设计文档 §9）----
+// ---- 规则关键词源 ----
 
 // ruleStopWords 规则切分停止词（最小表，观测日志与评测语料驱动补充）。
 var ruleStopWords = map[string]bool{
@@ -301,15 +274,7 @@ func NewRuleKeywordSource() KeywordSource { return ruleKeywordSource{} }
 
 type ruleKeywordSource struct{}
 
-// Keywords 规则切分：按 RetrievalKind 决定输入优先级，多级拼接兜底——
-//   - selection：SelectedText → UserQuestion → PageContext → PageTitle
-//   - question：Query → PageContext → PageTitle
-//   - summary / compare：Query → PageTitle
-//
-// 切分：标点/空白分词 → 小写化 → 停止词二次切分（中文整句无空格时，
-// "什么是检索质量"以停止词为边界切出"检索质量"）→ rune≥2 片段保留
-// → 去重保序（normalizeKeywords 截断）。关键词均为输入文本子串，
-// 保证生产路径可由题面推导（与评测纪律一致）。
+// Keywords 按 RetrievalKind 组合输入字段，经标点/停止词切分与去重生成规范化关键词。
 func (ruleKeywordSource) Keywords(_ context.Context, q RetrievalQuery) ([]string, error) {
 	var parts []string
 	switch q.Kind {

@@ -54,14 +54,11 @@ type Storage interface {
 	ScopeURL(ctx context.Context, app, user, sessionID, scopeID string) (string, error)
 	ListScopeURLs(ctx context.Context, app, user, sessionID string) (map[string]string, error)
 
-	// LoadSummaries 读取某会话的持久化摘要（仅 summaries 列，不加载事件）。
-	// 会话不存在返回 (nil, nil)；坏 JSON 降级为 nil（与 GetSession 同语义）。
+	// LoadSummaries 读取某会话的持久化摘要；会话不存在返回 (nil, nil)，坏 JSON 降级为 nil。
 	LoadSummaries(ctx context.Context, key session.Key) (map[string]*session.Summary, error)
 
-	// 会话召回（recall_history）：复用 session_events 表的只读查询，无 schema 变更。
-	// scope 语义与摘要 scopedEvents 一致：FilterKey == filterKey || FilterKey == ""；
-	// filterKey 为空查全会话。覆盖判定（e.Timestamp ≤ CutoffAt）由调用方用
-	// sess.Summaries 的 boundary 计算，本层不做。
+	// 会话召回（recall_history）：基于 session_events 的只读查询。
+	// filterKey 非空时包含 FilterKey==filterKey 与 FilterKey=="" 事件，空串查全会话。
 
 	// ListEventIndex 返回某 scope 全部事件的目录条目（seq 升序）。
 	ListEventIndex(ctx context.Context, key session.Key, filterKey string) ([]EventIndexEntry, error)
@@ -92,55 +89,39 @@ type Storage interface {
 	SetDefaultModelID(ctx context.Context, app, id string) error
 	ClearDefaultModelID(ctx context.Context, app string) error
 
-	// 文档聚合（M2.5）：按 URL 锚定原始资料，承载来源回链。
-	// UpsertDocument 同 (app,user,url) 命中即回读既有行（title 变化时刷新）。
+	// 文档聚合：UpsertDocument 按 (app,user,url) 锚定原始资料；FindDocumentByURL 只读查询，查无返回 (nil, nil)。
 	UpsertDocument(ctx context.Context, app, user, url, title string) (*Document, error)
+	FindDocumentByURL(ctx context.Context, app, user, url string) (*Document, error)
 
-	// 文档提取正文缓存（PDF 解读 PR2）：SaveDocumentContent 按 (app,user,url)
-	// 幂等覆盖写（重新读取即刷新）；LoadDocumentContent 查无返回 (nil, nil)。
-	// LoadDocumentContentByID 按 documents.id（UUID）JOIN 读取，供 M0 统一身份
-	// 后的问答链路使用；查无同样返回 (nil, nil)（调用方自行决定是否按 URL 回退）。
+	// 文档提取正文缓存：SaveDocumentContent 按 (app,user,url) 覆盖写；
+	// LoadDocumentContent / LoadDocumentContentByID 查无返回 (nil, nil)。
 	SaveDocumentContent(ctx context.Context, app, user string, dc *DocumentContent) error
 	LoadDocumentContent(ctx context.Context, app, user, url string) (*DocumentContent, error)
 	LoadDocumentContentByID(ctx context.Context, app, user, documentID string) (*DocumentContent, error)
 
-	// 文档检索索引（M1）：chunk 与 FTS 是派生数据，ReplaceDocumentIndex 在单事务内
-	// 整体替换（删旧插新 + 覆盖 index_state，失败回滚不留中间态）；chunks 为 nil 时
-	// 仅写 index_state（构建失败标记用）。SearchDocumentChunks 为 FTS5 + bm25 检索，
-	// query 须为分词后的 OR 表达式；documentIDs 为空查当前用户全部已索引文档，
-	// 返回按 bm25 升序（越小越相关）；查无返回空切片。
+	// 文档检索索引：ReplaceDocumentIndex 单事务整体替换 chunks/FTS 并更新 index_state
+	// （chunks 为 nil 时仅写 index_state）。SearchDocumentChunks 执行 FTS5 + bm25 检索，
+	// documentIDs 为空查当前用户全部文档，按 bm25 升序返回。
 	ReplaceDocumentIndex(ctx context.Context, app, user, documentID string, chunks []*DocumentChunk, state *DocumentIndexState) error
 	LoadDocumentIndexState(ctx context.Context, app, user, documentID string) (*DocumentIndexState, error)
 	SearchDocumentChunks(ctx context.Context, app, user, query string, documentIDs []string, limit int) ([]DocumentChunkHit, error)
-	// LoadDocumentChunks 读取文档现有 chunks（chunk_index 升序）：词法索引就绪但
-	// 向量缺失/换模型时的补建路径用——复用 chunks，不重写词法索引。
+	// LoadDocumentChunks 读取文档现有 chunks（chunk_index 升序），供向量补建复用。
 	LoadDocumentChunks(ctx context.Context, app, user, documentID string) ([]*DocumentChunk, error)
-	// LoadDocumentSections 返回文档 chunk 的去重 section_path（按首现 chunk_index
-	// 排序，空面包屑不计）——动态建议提问（doc-suggestions）通道 B 素材。
-	// 查无返回空切片。
+	// LoadDocumentSections 返回文档去重后的非空 section_path（按首现 chunk_index 排序）。
 	LoadDocumentSections(ctx context.Context, app, user, documentID string) ([]string, error)
-	// UpdateSectionPaths 原地刷新 chunk 的章节面包屑元数据（仅 document_chunks /
-	// document_chunks_fts 的 section_path 两列，不动 chunk_id/content/search_text，
-	// 向量以 chunk_id 关联故不受影响）。撤销 marks 门控后存量文档重算面包屑用——
-	// 正文未变无需重建 chunk/re-embed。paths 键为 chunk_id，值为新面包屑。
+	// UpdateSectionPaths 原地刷新指定 chunk_id 的 section_path（同步更新 FTS），不影响向量关联。
 	UpdateSectionPaths(ctx context.Context, app, user, documentID string, paths map[string]string) error
-	// UpdateDocumentVectorState 只覆盖 document_index_state 的 vector_* 四列
-	// （向量域状态，独立于词法 index_status）：embedChunks 成功/失败后调用。
+	// UpdateDocumentVectorState 仅覆盖 document_index_state 的 vector_* 四列。
 	UpdateDocumentVectorState(ctx context.Context, app, user, documentID string, vs DocumentVectorState) error
 
-	// 文档 chunk 向量（M3 语义召回）：ReplaceDocumentVectors 单事务整体替换
-	// 文档级向量（chunks 重建后必须重建向量，键为 chunk_id）；LoadDocumentVectors
-	// /LoadAllVectors 按 model 过滤（跨模型向量不可比），查无返回空切片。
-	// VectorHit 携带 chunk 原文与标题（JOIN chunks/documents），供融合层直接用。
+	// 文档 chunk 向量：ReplaceDocumentVectors 单事务整体替换文档向量；
+	// LoadDocumentVectors / LoadVectorHits 按 model 过滤（跨模型向量不可比）。
 	ReplaceDocumentVectors(ctx context.Context, app, user, documentID, model string, vectors []*ChunkVectorRow) error
 	LoadDocumentVectors(ctx context.Context, app, user, documentID, model string) ([]ChunkVectorRow, error)
 	LoadVectorHits(ctx context.Context, app, user, model string, documentIDs []string) ([]DocumentChunkHit, []ChunkVectorRow, error)
 
-	// 知识持久化（M1）：item 可编辑（title/ai_summary/user_understanding），source 为不可变证据。
-	// CreateKnowledge 幂等：同 (app,user,dedup_key) 已存在时不新增、不触碰既有 sources，
-	// 返回既有条目与 created=false；新建时返回传入 item 与 created=true（时间戳由实现层填充）。
-	// GetKnowledge 不存在返回 (nil, nil, nil)；ListKnowledge status 为空串查全部。
-	// 引用完整性（创建同事务写 sources、删除同事务清 sources）由实现层保证。
+	// 知识持久化：CreateKnowledge 按 (app,user,dedup_key) 幂等写入 item 与不可变 sources；
+	// GetKnowledge 不存在返回 (nil, nil, nil)；ListKnowledge status 为空查全部。
 	CreateKnowledge(ctx context.Context, app, user string, item *KnowledgeItem, sources []*KnowledgeSource) (*KnowledgeItem, bool, error)
 	GetKnowledge(ctx context.Context, app, user, id string) (*KnowledgeItem, []*KnowledgeSource, error)
 	ListKnowledge(ctx context.Context, app, user, status string) ([]*KnowledgeItem, error)
@@ -148,28 +129,20 @@ type Storage interface {
 	SetKnowledgeStatus(ctx context.Context, app, user, id, status string) error
 	DeleteKnowledge(ctx context.Context, app, user, id string) error
 
-	// SearchKnowledgeWithSources 知识候选召回（M3.1）：任一关键词 LIKE 命中
-	// title/ai_summary/user_understanding 或任一来源的 quote_text/source_title
-	// 的 active 条目（(app,user) 范围隔离），返回条目 + 全部来源，limit 为返回
-	// 条目硬上限（≤0 取实现默认）。打分与阈值过滤在知识服务层；keywords 为空
-	// 返回空切片。关联分析（历史对话回溯）走 SearchEvents，两模块不合并。
+	// SearchKnowledgeWithSources 按关键词 LIKE 预筛 active 知识条目（匹配条目文本或来源字段），
+	// 返回条目及其全部来源；limit ≤ 0 取实现默认，keywords 为空返回空切片。
 	SearchKnowledgeWithSources(ctx context.Context, app, user string, keywords []string, limit int) ([]*KnowledgeHit, error)
 
-	// 扩展端会话镜像（恢复同步）：ext_session_mirror 按 (app,user,session_id) 幂等
-	// upsert 扩展原生会话对象 JSON（全量覆盖写）。时间戳由调用方传入（扩展端为
-	// 归属事实源）；Upsert 冲突时保留既有 created_at、刷新其余列。
+	// 扩展端会话镜像：按 (app,user,session_id) 幂等 upsert，冲突时保留 created_at。
 	// ListExtMirrors 按 updated_at 倒序；GetExtMirror 不存在返回 (nil, nil)。
 	UpsertExtMirror(ctx context.Context, app, user, sessionID, title string, msgCount int, data string, createdAt, updatedAt time.Time) error
 	ListExtMirrors(ctx context.Context, app, user string) ([]*ExtMirrorIndex, error)
 	GetExtMirror(ctx context.Context, app, user, sessionID string) (*ExtMirrorRecord, error)
 
-	// token 用量流水（telemetry 第一批）：InsertTokenUsage 只增不改，一次模型调用一行。
-	// 统计为旁路链路，失败由调用方记日志降级，绝不阻断问答主链路。
+	// InsertTokenUsage 追加一条 token 用量流水（只增不改）。
 	InsertTokenUsage(ctx context.Context, rec TokenUsageRecord) error
 
-	// TokenUsageStats 聚合 token 用量统计（telemetry 第二批，桌面端展示层数据源）：
-	// 今日（本地当日 0 点起）/全期合计/按 kind 全期分布/今日缓存命中率。
-	// 纯只读旁路查询，失败由调用方记日志降级，不影响页面。
+	// TokenUsageStats 聚合今日/全期/按 kind 的 token 用量与今日缓存命中率。
 	TokenUsageStats(ctx context.Context) (TokenUsageStatsResult, error)
 
 	// 生命周期
@@ -306,21 +279,8 @@ func NormalizeScopeID(raw string) string {
 // 必须定长：不等长截断会使一个标识成为另一个的前缀，"/" 层级问题会以数字形式复活。
 const ScopeIDLen = 16
 
-// ScopeID 把文章 URL 映射为定长 scope 标识（消除 "/" 层级）。
-//
-// 背景：URL 天然带 "/" 层级（目录页/子页、站点根/工具页），而 SDK 的分支过滤、
-// 摘要前缀聚合（SummaryFilterKeyMatchesPrefix）、scope 过滤（filterEventsInScope）
-// 都把 "/" 当层级分隔符。后果：在祖先页面提问会聚合子孙摘要、按全会话事件下标
-// 一刀切裁掉祖先自己的历史（静默丢上下文）。
-//
-// 定长十六进制哈希不含 "/" 且互不为前缀，上述全部路径自动退化为精确匹配：
-//   - 聚合永不误触发（key == prefix 才命中）；
-//   - event.Filter 双向前缀退化为相等判断；
-//   - 无标事件（FilterKey==""）经 Filter 的空值分支照旧纳入，语义不变。
-//
-// 输入经 NormalizeScopeID 归一（utm/fragment/尾斜杠/query 顺序差异同键）；
-// 空输入返回空串（不打标）。人类可读网址另存 scope_urls 映射表
-// （日志与调试用），不参与身份判定。
+// ScopeID 将文章 URL 映射为定长十六进制 scope 标识（先经 NormalizeScopeID 归一，空输入返回空串）。
+// URL 中的 "/" 会被 SDK 当作层级前缀分隔符导致跨页误聚合，定长哈希互不为前缀，使过滤退化为精确匹配。
 func ScopeID(rawURL string) string {
 	norm := NormalizeScopeID(rawURL)
 	if norm == "" {

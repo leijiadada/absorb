@@ -11,8 +11,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 文档聚合（M2.5）：documents 表按 URL 锚定原始资料。与知识表同约定——
-// 无外键、时间戳由本层填充、唯一索引即聚合键。
+// documents 表与 document_contents 表的 SQLite 实现（无外键，时间戳为 Unix 秒）。
 
 const documentCols = `id, app_name, user_id, url, title, summary_text, summary_session_id,
 	summary_event_id, created_at, updated_at`
@@ -57,9 +56,21 @@ func (ss *sqliteStore) UpsertDocument(ctx context.Context, app, user, url, title
 	return scanDocument(row)
 }
 
-// SaveDocumentContent 覆盖写文档提取正文（document_contents，PDF 解读 PR2）：
-// 同 (app,user,url) 重新准备即整体刷新。FetchedAt 由调用方传入（获取事实时刻），
-// updated_at 由本层填充。
+// FindDocumentByURL 按 (app,user,url) 只读查询文档锚点；查无返回 (nil, nil)。
+func (ss *sqliteStore) FindDocumentByURL(ctx context.Context, app, user, url string) (*storage.Document, error) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	row := ss.db.QueryRowContext(ctx,
+		`SELECT `+documentCols+` FROM documents WHERE app_name=? AND user_id=? AND url=?`,
+		app, user, url)
+	d, err := scanDocument(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return d, err
+}
+
+// SaveDocumentContent 按 (app,user,url) 覆盖写文档提取正文，updated_at 由本层填充。
 func (ss *sqliteStore) SaveDocumentContent(ctx context.Context, app, user string, dc *storage.DocumentContent) error {
 	if dc == nil {
 		return errors.New("documents: nil content")
@@ -109,9 +120,7 @@ func (ss *sqliteStore) LoadDocumentContent(ctx context.Context, app, user, url s
 	return &dc, nil
 }
 
-// LoadDocumentContentByID 按 documents.id（UUID）读取提取正文：JOIN 关联
-// document_contents（同 app/user/url 聚合键）。查无返回 (nil, nil)——调用方
-// 据此决定是否按 URL 回退（M0 前 documentId=URL 的旧扩展卡片兼容）。
+// LoadDocumentContentByID 按 documents.id（UUID）JOIN 读取提取正文；查无返回 (nil, nil)。
 func (ss *sqliteStore) LoadDocumentContentByID(ctx context.Context, app, user, documentID string) (*storage.DocumentContent, error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()

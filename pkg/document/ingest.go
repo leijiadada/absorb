@@ -13,14 +13,8 @@ import (
 	"absorb-agent/pkg/document/extract"
 )
 
-// Process 摄入管线：提取 → 结构 → 切块 → embed → Bundle。
-// 提取两形态（稳定面①）：
-//   - 融合模式：注入 Extractor（WithExtractor）时 URL 语义归提取器（宿主
-//     抓取链一步完成获取+提取），FetchPolicy 终审先于提取；
-//   - 代抓模式：未注入 Extractor 时 URL 经 Fetcher 代抓字节 + 库内提取
-//     （PDF 走 poppler 单引擎，文本直通；HTML 主内容提取属接入端预处理）。
-//
-// Bytes 自带时直接按字节提取，不经网络与策略。
+// Process 摄入管线：提取 → 结构 marks → 切块 → embed → Bundle。
+// Bytes 非空时直接按字节提取；否则先经 FetchPolicy 校验 URL，再交 Extractor 或 Fetcher。
 func (p *Pipeline) Process(ctx context.Context, in Input) (*Bundle, error) {
 	if strings.TrimSpace(in.URL) == "" && len(in.Bytes) == 0 {
 		return nil, ErrInvalidInput
@@ -66,8 +60,7 @@ func (p *Pipeline) ProcessStream(ctx context.Context, in Input, sink Sink) error
 func (p *Pipeline) extractDocument(ctx context.Context, in Input) (*extract.Result, error) {
 	url := strings.TrimSpace(in.URL)
 	if len(in.Bytes) == 0 {
-		// 公网 URL 终审先于任何获取（SSRF 拦截语义与宿主 prepare 一致）；
-		// 失败映射为 invalid_url 产品状态
+		// URL 策略终审先于获取，拒绝时映射为 invalid_url 产品状态
 		if p.policy != nil {
 			if err := p.policy.Check(ctx, url); err != nil {
 				return nil, &extract.Error{Status: extract.StatusInvalidURL, Message: err.Error(), Err: err}
@@ -140,8 +133,7 @@ func (p *Pipeline) assemble(ctx context.Context, in Input, res *extract.Result) 
 	if p.embedder == nil {
 		return b, nil
 	}
-	// 向量吃纯正文（F3c 定稿规则，与宿主 embeddingInput 同源）：结构只走
-	// FTS section_path 元数据层
+	// 向量化仅输入纯正文，章节结构走 FTS section_path 元数据层
 	texts := make([]string, len(chunks))
 	for i, c := range chunks {
 		texts[i] = c.Text

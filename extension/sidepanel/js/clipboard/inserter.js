@@ -5,10 +5,8 @@ export function insertPlainText(text) {
   document.execCommand('insertText', false, text);
 }
 
-// 节点序列插入光标处（F5）：文字与内联图片引用混排时无法用 insertText，
-// 以 Range 一次性插入 DocumentFragment——逐个 insertNode 会每次落在 range 起点
-// 导致节点逆序；插入后光标定位到最后一个节点之后，便于继续输入。
-// 光标不在输入框内（粘贴由全局入口触发）时退化为末尾追加。
+// 节点序列插入光标处：以 DocumentFragment 一次性插入，避免逐个 insertNode 导致节点逆序；
+// 光标不在输入框内时退化为末尾追加。
 export function insertNodesAtCaret(nodes, inputEl) {
   if (!nodes.length) return;
   inputEl.focus();

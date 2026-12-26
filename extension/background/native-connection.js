@@ -4,14 +4,7 @@
 const NATIVE_HOST_NAME = 'com.absorb.desktop';
 const NATIVE_RECONNECT_DELAY_MS = 5000;
 
-// 宿主连接状态分类（供"未安装引导"判定）：
-//   installed      connectNative 成功（注册表有宿主 = 已安装）
-//   not-installed  connectNative 失败且错误为"宿主不存在"（注册表无宿主）
-//   unknown        其他失败（权限被禁等，无法定性，宁漏报不误报）
-// "宿主不存在"的真机实测文案因浏览器/版本而异（2026-11 真机验证）：
-//   Edge / Chromium 现行："Specified native messaging host not found."
-//   Chrome 系历史文案："No such native application com.absorb.desktop"
-// 用正则同时覆盖两种，避免按单一精确串匹配在新版本浏览器上漏判。
+// "宿主不存在"错误文案因 Chromium/Edge 版本而异，用正则覆盖两种常见格式
 export const HOST_MISSING_RE = /no such native application|native messaging host not found/i;
 
 export class NativeBridge {

@@ -85,13 +85,8 @@ export function renderMarkdown(content, sessionId, opts = {}) {
   }
 }
 
-// ---------- Visual Explanation 接入（胶水层） ----------
-// 助手回答正文渲染：切分 :::absorb-visual 块（契约见 visual/SPEC.md）与普通 Markdown，
-// 各自渲染后按原文顺序拼装为 DocumentFragment。分段编排与失败态（流式占位 / 渲染降级）
-// 在 visual/blocks.js（零 Absorb 依赖、可独立单测），这里只做依赖绑定与 DOM 装配。
-// opts.final=false（流式帧）：可视化块只显示占位提示——流式期间不解析（未闭合块必然
-// 解析不完整），且占位比半渲染页面稳定；opts.final=true（终帧/历史重建）：解析渲染，
-// 单块异常降级为该块原始 Markdown（失败安全，不吞内容、不阻塞回答）。
+// 助手正文渲染：有 visual 扩展能力时切分 :::absorb-visual 块，否则回退普通 Markdown。
+// opts.final=false（流式帧）时可视化块仅显示占位，终帧再完整解析渲染。
 export function renderAssistantContent(content, sessionId, opts = {}) {
   const extras = getAppExtras();
   if (caps().visual && typeof extras.renderAssistantContent === 'function') {
@@ -221,8 +216,7 @@ export function openLightbox(svgEl) {
   st.fit();
 }
 
-// 无原图缩略图的一次性点击提示（方案 D）：data-tip 挂在缩略行容器上、2s 自动清除，
-// 气泡样式见 sidepanel.css 的 .msg-thumbs.tip-once[data-tip]（B1 禁用提示同款形态）
+// 无原图缩略图的一次性点击提示：挂在容器 data-tip 上，2s 自动清除
 const tipTimers = new WeakMap();
 function showThumbTip(el, text) {
   el.dataset.tip = text;
@@ -234,11 +228,7 @@ function showThumbTip(el, text) {
   }, 2000));
 }
 
-// 图片版查看器（方案 D）：复用 lightbox 遮罩与容器放 <img>（openLightbox 是 SVG 专用，
-// clone/fit 按 viewBox 计算，不适用位图）。尺寸由 CSS 自适应；点击图片/空白即关闭
-// （stage click 冒泡语义与 SVG 查看一致），Esc 关闭共用既有监听。
-// 打开前必须重置 transform：lightbox 单例复用，上次 SVG 会话的 scale/tx/ty 残留会把
-// 位图顶出居中位（stage 的 flex 居中作用在 holder 盒子上，transform 残留覆盖它）。
+// 位图查看器：复用 lightbox 单例容器。打开前必须重置 transform，防止上次 SVG 缩放/平移残留把位图顶出居中位。
 export function openImageLightbox(dataUrl) {
   const st = ensureLightbox();
   st.scale = 1; st.tx = 0; st.ty = 0;
@@ -316,11 +306,7 @@ export function createChipEl(q, readonly = false) {
 }
 
 // ---------- 输入框序列化与草稿 ----------
-// 内联图片引用节点（F5）：粘贴/截图的图片在正文原位置显示为块状 chip（ChatGPT
-// 提问框同款交互）。contenteditable=false 整块编辑；data-image-id 关联
-// composerAssets 的系统 ID（非下标），serialize 时产出 [[absorb-image:id]] 标记
-// 与后端 G2 有序协议对接。悬浮工具条含"打开链接"（仅远程图有 sourceUrl，F5b）。
-// 仅当资产在内存中时可还原，草稿恢复走纯文本降级（F7）
+// 构造内联图片引用节点（contenteditable=false，序列化为 [[absorb-image:id]]）
 export function createImageRefEl(id, alt, sourceUrl) {
   const ref = document.createElement('span');
   ref.className = 'composer-image-ref';
@@ -375,10 +361,7 @@ export function syncDraft() {
   saveDraftSoon(JSON.stringify(serializeComposer()));
 }
 
-// 草稿回填：[[n]] → 按 refs[n-1] 的 qid 从当前会话 quotes 还原 chip（查不到的占位符丢弃），
-// [[absorb-image:id]] → 图片资产为内存态、重开面板必然缺失，转为"图片需重新粘贴"
-// 文字提示，不把裸标记留在框里交 LLM（F7，C3 同口径）。其余为文字节点。
-// 在 renderComposerChips 之后调用（重放关面板前的完整输入状态）
+// 草稿回填：[[n]] 还原划词 chip；[[absorb-image:id]] 因原图仅存内存，降级为提示文本防裸标记进 LLM
 export function restoreDraft(raw) {
   const el = els.questionInput;
   const quotes = currentSession()?.quotes || [];
@@ -497,8 +480,7 @@ export function renderMessages() {
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
     const node = buildMsgNode(m.role, m.content, false, m.context, m.reasoning, m.stopped, m.images);
-    // M2:历史重建时为"完整回答"(有 requestId 且未被停止)挂知识保存入口,
-    // 上下文取其前一条 user 消息(与流式路径的 userMsg 捕获语义一致)
+    // 历史重建时为已完成回答（有 requestId 且未停止）挂知识保存入口
     if (m.role === 'assistant' && m.requestId && !m.stopped && i > 0 && list[i - 1].role === 'user' && caps().knowledge) {
       const extras = getAppExtras();
       if (typeof extras.attachKnowledgeToAssistant === 'function') {
@@ -524,13 +506,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
   // 用户消息是纯文本：不走 markdown（避免 #、*、` 被误解释为格式，也无 p 默认边距虚高），
   // textContent 赋值天然转义 < >，换行由 .msg.user .bubble 的 pre-wrap 保留
   if (role === 'user') {
-    // 历史缩略图（方案 D 收敛定案）：thumb 为持久化的视觉索引（知道发过什么图）；
-    // full 为内存态原图（当轮/面板存续期），点击放大。原图不持久化（各载体均被评审
-    // 否决：持久化存储爆配额 / IndexedDB 占浏览器配额且清浏览器静默丢失 / 后端
-    // 表与方案 A 防 SQLite 膨胀的立项矛盾）——重开面板后无 full，点击诚实提示重新
-    // 截图核对，不展示糊图。旧消息/生成失败（无 thumb）兜底为 image-tag 图标。
-    // F7：正文含 [[absorb-image:id]] 标记的新消息，缩略图在标记原位行内还原，
-    // 不再渲染缩略行（两处重复展示）
+    // 原图 full 仅存内存供当轮放大，重开面板后仅保留 192px 缩略；正文含内联标记时在原位还原，不重复渲染缩略行
     const thumbs = (images || []).filter((im) => im && im.thumb);
     const hasImageMarkers = /\[\[absorb-image:[^\]]+\]\]/.test(String(content));
     if (thumbs.length && !hasImageMarkers) {
@@ -543,8 +519,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
         img.alt = '';
         if (im.full) {
           img.addEventListener('click', () => openImageLightbox(im.full));
-          // 图工具栏锚点：img 是替换元素装不下子节点，包一层相对定位容器；
-          // 无内存原图（no-full）不挂——导出的是原图，没有原图就没有工具栏
+          // img 为替换元素无法容纳子节点，外包容器作为图工具栏锚点
           const holder = document.createElement('span');
           holder.className = 'fig-wrap';
           holder.appendChild(img);
@@ -558,8 +533,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
         } else {
           img.classList.add('no-full');
           img.title = t('lightbox.originalNotKept');
-          // 提示挂容器而非 img：img 是替换元素，::after 伪元素不渲染（B1 挂 button 可用，
-          // 挂 img 无效——实测点击无反应的原因）；容器级气泡弹在缩略行正上方，语义不变
+          // 提示挂容器而非 img：替换元素不渲染 ::after 伪元素
           img.addEventListener('click', () => showThumbTip(row, t('lightbox.originalNotKept')));
           row.appendChild(img);
         }
@@ -572,9 +546,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
       imgTag.innerHTML = ICON_IMAGE;
       bubble.appendChild(imgTag);
     }
-    // 与提问框一致的展示：正文按 [[n]] / [[absorb-image:id]] 占位符拆分，标签在原位
-    // 行内还原为只读 chip、图片还原为行内缩略（F7；快照查不到的 marker 兜底文字，
-    // 不把裸标记留在气泡里——与后端历史还原 C3 同口径）
+    // 将正文中的 [[n]] 与 [[absorb-image:id]] 占位符在原位还原为只读 chip / 行内缩略
     const quotes = (context && Array.isArray(context.quotes)) ? context.quotes : [];
     const imgByid = new Map((images || []).map((im) => [String(im.id), im]));
     const re = /(\[\[(\d+)\]\])|(\[\[absorb-image:([^\]]+)\]\])/g;
@@ -604,7 +576,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
           }
           bubble.appendChild(img);
         } else {
-          // 快照查不到对应图片（旧消息/异常）：C3 口径，文字提及不留裸标记
+          // 快照缺失时降级为纯文本占位，避免裸标记留存
           bubble.appendChild(document.createTextNode('[图片]'));
         }
       }

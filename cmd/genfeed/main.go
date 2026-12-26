@@ -16,12 +16,7 @@ import (
 	"absorb-agent/internal/upgrade"
 )
 
-// genfeed 由构建出的安装包生成 releases/latest.json：sha256/size 对安装包实算，
-// 下载 url 按 Releases 命名约定（/v<版本>/<文件名>）拼出，channel/minimum_version/
-// notes_url 沿用现有 feed 的取值。支持 -exe 重复传入多架构安装包（如 x64/arm64），
-// 产物合并写入同一 artifacts 数组，供客户端按架构选包。make installer 出包后可本地
-// 调用；CI 发布流水线（.github/workflows/release.yml）在 ISCC 出包后自动调用并随
-// Release 提交回 master。
+// genfeed 由安装包生成 releases/latest.json，支持通过多个 -exe 合并多架构产物。
 const defaultNotesURL = "https://github.com/leijiadada/absorb/releases"
 
 // exeList 可重复的 -exe 参数。
@@ -134,7 +129,7 @@ func run() int {
 	}
 	data = append(data, '\n')
 
-	// 终检：按客户端同款逻辑反解并选包，确保生成的 feed 客户端一定可用
+	// 终检：反解并选包，确保生成的 feed 可被客户端解析。
 	var check upgrade.Release
 	if err := json.Unmarshal(data, &check); err != nil {
 		return fail(fmt.Errorf("feed 自检失败: %w", err))

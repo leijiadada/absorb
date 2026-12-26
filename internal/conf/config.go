@@ -40,13 +40,12 @@ type Config struct {
 	Telemetry  TelemetryConfig  `yaml:"telemetry"`
 }
 
-// EmbeddingConfig 语义向量检索配置（M3 混合检索）。api_key 为空 = 整体禁用，
-// 检索链路自动降级为纯词法（FTS5+BM25）。云 OpenAI 兼容 /v1/embeddings API
-// （Qwen3-Embedding-4B 等；bge 时代 local llama-server 子进程模式已移除）。
+// EmbeddingConfig 语义向量检索配置（OpenAI 兼容 /v1/embeddings API）。
+// api_key 为空时禁用语义检索，自动降级为纯词法检索（FTS5+BM25）。
 type EmbeddingConfig struct {
 	APIKey    string `yaml:"api_key"`    // 云密钥
 	BaseURL   string `yaml:"base_url"`   // 云地址，空 = https://api.siliconflow.cn/v1
-	Model     string `yaml:"model"`      // 空 = BAAI/bge-m3
+	Model     string `yaml:"model"`      // 空 = Qwen/Qwen3-Embedding-4B
 	BatchSize int    `yaml:"batch_size"` // 索引期单批文本数，0 = 默认 32
 
 	// 精排（Reranker）：对 RRF 融合候选 top-N 按查询-文档相关度重排后再进
@@ -54,11 +53,9 @@ type EmbeddingConfig struct {
 	// base_url 复用上方 api_key / base_url（硅基流动同款 /v1/rerank 风格）。
 	// 空 = 禁用精排（纯融合序），延迟 <1s。
 	RerankModel string `yaml:"rerank_model"` // 云 rerank 模型名，空 = 不用精排
-	RerankTopN  int    `yaml:"rerank_top_n"` // 精排候选数，0 = 默认 16（F4b 验证口径）
+	RerankTopN  int    `yaml:"rerank_top_n"` // 精排候选数，0 = 默认 16
 
-	// 精排池词法种子数（F11，design/5.md 2026-11-20 转正）：BM25 榜头并入精排池，
-	// 救「词法可见、embedding 盲」条目。0/未配置 = 默认 25（A 档，两书两轮转正
-	// 口径），50 = B 档（增益更大、池/延迟更大）。
+	// 精排池词法种子数：将 BM25 榜头并入精排池，补足词法命中但向量排序靠后的候选。0 = 默认 25。
 	RerankLexSeed int `yaml:"rerank_lex_seed"`
 }
 
@@ -121,7 +118,7 @@ func (c SummaryConfig) Bool() bool { return c.Disabled != nil && *c.Disabled }
 type MemoryConfig struct {
 	Enabled      bool          `yaml:"enabled"`       // 总开关
 	DBPath       string        `yaml:"db_path"`       // 记忆库 SQLite 文件路径（独立于会话库）
-	PreloadLimit int           `yaml:"preload_limit"` // 已废弃：框架预加载由 related_memories 尾部注入替代，恒为 0（字段保留兼容旧 yaml）
+	PreloadLimit int           `yaml:"preload_limit"` // 已废弃，保留字段兼容旧 yaml
 	AsyncNum     int           `yaml:"async_num"`     // auto 提取并发 worker 数，0=默认 1
 	QueueSize    int           `yaml:"queue_size"`    // 提取任务队列长度（满则降级同步），0=默认 10
 	Profile      ProfileConfig `yaml:"profile"`       // L3 用户画像蒸馏（文件式，L1 之上周期蒸馏）
@@ -236,7 +233,7 @@ func LoadConfig(path string) Config {
 	if cfg.Memory.DBPath == "" {
 		cfg.Memory.DBPath = "./data/memory.db"
 	}
-	// PreloadLimit 不再给默认值：框架预加载已由自研 related_memories 尾部注入替代（恒关闭）
+	// PreloadLimit 保持零值（已废弃）
 	if cfg.Memory.AsyncNum == 0 {
 		cfg.Memory.AsyncNum = 1
 	}

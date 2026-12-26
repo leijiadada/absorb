@@ -46,14 +46,14 @@ const (
 	agentName = "reading-assistant"
 )
 
-// NewRunner 构建一个带 LLMAgent 的 Runner：模型经 m 动态选择（由装配方创建的
-// DynamicModel 注入，问答、摘要、画像蒸馏与知识草稿共用同一实例，跟随"默认模型"
-// 切换即时生效）。会话存 SQLite（重启后历史不丢）。sessionSvc 由 main 启动时
-// 创建并注入（同一实例也给 handler 做参考材料重申、给 DynamicModel 读默认模型）。
-// gate 为记忆运行时开关（与画像注入/蒸馏共用），设置页热切换只翻转它。
-func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptStrategy, sessionSvc *store.SessionService, gate *MemoryGate) (runner.Runner, error) {
+// NewRunner 构建带 LLMAgent 的 Runner，并显式返回常驻的 memory.Reader（初始化失败时为 nil），
+// 供调用方注入 PrepareInvocation，避免通过隐式接口断言挂接依赖。
+func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *PromptBuilder, sessionSvc *store.SessionService, gate *MemoryGate) (runner.Runner, memory.Reader, error) {
 	if gate == nil {
 		gate = NewMemoryGate(cfg.Memory.Enabled) // 防御：未注入门控时按配置静态装配
+	}
+	if pb == nil {
+		pb = NewPromptBuilder("")
 	}
 	genConfig := model.GenerationConfig{Stream: true} // 温度/输出上限/思考由 per-model 配置在请求层注入
 
@@ -61,24 +61,19 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 	// root 为空/目录不存在时返回空 options，技能不启用。
 	skillsOpts, warns, err := conf.NewSkillsOptions(cfg.Skills.Root)
 	if err != nil {
-		return nil, fmt.Errorf("配置技能失败: %w", err)
+		return nil, nil, fmt.Errorf("配置技能失败: %w", err)
 	}
 	for _, w := range warns {
 		log.Warnf("[Absorb] %s", w)
 	}
 
-	// 长期记忆：服务常驻装配（enabled 由门控控制，热切换），初始化失败仅告警降级
-	// （与 skills 装配同策略）。
-	memSvc, memWarn := newMemoryService(cfg, m, gate)
+	// 后台任务（记忆提取、会话摘要、画像蒸馏）使用独立的后台模型视图，不继承主问答的深度思考配置。
+	bgModel := backgroundModelFor(m)
+
+	// 长期记忆：服务常驻装配（enabled 由门控控制，热切换），初始化失败仅告警降级。
+	memSvc, memWarn := newMemoryService(cfg, bgModel, gate)
 	if memWarn != "" {
 		log.Warnf("[Absorb] %s", memWarn)
-	}
-	if memSvc != nil {
-		// 相关记忆改由提示词侧尾部注入（<related_memories>，当前轮 user 消息 = 前缀缓存
-		// 安全区），替代框架 WithPreloadMemory 的 system 段预注入；检索经门控包装自动生效。
-		if sp, ok := ps.(interface{ setMemoryReader(memory.Reader) }); ok {
-			sp.setMemoryReader(memSvc)
-		}
 	}
 
 	// fetch_page：代理地址、超时、内容上限均经 fn 每次请求实时读取（设置保存即时生效）
@@ -86,13 +81,13 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 	fetchMaxBytesFn := func() int64 { return int64(cfg.Fetch.MaxContentMB) * 1024 * 1024 }
 	fetchTool, ferr := fetch.NewFetchPageTool(proxyFn, fetchTimeoutFn, fetchMaxBytesFn)
 	if ferr != nil {
-		return nil, fmt.Errorf("构建 fetch_page 工具失败: %w", ferr)
+		return nil, nil, fmt.Errorf("构建 fetch_page 工具失败: %w", ferr)
 	}
 
 	// 跨文章长会话摘要压缩：摘要器跟随默认模型（DynamicModel），阈值判定在 store 层
 	// worker（scope 感知）；summary.disabled=true 关闭。
 	if !cfg.Summary.Bool() {
-		sessionSvc.SetSummarizer(newSessionSummarizer(m), store.SummaryRunnerOptions{
+		sessionSvc.SetSummarizer(newSessionSummarizer(bgModel), store.SummaryRunnerOptions{
 			EventThreshold:     cfg.Summary.EventThreshold,
 			TokenThreshold:     cfg.Summary.TokenThreshold,
 			QueueSize:          cfg.Summary.QueueSize,
@@ -105,7 +100,7 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 	opts := []llmagent.Option{
 		llmagent.WithModel(m),
 		llmagent.WithDescription("帮助用户理解选中句子/段落的阅读助手"),
-		llmagent.WithInstruction(ps.SystemInstruction()),
+		llmagent.WithInstruction(pb.SystemInstruction()),
 		llmagent.WithGenerationConfig(genConfig),
 		// 摘要消费开关：SDK 默认 false，不打开则 ContentRequestProcessor 既不注入
 		// scope 摘要、也不应用摘要 cutoff，摘要只有生产没有消费。无摘要时该开关为
@@ -120,11 +115,11 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 		// 只重建历史部分，system 段从此逐字节稳定。
 		llmagent.WithSessionSummaryInjectionMode(llmagent.SessionSummaryInjectionUser),
 		llmagent.WithTools([]tool.Tool{
-			readpage.NewReadPageTool(),        // 网页章节读取：目录 + 按节读全文（确定性定位，替代关键词猜词）
-			searchdoc.NewSearchDocumentTool(), // 长文档（PDF）全文证据检索（M1：chunks+FTS5，30k 缓存之外可达）+ 读页模式
-			fetchTool,                         // 需要访问 URL 资源时直接抓取（基于 httpfetch，开主内容提取）
-			recall.NewRecallHistoryTool(),     // 摘要折叠细节按需回溯（index 目录 / fetch 原文切片）
-			askuser.NewAskUserTool(),          // 指代无法消解/Guided 开场时向用户提问（LongRunner pending，提问即终止本轮）
+			readpage.NewReadPageTool(),        // 网页章节读取：目录 + 按节读全文
+			searchdoc.NewSearchDocumentTool(), // 长文档（PDF）全文证据检索与读页
+			fetchTool,                         // 抓取指定 URL 内容
+			recall.NewRecallHistoryTool(),     // 按需回溯摘要折叠的历史细节
+			askuser.NewAskUserTool(),          // 向用户发起澄清提问（LongRunner pending，提问即终止本轮）
 		}),
 	}
 	opts = append(opts, skillsOpts...)
@@ -133,15 +128,14 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 	if memSvc != nil && cfg.Memory.Profile.Enabled {
 		// L3 用户画像蒸馏：后台 ticker 按水位把 L1 原子记忆蒸馏为 profile.md；
 		// 记忆总开关关闭时跳过（热切换由门控控制，ticker 常驻）
-		profile.StartProfileDistiller(memSvc, cfg, m, memory.UserKey{AppName: AppName, UserID: UserID}, gate.Enabled)
+		profile.StartProfileDistiller(memSvc, cfg, bgModel, memory.UserKey{AppName: AppName, UserID: UserID}, gate.Enabled)
 		log.Infof("[Absorb] profile distiller started (interval %d min, watermark %d)",
 			cfg.Memory.Profile.IntervalMinutes, cfg.Memory.Profile.MinNewEntries)
 	}
 
 	runnerOpts := []runner.Option{
 		runner.WithSessionService(sessionSvc),
-		// 中断落账（P0）：取消/超时打断流式输出时，把已流出的助手文本聚合成一条
-		// 完整事件写入 session——摘要/参考材料重申/scope 记账从此能看到被中断的轮次。
+		// 取消/超时打断流式输出时将已流出的助手文本聚合落库，避免摘要与重申丢失该轮。
 		// 工具阶段被打断产生的悬挂 tool_calls 由恢复轮 WithResume 补执行（见 resume.go）。
 		runner.WithPersistInterruptedAssistant(true),
 	}
@@ -149,5 +143,5 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, ps PromptS
 		// 注册后 runner 会在每次响应结束后自动触发记忆提取（EnqueueAutoMemoryJob）
 		runnerOpts = append(runnerOpts, runner.WithMemoryService(memSvc))
 	}
-	return runner.NewRunner(AppName, agt, runnerOpts...), nil
+	return runner.NewRunner(AppName, agt, runnerOpts...), memSvc, nil
 }

@@ -142,3 +142,22 @@ func TestStartPortBackfill(t *testing.T) {
 		t.Fatalf("StartErr 不应有错误: %v", err)
 	}
 }
+
+// TestHandlerAndCancelPreflight 验证 Handler() 暴露受保护的处理链，且移除冗余 OPTIONS
+// 注册后 /api/cancel 预检仍由 Protect 统一处理并返回 204 + 白名单 CORS 头。
+func TestHandlerAndCancelPreflight(t *testing.T) {
+	noop := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }
+	b := New(0, "v-test", "secret-token", Deps{Cancel: noop})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodOptions, "/api/cancel", nil)
+	req.Header.Set("Origin", "http://127.0.0.1:3890")
+	b.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("OPTIONS /api/cancel = %d, want 204", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://127.0.0.1:3890" {
+		t.Errorf("CORS Allow-Origin = %q, want loopback", got)
+	}
+}

@@ -10,13 +10,11 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// HTTP 扩展端会话镜像同步端点（design/ext-session-sync-design.md）：
-// 扩展原生会话对象 JSON 的全量幂等镜像落库（PUT）与恢复读取（索引/详情），
-// 桌面端 sessions.db 为权威源，扩展端 chrome.storage 为工作集缓存。
-// 路由注册经 Register 注入宿主 mux（bridge.Deps.Extra / CLI mux 共用同一实现）。
+// HTTP 扩展端会话镜像同步端点：提供扩展原生会话 JSON 的全量幂等镜像落库（PUT）与索引/详情读取。
+// 路由经 Register 挂载到宿主 mux。
 type HTTP struct {
 	st   storage.Storage
-	app  string // 会话归属维度（与问答链路同值）
+	app  string // 会话归属维度
 	user string
 }
 
@@ -160,16 +158,15 @@ func tsOrNow(v int64) time.Time {
 	return time.Unix(v, 0)
 }
 
-// setCORS 跨域响应头（GET 简单请求浏览器要求响应带头才可读）。
 func setCORS(w http.ResponseWriter) {
 }
 
-// writeErr 错误响应体与知识端点同形状（{"code":1,"message":...}）。
+// writeErr 输出标准错误响应（{"code":1,"message":...}）。
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"code": 1, "message": msg})
 }
 
-// writeInternalErr 服务端错误统一 500：细节进日志，响应给固定文案。
+// writeInternalErr 返回 500 错误响应。
 func writeInternalErr(w http.ResponseWriter, msg string, err error) {
 	writeErr(w, http.StatusInternalServerError, msg+": "+err.Error())
 }

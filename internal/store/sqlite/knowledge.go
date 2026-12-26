@@ -10,10 +10,8 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 知识持久化（M1）：knowledge_items / knowledge_sources 两表。
-// 引用完整性约定（无外键，与全库一致）：创建在单事务内写 item + sources，
-// 删除在单事务内清 sources + item；编辑路径（UpdateKnowledgeText）语句层面
-// 不触碰 sources——“改提炼不改原始引用”由此保证。
+// 知识持久化：knowledge_items 与 knowledge_sources 两表。
+// 无外键，引用完整性由单事务写/删保证；UpdateKnowledgeText 不触碰 sources。
 
 // queryRower 统一 *sql.DB / *sql.Tx 的 QueryRowContext，供读行辅助函数复用。
 type queryRower interface {
@@ -220,11 +218,8 @@ func likePattern(kw string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(kw) + "%"
 }
 
-// SearchKnowledgeWithSources 关键词候选召回（M3.1）：任一关键词命中
-// title/ai_summary/user_understanding 或来源 quote_text/source_title 的
-// active 条目（(app,user) 范围隔离）。来源以 EXISTS 参与 WHERE（命中判定
-// 覆盖来源级字段），命中条目的全部来源一并回填供服务层打分；keywords 为空
-// 直接返回空切片。检索条件来源自知识服务层（不涉及会话事件，与 recall 分离）。
+// SearchKnowledgeWithSources 按关键词 LIKE 预筛 active 知识条目（匹配条目文本或来源字段），
+// 并批量回填命中条目的全部来源；keywords 为空返回空切片。
 func (ss *sqliteStore) SearchKnowledgeWithSources(ctx context.Context, app, user string, keywords []string, limit int) ([]*storage.KnowledgeHit, error) {
 	kws := make([]string, 0, len(keywords))
 	for _, kw := range keywords {

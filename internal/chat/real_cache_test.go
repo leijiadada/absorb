@@ -48,11 +48,8 @@ func TestRealL1BudgetDegrade(t *testing.T) {
 	svc, cleanup := newCacheProbeStore(t, cfg)
 	defer cleanup()
 
-	ps, err := NewPromptStrategy("")
-	if err != nil {
-		t.Fatalf("构建提示词策略失败: %v", err)
-	}
-	runner, err := NewRunner(cfg, func() string { return "" }, probeClient(t, cfg, cfg.Model.Name, cfg.Model.APIKey), ps, svc, NewMemoryGate(false))
+	pb := NewPromptBuilder("")
+	runner, _, err := NewRunner(cfg, func() string { return "" }, probeClient(t, cfg, cfg.Model.Name, cfg.Model.APIKey), pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("构建 runner 失败: %v", err)
 	}
@@ -66,7 +63,11 @@ func TestRealL1BudgetDegrade(t *testing.T) {
 	})
 	defer tokentracker.SetSink(nil)
 
-	ts := httptest.NewServer(AskHandler(runner, ps, svc, AppName, "absorb-user", NewRunRegistry(), func() conf.WorkingSetConfig { return cfg.WorkingSet }, nil))
+	ts := httptest.NewServer(AskHandler(runner, AppName, "absorb-user", NewRunRegistry(), InvocationDeps{
+		SessionSvc: svc,
+		Prompt:     pb,
+		WSFn:       func() conf.WorkingSetConfig { return cfg.WorkingSet },
+	}))
 	defer ts.Close()
 	client := &http.Client{Timeout: 5 * time.Minute}
 
@@ -111,11 +112,8 @@ func TestRealCacheHitRate(t *testing.T) {
 	svc, cleanup := newCacheProbeStore(t, cfg)
 	defer cleanup()
 
-	ps, err := NewPromptStrategy("")
-	if err != nil {
-		t.Fatalf("构建提示词策略失败: %v", err)
-	}
-	runner, err := NewRunner(cfg, func() string { return "" }, probeClient(t, cfg, cfg.Model.Name, cfg.Model.APIKey), ps, svc, NewMemoryGate(false))
+	pb := NewPromptBuilder("")
+	runner, _, err := NewRunner(cfg, func() string { return "" }, probeClient(t, cfg, cfg.Model.Name, cfg.Model.APIKey), pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("构建 runner 失败: %v", err)
 	}
@@ -130,7 +128,11 @@ func TestRealCacheHitRate(t *testing.T) {
 	})
 	defer tokentracker.SetSink(nil)
 
-	ts := httptest.NewServer(AskHandler(runner, ps, svc, AppName, "absorb-user", NewRunRegistry(), func() conf.WorkingSetConfig { return cfg.WorkingSet }, nil))
+	ts := httptest.NewServer(AskHandler(runner, AppName, "absorb-user", NewRunRegistry(), InvocationDeps{
+		SessionSvc: svc,
+		Prompt:     pb,
+		WSFn:       func() conf.WorkingSetConfig { return cfg.WorkingSet },
+	}))
 	defer ts.Close()
 	client := &http.Client{Timeout: 5 * time.Minute}
 

@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -42,8 +44,7 @@ func effectiveBaseURL(mc *store.ModelConfig) string {
 }
 
 // buildOpenAIModel 按模型配置构建 openai 兼容客户端。
-// proxyFn 每次请求实时返回全局代理地址（空=跟随系统代理），与 fetch 共用同一解析逻辑，
-// 保证配置保存后模型 API 调用也即时走代理，无需重启。
+// proxyFn 每次请求实时返回全局代理地址（空表示跟随系统代理），支持配置热切换。
 func buildOpenAIModel(mc *store.ModelConfig, proxyFn func() string) model.Model {
 	opts := []openai.Option{
 		openai.WithBaseURL(effectiveBaseURL(mc)),
@@ -51,9 +52,8 @@ func buildOpenAIModel(mc *store.ModelConfig, proxyFn func() string) model.Model 
 		// 按模型视觉能力决定是否强制字符串 content：ImageSupport=false 时剥离图片 part。
 		// GLM 默认被标为支持图片（元数据未修正），此处放行，由端点返回 1210 报错。
 		openai.WithTextOnlyMessageContent(!mc.ImageSupport),
-		// 模型窗口最终防线：请求超窗口预算时自动裁剪（保留 system 与最后一轮，中段轮次优先删）。
-		// 未知模型名按框架默认 128K 窗口推算预算，正常请求不受影响；估算口径对齐中文
-		// （CJK 约 1.6 rune/token），与 L1 层启发式一致。L1 业务预算超限由工作集层自行降级。
+		// 模型窗口最终防线：请求超窗口预算时自动裁剪（保留 system 与最后一轮，中段轮次优先删），
+		// 按中文约 1.6 rune/token 估算。
 		openai.WithEnableTokenTailoring(true),
 		openai.WithTailoringStrategy(model.NewMiddleOutStrategy(
 			model.NewSimpleTokenCounter(model.WithApproxRunesPerToken(1.6)),
@@ -111,6 +111,16 @@ func (d *DynamicModel) GenerateContent(ctx context.Context, req *model.Request) 
 	return m.GenerateContent(ctx, req)
 }
 
+// maxCachedModels DynamicModel 缓存上限，避免频繁编辑模型配置导致 map 无限增长。
+const maxCachedModels = 16
+
+// modelCacheKey 计算模型客户端缓存键（sha256 哈希，不在内存中保存明文 APIKey）。
+func modelCacheKey(mc *store.ModelConfig) string {
+	raw := mc.ModelID + "\x00" + mc.APIKey + "\x00" + providerVariant(mc.Provider, mc.ModelID) + "\x00" + effectiveBaseURL(mc) + "\x00" + strconv.FormatBool(mc.ImageSupport)
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
 // Current 解析当前默认模型：返回底层模型客户端（未经聊天参数包装，草稿等
 // 特殊链路据此绕开 applyModelGenConfig）与其配置。
 func (d *DynamicModel) Current(ctx context.Context) (model.Model, *store.ModelConfig, error) {
@@ -121,15 +131,70 @@ func (d *DynamicModel) Current(ctx context.Context) (model.Model, *store.ModelCo
 	if mc == nil {
 		return nil, nil, errNoModel
 	}
-	key := mc.ModelID + "|" + mc.APIKey + "|" + providerVariant(mc.Provider, mc.ModelID) + "|" + effectiveBaseURL(mc) + "|" + strconv.FormatBool(mc.ImageSupport)
+	key := modelCacheKey(mc)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if m, ok := d.cache[key]; ok {
 		return m, mc, nil
 	}
+	if len(d.cache) >= maxCachedModels {
+		clear(d.cache)
+	}
 	m := buildOpenAIModel(mc, d.proxyFn)
 	d.cache[key] = m
 	return m, mc, nil
+}
+
+// Background 返回后台任务专用的模型视图（用于会话摘要、记忆提取、画像蒸馏）：
+// 跟随当前默认模型与代理配置，但显式关闭深度思考且不覆写调用方自身的温度/输出上限，
+// 避免主问答开启思考模式后拖慢后台队列并浪费推理 Token。
+func (d *DynamicModel) Background() model.Model {
+	return &backgroundModel{base: d}
+}
+
+type backgroundModel struct {
+	base *DynamicModel
+}
+
+func (b *backgroundModel) Info() model.Info {
+	return b.base.Info()
+}
+
+func (b *backgroundModel) Current(ctx context.Context) (model.Model, *store.ModelConfig, error) {
+	return b.base.Current(ctx)
+}
+
+func (b *backgroundModel) GenerateContent(ctx context.Context, req *model.Request) (<-chan *model.Response, error) {
+	m, mc, err := b.base.Current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	applyBackgroundGenConfig(req, mc)
+	return m.GenerateContent(ctx, req)
+}
+
+// backgroundModelFor 若 m 为 *DynamicModel 则返回其后台视图，否则原样返回（便于单测注入假模型）。
+func backgroundModelFor(m model.Model) model.Model {
+	if dm, ok := m.(*DynamicModel); ok && dm != nil {
+		return dm.Background()
+	}
+	return m
+}
+
+// applyBackgroundGenConfig 后台任务生成参数约束：不继承主问答的温度/MaxTokens/开启思考配置；
+// 默认置 ThinkingEnabled=nil（避免向不支持关闭思考的 OpenAI 官方或 GLM 新模型发禁用字段导致 400），
+// 仅当用户在模型配置显式选定 Thinking=2（已确认支持关闭）时才下发 false。
+func applyBackgroundGenConfig(req *model.Request, mc *store.ModelConfig) {
+	if req == nil {
+		return
+	}
+	if mc != nil && mc.Thinking == 2 {
+		off := false
+		req.ThinkingEnabled = &off
+	} else {
+		req.ThinkingEnabled = nil
+	}
+	req.ThinkingTokens = nil
 }
 
 // applyModelGenConfig 把 per-model 生成参数覆盖到请求上；
@@ -164,8 +229,7 @@ type TestResult struct {
 	Error     string `json:"error"`
 }
 
-// TestModelConn 用表单当前值发一次真实请求（max_tokens=1、思考关闭、非流式），
-// 返回耗时或人话错误。proxyFn 复用全局代理解析（同问答链路）。
+// TestModelConn 用表单当前值发一次真实请求（max_tokens=1、思考关闭、非流式），返回耗时或错误。
 func TestModelConn(mc *store.ModelConfig, proxyFn func() string) TestResult {
 	m := buildOpenAIModel(mc, proxyFn)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

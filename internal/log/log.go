@@ -1,7 +1,7 @@
 // Package log 是应用统一的日志门面。
 //
 // 业务代码只依赖本包，底层由 trpc-agent-go 的 log 门面承载；
-// 经 InitLogging 接管后写入轮转日志文件，不再输出到终端。
+// 经 InitLogging 接管后写入轮转日志文件。
 package log
 
 import (

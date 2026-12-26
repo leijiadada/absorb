@@ -1,9 +1,5 @@
-// search_document 工具（M1）：PDF/长文档全文证据检索。
-// 与 expand_context 分工（doc2 §五）：expand_context 在页面缓存（HTML 网页）
-// 上做子串窗口检索；search_document 在 document_chunks + FTS5 上做 BM25 全文
-// 检索——30k 缓存截断之外的长文档证据由此可达。
-// 当前文档范围由服务端经 ctx 注入（PrepareInvocation 锚定的 documentId），
-// 不接受模型指定 document_id——范围与归属校验都在服务端。
+// Package searchdoc 提供 PDF/长文档全文证据检索与页级阅读工具。
+// 当前文档范围由服务端经 ctx 注入，不接受模型指定 document_id。
 package searchdoc
 
 import (
@@ -34,7 +30,7 @@ type Searcher interface {
 	SearchDocumentChunks(ctx context.Context, app, user, query string, documentIDs []string, limit int) ([]storage.DocumentChunkHit, error)
 }
 
-// VectorSource 语义向量加载（M3）：storage.Storage 的方法子集。
+// VectorSource 语义向量加载：storage.Storage 的方法子集。
 type VectorSource interface {
 	LoadVectorHits(ctx context.Context, app, user, model string, documentIDs []string) ([]storage.DocumentChunkHit, []storage.ChunkVectorRow, error)
 }
@@ -65,7 +61,7 @@ type ContentReader interface {
 
 // searchState 单次 /api/ask 请求内的检索上下文。
 type searchState struct {
-	pipeline         *document.Pipeline // 检索编排管线（编排已迁库，Phase 0）
+	pipeline         *document.Pipeline // 检索编排管线
 	rerankConfigured bool               // 精排是否配置（观测口径 off/fallback 区分）
 	app, user        string
 	documentIDs      []string      // 空 = 当前用户全部已索引文档
@@ -91,7 +87,7 @@ func newSearchState(searcher Searcher, embedder retrieval.Embedder, vectors Vect
 	}
 }
 
-// WithDocumentSearchState 纯词法检索状态（M2 语义保留）。
+// WithDocumentSearchState 注入纯词法检索状态。
 func WithDocumentSearchState(ctx context.Context, searcher Searcher, app, user string, documentIDs []string) context.Context {
 	return context.WithValue(ctx, searchStateKey{}, newSearchState(searcher, nil, nil, nil, app, user, documentIDs))
 }
@@ -102,8 +98,7 @@ func WithDocumentQueryState(ctx context.Context, searcher Searcher, embedder ret
 	return context.WithValue(ctx, searchStateKey{}, newSearchState(searcher, embedder, vectors, content, app, user, documentIDs))
 }
 
-// WithHybridSearchState 双路检索状态（M3）：embedder/vectors 非空时启用语义路，
-// RRF 融合；任一为空自动降级纯词法。当前文档范围仍由服务端注入。
+// WithHybridSearchState 注入双路检索状态（embedder/vectors 非空时启用语义路，否则降级纯词法）。
 // 页级阅读不可用（无 contentReader），生产链路请用 WithDocumentQueryState。
 func WithHybridSearchState(ctx context.Context, searcher Searcher, embedder retrieval.Embedder, vectors VectorSource, app, user string, documentIDs []string) context.Context {
 	return WithDocumentQueryState(ctx, searcher, embedder, vectors, nil, app, user, documentIDs)
@@ -208,8 +203,7 @@ func NewSearchDocumentTool() tool.CallableTool {
 			limit = 10
 		}
 		started := time.Now()
-		// 检索编排已迁入库管线（prep→双路→RRF→精排池，Phase 0）：词法路错误
-		// 上抛，语义路失败库内静默降级。M2 多样性裁剪留在宿主工具层。
+		// 经检索管线执行双路检索与融合；词法路错误上抛，语义路失败自动降级。
 		res, err := st.pipeline.SearchWithStats(ctx, document.Query{
 			Text:   q,
 			TopK:   limit,
@@ -234,11 +228,9 @@ func NewSearchDocumentTool() tool.CallableTool {
 				rerankState = "fallback"
 			}
 		}
-		// 库命中 → 宿主命中桥接：M2 裁剪、页号标注与渲染继续消费既有结构
+		// 库命中 → 宿主命中桥接，供后续裁剪、页号标注与渲染使用
 		fused := hitsToStorage(res.Hits)
-		// 范围感知的结果裁剪：单文档范围（当前阅读的资料）只去重 + 总量控制，
-		// per-doc 配额会把 top_k 硬性压到 3（Recall@5/10 失真）；跨文档范围才
-		// 按 M2 多样性轮转（防长文垄断、短文无曝光）。
+		// 单文档范围只做去重与总量控制（避免 per-doc 配额压低 top_k）；跨文档范围做多样性轮转。
 		var final []storage.DocumentChunkHit
 		var docsCovered int
 		if len(st.documentIDs) == 1 {
@@ -297,7 +289,7 @@ func NewSearchDocumentTool() tool.CallableTool {
 				"\"Docker 部署方式\"，不传 \"它的部署方式\"。query 与 start_page 二选一，同时出现按检索处理。"+
 				"零命中时返回信号：先换词再试一次，仍无则如实说明资料未覆盖该内容。"+
 				"不适用：解释概念本身（直接回答）；获取其他网页（用 fetch_page）；"+
-				"恢复当前网页页面内容（用 expand_context）。调用时不要输出正文说明，直接发起调用。",
+				"阅读当前网页章节内容（用 read_page）。调用时不要输出正文说明，直接发起调用。",
 		),
 		function.WithInputSchema(&tool.Schema{
 			Type:     "object",
@@ -391,8 +383,7 @@ func (st *searchState) readPages(ctx context.Context, in searchDocumentInput) (s
 	return searchDocumentOutput{Success: true, Content: b.String()}, stats
 }
 
-// hitsToStorage 库命中 → storage 命中桥接：M2 裁剪/页号标注/渲染继续消费
-// 既有宿主结构。ChunkID 形如 "docID#index"，索引号取 # 后缀。
+// hitsToStorage 将检索库命中转换为 storage 命中结构；ChunkID 形如 "docID#index"。
 func hitsToStorage(hits []document.Hit) []storage.DocumentChunkHit {
 	out := make([]storage.DocumentChunkHit, len(hits))
 	for i, h := range hits {
@@ -413,8 +404,7 @@ func hitsToStorage(hits []document.Hit) []storage.DocumentChunkHit {
 	return out
 }
 
-// renderHits 命中渲染（M2 分组版）：按资料聚合，组内列片段——跨文档回答时
-// 模型更容易分析「同一份资料内部的连续论据」与「不同资料间的观点差异」。
+// renderHits 按文档分组渲染检索命中片段，保持相关性首现顺序。
 func renderHits(hits []storage.DocumentChunkHit) string {
 	// 按文档分组，保持 bm25 首现顺序（资料编号 = 相关度排名）
 	var order []string

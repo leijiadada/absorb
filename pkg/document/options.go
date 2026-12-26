@@ -43,7 +43,7 @@ type RerankPoolConfig struct {
 	LexicalSeed int // 词法种子数
 }
 
-// 精排池默认值：F4b/F11 验证口径（融合 top16 ∪ 向量 top40 ∪ 词法 top25）。
+// 精排池默认值（融合 top16 ∪ 向量 top40 ∪ 词法 top25）。
 const (
 	defaultRerankPoolTopN = 16
 	defaultRerankPoolVec  = 40

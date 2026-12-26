@@ -40,23 +40,22 @@ type App struct {
 	memGate   *chat.MemoryGate // 记忆运行时开关：SaveSettings 翻转即热切换
 	saveMu    sync.Mutex       // SaveSettings 读-改-写串行化
 	r         runner.Runner
-	ps        chat.PromptStrategy
 	sess      *store.SessionService
 	reg       *chat.RunRegistry
 	bridge    *bridge.Bridge
-	wpsAddon  *wpsaddon.Server // 方案 B：桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
+	wpsAddon  *wpsaddon.Server // 桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
 	upg       *upgrade.Service // 升级服务（配置关闭时为 nil；由 wiring 层装配）
 	startedAt time.Time
 	quitting  atomic.Bool // 托盘「退出」置位：OnBeforeClose 据此放行真实退出（否则转隐藏到托盘）
 }
 
 // NewApp 组装桌面端绑定层。upg 为升级服务（nil = 升级功能关闭）。
-func NewApp(cfgH *conf.Handle, cfgPath, dataRoot string, r runner.Runner, ps chat.PromptStrategy,
+func NewApp(cfgH *conf.Handle, cfgPath, dataRoot string, r runner.Runner,
 	sess *store.SessionService, reg *chat.RunRegistry, br *bridge.Bridge, memGate *chat.MemoryGate,
 	upg *upgrade.Service) *App {
 	return &App{
 		cfgH: cfgH, cfgPath: cfgPath, dataRoot: dataRoot, memGate: memGate,
-		r: r, ps: ps, sess: sess, reg: reg, bridge: br, upg: upg,
+		r: r, sess: sess, reg: reg, bridge: br, upg: upg,
 		startedAt: time.Now(),
 	}
 }
@@ -159,9 +158,8 @@ func displayModelName(mc *store.ModelConfig) string {
 	return mc.ModelID
 }
 
-// GetTokenStats token 用量统计（状态页"Token 用量"卡片，telemetry 第二批）：
-// 今日/全期合计/按入口（chat/draft/summary）分布/今日缓存命中率。
-// 统计是旁路信息：查询失败记日志并返回空结构（前端按零值展示），不阻塞页面。
+// GetTokenStats 返回 token 用量统计（今日/全期合计/按入口分布/今日缓存命中率）。
+// 查询失败记日志并返回空结构，不阻塞页面。
 func (a *App) GetTokenStats() storage.TokenUsageStatsResult {
 	res, err := a.sess.TokenUsageStats(a.opCtx())
 	if err != nil {
@@ -325,8 +323,8 @@ type ModelConfigView struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
-// ModelConfigInput 添加/编辑/测试共用的表单输入。编辑时 Key 留空=保留原值。
-// 温度不在表单暴露（UI 对齐 Trae 精简），编辑时保留库中存量值。
+// ModelConfigInput 添加/编辑/测试共用的表单输入。编辑时 Key 留空=保留原值，
+// 温度不在表单暴露，编辑时保留库中存量值。
 type ModelConfigInput struct {
 	ID           string `json:"id"`
 	Provider     string `json:"provider"`

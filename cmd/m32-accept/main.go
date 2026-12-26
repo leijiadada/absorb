@@ -1,13 +1,5 @@
-// m32-accept M3.2 真实场景验收 CLI：以真实知识库快照 + 真实模型跑生成前召回链路。
-//
-// 用法（仓库根执行）：
-//
-//	go run ./cmd/m32-accept -list            # 列出知识库快照条目
-//	go run ./cmd/m32-accept -seed            # 向快照副本注入验收语料（不动日常数据）
-//	go run ./cmd/m32-accept -ask "问题"      # 单问：打印召回明细 + 最终回答
-//
-// 数据安全：会话库与记忆库先复制到临时目录再打开，验收产生的会话/事件全部落在副本，
-// 不触碰 data/ 下的日常数据。模型配置从副本库读取，缺省时回退 config.yaml 的 model 段。
+// m32-accept 知识库生成前召回链路验收 CLI。
+// 会话库与记忆库均先复制到临时目录再打开，避免污染 data/ 下的日常数据。
 package main
 
 import (
@@ -202,14 +194,10 @@ func seedAcceptCorpus(ctx context.Context, st storage.Storage) {
 
 // runAsk 走完整生产链路（PrepareInvocation 含生成前召回 + 真实模型），打印召回明细与回答。
 func runAsk(ctx context.Context, sessSvc *store.SessionService, ks *knowledge.Service, cfg conf.Config, question string) error {
-	ps, err := chat.NewPromptStrategy(cfg.Model.Variant,
-		chat.WithProfilePath(filepath.Join("data", "profile.md")),
-		chat.WithProfileGate(chat.NewMemoryGate(false)))
-	if err != nil {
-		return err
-	}
+	gate := chat.NewMemoryGate(false)
+	prompt := chat.NewPromptBuilder(cfg.Model.Variant)
 	dm := chat.NewDynamicModel(sessSvc, func() string { return cfg.Proxy.URL })
-	r, err := chat.NewRunner(cfg, func() string { return cfg.Proxy.URL }, dm, ps, sessSvc, chat.NewMemoryGate(false))
+	r, _, err := chat.NewRunner(cfg, func() string { return cfg.Proxy.URL }, dm, prompt, sessSvc, gate)
 	if err != nil {
 		return err
 	}
@@ -218,15 +206,16 @@ func runAsk(ctx context.Context, sessSvc *store.SessionService, ks *knowledge.Se
 	prep, err := chat.PrepareInvocation(ctx, chat.AppName, chat.UserID, chat.InvocationInput{
 		Question: question,
 	}, chat.InvocationDeps{
-		SessionSvc: sessSvc,
-		PS:         ps,
-		Knowledge:  ks,
+		SessionSvc:  sessSvc,
+		Prompt:      prompt,
+		Knowledge:   ks,
+		ProfilePath: filepath.Join("data", "profile.md"),
+		MemoryGate:  gate,
 	})
 	if err != nil {
 		return err
 	}
 
-	// 召回明细：Prompt 实际收到什么，UI 将展示什么（同源）
 	res := prep.KnowledgeResult
 	fmt.Printf("=== 召回明细 kind=%s keywords=%v candidates=%d\n", res.Kind, res.Keywords, len(res.Candidates))
 	for i, c := range res.Candidates {

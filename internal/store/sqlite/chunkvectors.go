@@ -12,8 +12,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 文档 chunk 向量（M3 语义召回）：float32 BLOB 编解码 + 文档级原子替换 +
-// 查询期全量加载（内存暴力余弦，万级 chunk 足够，无需向量索引）。
+// 文档 chunk 向量：float32 BLOB 编解码、文档级原子替换与查询期全量加载。
 
 // ReplaceDocumentVectors 单事务整体替换文档向量：删旧行 → 按 chunk_id 插新行。
 // 与 ReplaceDocumentIndex 对称——chunks 重建后 chunk_id 全换，旧向量成为孤儿，

@@ -1,32 +1,18 @@
-// Absorb 阅读助手 - 文档工具栏（PDF 解读 PR4，原 PR3 文档卡改造）
-// 职责：识别当前活动标签页的文档类型 → 渲染输入框上方的单行工具栏（文件名 +
-// 状态 badge + 字数 + 展开箭头 + 关闭），⌄ 展开按状态分发详情面板（文档信息/
-// 建议问题/读取进度/错误重试），调 /api/page/prepare 提取正文并透传 documentId。
-// 状态模型：idle（无记录）/ reading（内存态，面板关闭即中断）/ ready / error
-// （终态持久化在 DOCCARDS_KEY，卡片按 url 索引，documentId 记服务端
-// documents.id UUID；旧记录无 documentId 时提问链路回退传 URL，服务端兼容）。
-// UI 态：_expanded（展开面板）、_dismissed（× 仅隐藏当前展示，不删提取记录，
-// 切换标签页/重新导航后恢复）。
-// 多文档类型扩展：DOC_TYPES 注册表（URL 识别 + 图标 + 建议问题），新类型加一项
-// 即可，渲染逻辑不感知具体格式。
+// Absorb 阅读助手 - 文档工具栏
+// 职责：识别活动标签页的文档类型并渲染输入框上方工具栏，调用 /api/page/prepare 提取正文并透传 documentId。
+// 状态：idle / reading（内存态）/ ready / error（终态持久化于 DOCCARDS_KEY）。
 import { DOCCARDS_KEY } from './config.js';
 import { prepareDocument } from './extension-api.js';
 import { t } from './i18n.js';
 
-// ---------- 文档类型注册表 ----------
-// ext 按 URL 路径后缀识别（查询串/锚点前）。浏览器内置查看器的 tab.url 保留
-// 原始 https/file 地址，content script 注入不可行（查看器非普通 DOM 文档），因此
-// 识别只看 URL 后缀——服务端按 content-type 兜底分类，误判无副作用。
-// file:// 本地 PDF：协议显式在列（本地路径无 http(s) 形态），prepare 由服务端
-// file 分支读盘提取（本地文件白名单校验见 document/localfile.go）。
+// 文档类型注册表：浏览器内置查看器非普通 DOM 无法注入脚本，故仅按 URL 路径后缀识别，
+// 服务端按 content-type 兜底分类；file:// 协议由服务端本地文件分支读盘提取。
 export const DOC_TYPES = {
   pdf: {
     key: 'pdf',
     ext: /\.pdf$/i,
     icon: '../icons/PDF.png',
   },
-  // 未来 docx / epub / html 等类型：在此各加一项（icon + ext）即可——建议提问
-  // 由服务端章节树双通道生成（doc-suggestions-design.md），渲染不感知格式。
 };
 
 // 支持文档识别的协议：网页 http(s) + 本地 file（各类型共享，file 仅后缀命中者放行）
@@ -86,11 +72,7 @@ async function saveCards() {
   }
 }
 
-// 提问链路取 documentId（conversation.js 调用）：该 URL 已提取到正文
-// （ready/partial，服务端 Injectable 同口径）时返回服务端 documentId
-// （documents.id UUID）；旧记录（M0 前后端语义 documentId=URL）无该字段，
-// 回退传 URL——服务端问答链路按 ID 查无时会按 URL 兼容。
-// 失败态不透传——后端查无落库正文只会徒增一次查询日志。
+// 返回已提取文档的 documentId（ready/partial 态）；缺 documentId 时回退 URL，失败态不透传
 export async function readyDocumentId(url) {
   const r = _cards[url];
   if (r && r.state === 'ready' && (r.serverStatus === 'ready' || r.serverStatus === 'partial')) {
@@ -262,9 +244,7 @@ function renderPanel(type, name, state) {
     );
     panel.append(info);
 
-    // 动态建议提问（doc-suggestions-design.md）：服务端章节树双通道直出成句
-    // 问题，原样显示、点击原样发送（documentId 由 getActivePage 自动附带）。
-    // 素材不足（<2 条）不渲染该小节——裁决：无固定兜底。
+    // 服务端返回的动态建议问题；不足 2 条时不渲染
     const suggestions = Array.isArray(rec.suggestions) ? rec.suggestions : [];
     if (suggestions.length >= 2) {
       panel.append(el('div', 'db-sec', t('doccard.suggestTitle')));
@@ -405,23 +385,18 @@ async function startRead() {
     clearReadingTimers();
     _reading = null;
     await saveCards();
-    // 读取期间用户可能已切走标签页：仅当仍在同一文档上才刷新展示
+    // 读取期间用户可能已切走标签页：仅仍在同一文档时刷新并自动展开一次
     if (_current && _current.url === url) {
-      // 读取成功自动展开一次引导（见方案决策 2）；用户可手动收起，下次读取不再打扰
       if (_cards[url] && _cards[url].state === 'ready') _expanded = true;
       render();
     }
   }
 }
 
-// ---------- 本地文件访问引导卡（B4） ----------
-// 证据驱动触发：活动标签页拿不到可识别地址（tab.url 缺失，或为内置查看器的
-// chrome-extension:// 扩展页）且"允许访问文件网址"未授权 → 显示引导卡——无论
-// 根因是开关还是其他异常，扩展都拿不到真实文件地址，文档卡无从谈起；tab.url
-// 为 file:// PDF 时正常走文档卡（该形态不受开关影响，见核实测）。
-// Chrome 无 API 可程序化授予该开关，"去设置"一键直达扩展详情页，面板内轮询
-// 开关状态，授权后自动收卡并重跑识别。
-let _faTimer = null; // 授权轮询计时器（引导卡显示期间每秒探测）
+// ---------- 本地文件访问引导卡 ----------
+// tab.url 缺失或为内置查看器 chrome-extension:// 页且未授权"允许访问文件网址"时展示引导。
+// Chrome 无 API 可程序化授予该权限，引导用户进扩展详情页后每秒轮询状态自动收卡。
+let _faTimer = null;
 
 function isAllowedFileScheme() {
   return new Promise((resolve) => {

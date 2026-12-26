@@ -90,9 +90,8 @@ func (s *gatedMemoryService) EnqueueAutoMemoryJob(ctx context.Context, sess *ses
 	return s.Service.EnqueueAutoMemoryJob(ctx, sess)
 }
 
-// newMemoryService 构建长期记忆服务（常驻）：SQLite 后端（独立子模块，replace 引入）+ LLM 提取器（auto 模式），
-// 外层包门控——enabled 是运行时开关（热切换），不再决定服务是否装配。
-// 返回 (nil, warn) 表示初始化失败，调用方降级为无记忆运行。
+// newMemoryService 构建常驻长期记忆服务（SQLite 后端 + LLM 自动提取器），
+// 外层由门控控制运行时启停（支持热切换）。初始化失败返回 (nil, warn)。
 func newMemoryService(cfg conf.Config, m model.Model, gate *MemoryGate) (memory.Service, string) {
 	db, err := sql.Open("sqlite",
 		cfg.Memory.DBPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")

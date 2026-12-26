@@ -48,11 +48,9 @@ func New(port int, version, token string, deps Deps) *Bridge {
 	mux := http.NewServeMux()
 	if deps.Ask != nil {
 		mux.HandleFunc("POST /api/ask", deps.Ask)
-		mux.HandleFunc("OPTIONS /api/ask", CorsPreflight)
 	}
 	if deps.Cancel != nil {
 		mux.HandleFunc("POST /api/cancel", deps.Cancel)
-		mux.HandleFunc("OPTIONS /api/cancel", CorsPreflight)
 	}
 	if deps.Capabilities != nil {
 		mux.HandleFunc("GET /api/capabilities", deps.Capabilities)
@@ -66,8 +64,7 @@ func New(port int, version, token string, deps Deps) *Bridge {
 
 	b.srv = &http.Server{
 		Handler: Protect(mux, token, MaxBodyBytes),
-		// 慢速头/空闲连接防线（P0-01 加固）：SSE 长连接依赖流式写，
-		// ReadTimeout/WriteTimeout 保持零值不设；IdleTimeout 回收空闲连接。
+		// SSE 长连接依赖流式写，ReadTimeout/WriteTimeout 保持零值不设；仅设读头与空闲超时。
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -77,9 +74,8 @@ func New(port int, version, token string, deps Deps) *Bridge {
 // Start 同步监听后异步 serve：监听成功时 Port() 即为实际端口（port=0 时由 OS
 // 动态分配并回填），监听失败通过 errCh 上报，StartErr 读取后展示红点。
 func (b *Bridge) Start() {
-	// 只绑回环地址：桥承载问答、知识库与会话镜像等私密数据且无鉴权，监听
-	// 全网卡会暴露给局域网（CLI 形态与 obs 调试端口均绑 127.0.0.1，此处对齐）。
-	// 扩展与桌面端同机通信，回环足够。
+	// 仅监听回环地址：桥承载问答、知识库与会话镜像等本机私密数据，
+	// 扩展与桌面端同机通信无需暴露给局域网。
 	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(int(b.port.Load())))
 	if err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
@@ -105,6 +101,11 @@ func (b *Bridge) Start() {
 // Port 实际监听端口（Start 同步监听完成后可安全读取；port=0 未启动时返回 0）。
 func (b *Bridge) Port() int {
 	return int(b.port.Load())
+}
+
+// Handler 返回受 Protect 中间件包裹的完整 HTTP Handler（供宿主单测直接驱动路由，免占端口）。
+func (b *Bridge) Handler() http.Handler {
+	return b.srv.Handler
 }
 
 // Fail 模拟启动失败（测试注入）：写入错误并保持关闭语义。

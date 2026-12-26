@@ -12,9 +12,8 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 文档检索索引（M1）：document_chunks + document_chunks_fts + document_index_state。
-// chunk/FTS 是 document_contents 的派生数据，唯一写入口是 ReplaceDocumentIndex
-// （单事务整体替换，失败回滚不留新旧混杂中间态）。
+// 文档检索索引：document_chunks、document_chunks_fts 与 document_index_state。
+// ReplaceDocumentIndex 为唯一写入口，单事务整体替换，失败回滚不留中间态。
 
 // ReplaceDocumentIndex 原子替换文档索引：事务内删旧 chunks+FTS 行 → 插新 chunks
 // → 写 FTS（title 取 documents.title 参与加权）→ 覆盖 index_state。chunks 为 nil
@@ -159,8 +158,7 @@ func (ss *sqliteStore) LoadDocumentChunks(ctx context.Context, app, user, docume
 	return out, rows.Err()
 }
 
-// LoadDocumentSections 文档 chunk 的去重 section_path（按首现 chunk_index 排序，
-// 空面包屑不计）——动态建议提问（doc-suggestions）通道 B 素材。查无返回空切片。
+// LoadDocumentSections 返回文档去重后的非空 section_path（按首现 chunk_index 排序）；查无返回空切片。
 func (ss *sqliteStore) LoadDocumentSections(ctx context.Context, app, user, documentID string) ([]string, error) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
@@ -185,10 +183,8 @@ func (ss *sqliteStore) LoadDocumentSections(ctx context.Context, app, user, docu
 	return out, rows.Err()
 }
 
-// UpdateSectionPaths 原地刷新 chunk 面包屑元数据（撤销 marks 门控后存量文档用）：
-// 仅改 document_chunks / document_chunks_fts 的 section_path 两列，按 chunk_id
-// 定位。不动 chunk_id/content/search_text/offset，向量以 chunk_id 关联故完全
-// 不受影响——正文未变时无需重建 chunk、无需 re-embed。单事务，失败全回滚。
+// UpdateSectionPaths 原地刷新指定 chunk_id 的 section_path（同步更新 FTS）。
+// 不触碰 chunk_id/content/search_text，向量以 chunk_id 关联不受影响；单事务执行。
 func (ss *sqliteStore) UpdateSectionPaths(ctx context.Context, app, user, documentID string, paths map[string]string) error {
 	if len(paths) == 0 {
 		return nil

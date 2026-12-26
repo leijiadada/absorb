@@ -1,17 +1,5 @@
-// absorb-eval M0 评测入口。
-//
-// 与生产共用公共层（conf.Load → chat.NewRunner → chat.PrepareInvocation），仅数据
-// 来源不同：EvalSet json 替代扩展 HTTP payload。评估经 evalRunner 包装器把用例输入
-// 映射为 InvocationInput 后走同一组装函数，保证评估路径与生产一致。
-//
-// 用法（项目根目录）：
-//
-//	go run ./cmd/absorb-eval                          # 默认跑 understanding-basic，3 次
-//	go run ./cmd/absorb-eval -set knowledge-relevance # 单跑指定评估集
-//	make eval SET=understanding-basic RUNS=3          # Makefile 入口
-//
-// 数据布局：<data>/<appName>/<evalSetId>.evalset.json 与同名 .metrics.json（appName
-// 固定为生产 AppName，即 design/eval/absorb-reader/）。结果落盘 <out>/absorb-reader/。
+// absorb-eval 评测入口，复用生产 Runner 与 PrepareInvocation 链路执行 EvalSet 评估。
+// 数据布局：<data>/<appName>/<evalSetId>.evalset.json 与同名 .metrics.json，结果落盘 <out>/absorb-reader/。
 package main
 
 import (
@@ -50,10 +38,10 @@ import (
 // chat.PrepareInvocation 组装后再交给真实 runner。评估框架只认 runner.Runner 接口，
 // 组装逻辑（scope 继承/参考材料/页面缓存/提示词/工具状态/工作集 L1）全部复用生产实现。
 type evalRunner struct {
-	inner runner.Runner
-	sess  *store.SessionService
-	ps    chat.PromptStrategy
-	wsFn  func() conf.WorkingSetConfig
+	inner  runner.Runner
+	sess   *store.SessionService
+	prompt *chat.PromptBuilder
+	wsFn   func() conf.WorkingSetConfig
 }
 
 // Run 拦截评估框架的每次调用：userContent 即用户问题；sessionInput.State 经
@@ -74,13 +62,13 @@ func (w *evalRunner) Run(ctx context.Context, userID, sessionID string, message 
 			in.Page = &chat.PageInput{
 				URL:        u,
 				Title:      stateStr(st, "page_title"),
-				DocumentID: stateStr(st, "document_id"), // 文档场景（M1 调用率评测）：UUID 须与 -db 库内 documents.id 一致
+				DocumentID: stateStr(st, "document_id"), // UUID 须与 -db 库内 documents.id 一致
 			}
 		}
 	}
 	prep, err := chat.PrepareInvocation(ctx, chat.AppName, userID, in, chat.InvocationDeps{
 		SessionSvc: w.sess,
-		PS:         w.ps,
+		Prompt:     w.prompt,
 		WSFn:       w.wsFn,
 	})
 	if err != nil {
@@ -150,9 +138,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 语义检索装配（与生产 setupEmbedding 同款，评测仅支持云模式）：embedding
-	// api_key 配置后注入 SharedEmbedder/SharedReranker，search_document 走全链
-	// （词法 + 云语义 + 云精排）；未配置时自动退回纯词法口径。
+	// 配置了 embedding.api_key 时启用语义检索与精排，否则退回纯词法检索。
 	if emb := cfg.Embedding; strings.TrimSpace(emb.APIKey) != "" {
 		retrieval.SetSharedEmbedder(retrieval.NewOpenAICompatEmbedder(
 			emb.BaseURL, emb.APIKey, emb.Model, emb.BatchSize, func() string { return cfg.Proxy.URL }))
@@ -207,9 +193,7 @@ func main() {
 	}
 	defer sessSvc.Close()
 
-	// 与生产 startCore 同一导入链：config.yaml 的模型配置进临时库作为默认模型。
-	// -db 直连库自带 model_configs（如验收副本），已有默认模型时跳过迁移检查——
-	// 否则 config.yaml 未配模型会误伤直连模式。
+	// -db 直连库已有默认模型时跳过配置迁移，避免 config.yaml 未配模型时误中止。
 	if mc, _ := sessSvc.GetDefaultModelConfig(ctx, chat.AppName); mc == nil {
 		migrated, err := sessSvc.MigrateLegacyModelConfig(ctx, chat.AppName,
 			cfg.Model.Name, cfg.Model.APIKey, cfg.Model.BaseURL,
@@ -226,28 +210,21 @@ func main() {
 		log.Infof("[Absorb] eval default model: %s (%s)", mc.ModelID, mc.BaseURL)
 	}
 
-	// 画像注入与长期记忆关闭：M0 评测基线要求确定性（生产由门控热切换，此处静态关闭）
+	// 静态关闭画像注入与长期记忆，保证评测确定性。
 	gate := chat.NewMemoryGate(false)
-	strategy, err := chat.NewPromptStrategy(cfg.Model.Variant, chat.WithProfileGate(gate))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "创建提示词策略失败: %v\n", err)
-		os.Exit(1)
-	}
+	prompt := chat.NewPromptBuilder(cfg.Model.Variant)
 
 	proxyFn := func() string { return cfg.Proxy.URL }
 	dm := chat.NewDynamicModel(sessSvc, proxyFn)
-	r, err := chat.NewRunner(cfg, proxyFn, dm, strategy, sessSvc, gate)
+	r, _, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessSvc, gate)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "创建 runner 失败: %v\n", err)
 		os.Exit(1)
 	}
 	defer r.Close()
 
-	// 评估三件套（local 模式）：evalset/metric 读 <data>/<appName>/，结果写 <out>/<appName>/
-	// metricRegistry 承载判据扩展（rouge tokenizer 等），随 metric 解析（Resolve）生效
+	// 注册中文兼容分词器，供 metrics.json 的 finalResponse.rouge.tokenizerName 引用。
 	metricReg := metricregistry.New()
-	// 注册中文兼容分词器（内置分词器对中文产生零 token），供 metrics.json 的
-	// finalResponse.rouge.tokenizerName 引用
 	if err := metricReg.RegisterRougeTokenizer("cjk-char", cjkCharTokenizer{}); err != nil {
 		fmt.Fprintf(os.Stderr, "注册中文分词器失败: %v\n", err)
 		os.Exit(1)
@@ -257,10 +234,10 @@ func main() {
 	evalResultManager := evalresultlocal.New(evalresult.WithBaseDir(*outDir))
 
 	agentEvaluator, err := evaluation.New(chat.AppName, &evalRunner{
-		inner: r,
-		sess:  sessSvc,
-		ps:    strategy,
-		wsFn:  func() conf.WorkingSetConfig { return cfg.WorkingSet },
+		inner:  r,
+		sess:   sessSvc,
+		prompt: prompt,
+		wsFn:   func() conf.WorkingSetConfig { return cfg.WorkingSet },
 	},
 		evaluation.WithEvalSetManager(evalSetManager),
 		evaluation.WithMetricManager(metricManager),

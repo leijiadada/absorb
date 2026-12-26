@@ -1,21 +1,16 @@
-// Absorb 阅读助手 - 页面正文配图随问发送（W9）
-// 职责：从页面快照按 W2 评分过滤内容配图，下载压缩为请求级附件资产。
-// 资产不进 composerAssets、不触碰提交前 UI，随当轮 /api/ask 的 payload.images
-// 发送（未引用图由后端按数组顺序追加尾部，<page_images> 元数据块声明编号）。
+// Absorb 阅读助手 - 页面正文配图随问发送
+// 职责：按评分过滤页面快照中的内容配图，下载并压缩为请求级附件资产（不进入 composerAssets）。
 import { COMPRESS_PRESET, compressImage, genAssetId } from './image.js';
 
-// 内容图门槛（与 pageconvert scoreImage 评分表对齐）：figure/figcaption/alt/
-// 大图的组合才可达 5 分；裸 alt 小图（2-3 分）与命中装饰词的图标（负分）出局
+// 内容图门槛（与 pageconvert scoreImage 对齐）：过滤裸 alt 小图与装饰图标
 export const PAGE_IMAGE_MIN_SCORE = 5;
-// 单次提问最多附带的页面配图数（后端硬限 9 张，含手动附件，需留余量）
+// 单次提问最多附带的页面配图数（后端硬限 9 张，为手动附件留余量）
 export const PAGE_IMAGE_MAX_COUNT = 4;
 const DOWNLOAD_TIMEOUT_MS = 10000;
 const DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024;
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-// 评分过滤：达标图按文档顺序截取前 limit 张（limit = 4 - 手动附件数，下限 0）。
-// 手动附件在前、页面图在后合并；<page_images> 编号由后端按附件数组顺序统一
-// 重排，此处顺序即文档出现顺序。同 src 去重防页面内重复引用重复下载。
+// 按文档顺序选取达标配图（上限 4 - manualCount，按 src 去重）
 export function selectPageImages(pageImages, manualCount = 0) {
   if (!Array.isArray(pageImages)) return [];
   const limit = Math.max(0, PAGE_IMAGE_MAX_COUNT - manualCount);
@@ -72,8 +67,7 @@ function sniffMime(blob, src) {
   return ext === 'jpg' ? 'image/jpeg' : 'image/' + ext;
 }
 
-// 单图下载：blob → dataURL → 压缩（COMPRESS_PRESET.page 档，原格式编码）→
-// 192px 缩略（方案 D 同款，供历史气泡预览）。任一步失败返回 null，调用方静默跳过。
+// 单图下载、压缩并生成 192px 历史缩略图；任一步失败返回 null
 async function downloadPageImage(img) {
   const blob = await fetchPageImage(img.src);
   if (!blob) return null;

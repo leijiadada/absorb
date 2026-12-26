@@ -1,4 +1,4 @@
-// Package wpsaddon 桌面内嵌 WPS 加载项静态托管（方案 B）：替代独立的 serve-publish.js。
+// Package wpsaddon 提供桌面内嵌 WPS 加载项的本地静态托管服务。
 package wpsaddon
 
 import (
@@ -18,7 +18,7 @@ import (
 const (
 	// PortFileName 与 bridge.port 同目录；WPS 在线加载项 URL 仍可固定偏好 3901。
 	PortFileName = "wps-addon.port"
-	// PreferPort 对齐 PoC serve-publish，已安装的 publish.xml 可免重配。
+	// PreferPort 默认监听端口，与已安装的 publish.xml 地址保持一致。
 	PreferPort = 3901
 	// EnvAddonDir 显式指定静态根（含 ribbon.xml）；优先于自动发现。
 	EnvAddonDir = "ABSORB_WPS_ADDON_DIR"
@@ -26,9 +26,9 @@ const (
 
 // Server 本机 loopback 静态服务：/ → 构建产物，/installer → publish 页。
 type Server struct {
-	srv    *http.Server
-	port   atomic.Int32
-	root   string
+	srv      *http.Server
+	port     atomic.Int32
+	root     string
 	dataRoot string
 }
 
