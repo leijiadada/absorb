@@ -104,6 +104,9 @@ CREATE TABLE IF NOT EXISTS knowledge_items (
 	origin_session_id  TEXT NOT NULL,
 	origin_event_id    TEXT NOT NULL,
 	dedup_key          TEXT NOT NULL,
+	recall_count       INTEGER NOT NULL DEFAULT 0,
+	compare_count      INTEGER NOT NULL DEFAULT 0,
+	last_recalled_at   INTEGER NOT NULL DEFAULT 0,
 	created_at         INTEGER NOT NULL,
 	updated_at         INTEGER NOT NULL
 );
@@ -272,7 +275,37 @@ CREATE TABLE IF NOT EXISTS document_index_state (
 `
 
 // schemaDDL 全新库的完整建库 DDL。
-const schemaDDL = baseSchemaDDL + knowledgeTablesDDL + documentsDDL + TraceTablesDDL + extMirrorDDL + tokenUsageDDL + documentContentsDDL + documentIndexDDL + chunkVectorsDDL + autoAbsorbCursorsDDL
+const schemaDDL = baseSchemaDDL + knowledgeTablesDDL + documentsDDL + TraceTablesDDL + extMirrorDDL + tokenUsageDDL + documentContentsDDL + documentIndexDDL + chunkVectorsDDL + autoAbsorbCursorsDDL + autoAbsorbLogsDDL
+
+// autoAbsorbLogsDDL 自动知识沉淀决策账本表（只增不改）：记录每次门控的 skip/create/merge/error 依据与开销。
+const autoAbsorbLogsDDL = `
+CREATE TABLE IF NOT EXISTS auto_absorb_logs (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	app_name      TEXT NOT NULL,
+	user_id       TEXT NOT NULL,
+	session_id    TEXT NOT NULL,
+	scope_id      TEXT NOT NULL,
+	page_url      TEXT NOT NULL DEFAULT '',
+	page_title    TEXT NOT NULL DEFAULT '',
+	seq_from      INTEGER NOT NULL DEFAULT 0,
+	seq_to        INTEGER NOT NULL DEFAULT 0,
+	round_count   INTEGER NOT NULL DEFAULT 0,
+	decision      TEXT NOT NULL,
+	item_id       TEXT NOT NULL DEFAULT '',
+	item_title    TEXT NOT NULL DEFAULT '',
+	reason        TEXT NOT NULL DEFAULT '',
+	error_msg     TEXT NOT NULL DEFAULT '',
+	model         TEXT NOT NULL DEFAULT '',
+	latency_ms    INTEGER NOT NULL DEFAULT 0,
+	prompt_tokens INTEGER NOT NULL DEFAULT 0,
+	cached_tokens INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auto_absorb_logs_ts
+ON auto_absorb_logs(app_name, user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_auto_absorb_logs_decision
+ON auto_absorb_logs(app_name, user_id, decision, created_at);
+`
 
 // autoAbsorbCursorsDDL 自动知识沉淀双游标表：按 (app, user, session, scope) 持久追踪
 // evaluated_seq（上次门控检查水位）与 absorbed_seq（上次真正沉淀/合并水位）。
@@ -339,4 +372,33 @@ func migrateDocumentContents(ctx context.Context, tx *sql.Tx) error {
 func migrateAutoAbsorbCursors(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, autoAbsorbCursorsDDL)
 	return err
+}
+
+// migrateAutoAbsorbTelemetry 0013：建 auto_absorb_logs 决策账本表，并为 knowledge_items
+// 增加 recall_count / compare_count / last_recalled_at 消费反馈三列。
+func migrateAutoAbsorbTelemetry(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, autoAbsorbLogsDDL); err != nil {
+		return err
+	}
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"recall_count", `ALTER TABLE knowledge_items ADD COLUMN recall_count INTEGER NOT NULL DEFAULT 0`},
+		{"compare_count", `ALTER TABLE knowledge_items ADD COLUMN compare_count INTEGER NOT NULL DEFAULT 0`},
+		{"last_recalled_at", `ALTER TABLE knowledge_items ADD COLUMN last_recalled_at INTEGER NOT NULL DEFAULT 0`},
+	} {
+		var exists int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_table_info('knowledge_items') WHERE name='`+col.name+`'`).Scan(&exists); err != nil {
+			return err
+		}
+		if exists > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, col.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -36,6 +36,9 @@ type KnowledgeItem struct {
 	OriginSessionID   string    `json:"originSessionId"` // 产生该知识的会话（回链指针，非依赖）
 	OriginEventID     string    `json:"originEventId"`   // 产生该知识的事件（invocationId）
 	DedupKey          string    `json:"-"`               // 幂等锚点：sha256(origin_session_id ‖ origin_event_id)
+	RecallCount       int       `json:"recallCount,omitempty"`
+	CompareCount      int       `json:"compareCount,omitempty"`
+	LastRecalledAt    time.Time `json:"lastRecalledAt,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
 }

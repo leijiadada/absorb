@@ -189,3 +189,31 @@ func (ss *sqliteStore) ListScopeRawEventsAfter(
 	}
 	return out, nil
 }
+
+// InsertAutoAbsorbLog 追加一条自动沉淀决策审计日志（只增不改）。
+func (ss *sqliteStore) InsertAutoAbsorbLog(ctx context.Context, rec *storage.AutoAbsorbLog) error {
+	if rec == nil {
+		return nil
+	}
+	ts := rec.CreatedAt
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	_, err := ss.db.ExecContext(ctx, `
+		INSERT INTO auto_absorb_logs(
+			app_name, user_id, session_id, scope_id,
+			page_url, page_title, seq_from, seq_to, round_count,
+			decision, item_id, item_title, reason, error_msg,
+			model, latency_ms, prompt_tokens, cached_tokens, created_at
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		rec.AppName, rec.UserID, rec.SessionID, rec.ScopeID,
+		rec.PageURL, rec.PageTitle, rec.SeqFrom, rec.SeqTo, rec.RoundCount,
+		rec.Decision, rec.ItemID, rec.ItemTitle, rec.Reason, rec.ErrorMsg,
+		rec.Model, rec.LatencyMs, rec.PromptTokens, rec.CachedTokens, ts.Unix())
+	if err != nil {
+		return fmt.Errorf("insert auto absorb log: %w", err)
+	}
+	return nil
+}

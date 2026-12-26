@@ -110,4 +110,46 @@ func TestAutoAbsorbStorageFlow(t *testing.T) {
 	if len(srcs) != 2 {
 		t.Fatalf("expected 2 deduplicated sources, got %d", len(srcs))
 	}
+
+	// 5. Recall / Compare 消费计数累加，且不修改 updated_at
+	beforeItem, _, err := st.GetKnowledge(ctx, app, user, "k1")
+	if err != nil {
+		t.Fatalf("GetKnowledge before: %v", err)
+	}
+	if err := st.RecordKnowledgeRecall(ctx, app, user, []string{"k1", "k1"}); err != nil {
+		t.Fatalf("RecordKnowledgeRecall: %v", err)
+	}
+	if err := st.RecordKnowledgeCompare(ctx, app, user, "k1"); err != nil {
+		t.Fatalf("RecordKnowledgeCompare: %v", err)
+	}
+	afterItem, _, err := st.GetKnowledge(ctx, app, user, "k1")
+	if err != nil {
+		t.Fatalf("GetKnowledge after: %v", err)
+	}
+	if afterItem.RecallCount != 1 || afterItem.CompareCount != 1 || afterItem.LastRecalledAt.IsZero() {
+		t.Fatalf("unexpected usage counters: recall=%d compare=%d last=%v",
+			afterItem.RecallCount, afterItem.CompareCount, afterItem.LastRecalledAt)
+	}
+	if !afterItem.UpdatedAt.Equal(beforeItem.UpdatedAt) {
+		t.Fatalf("recall/compare should not alter updated_at: before=%v after=%v",
+			beforeItem.UpdatedAt, afterItem.UpdatedAt)
+	}
+
+	// 6. InsertAutoAbsorbLog 落账本
+	if err := st.InsertAutoAbsorbLog(ctx, &storage.AutoAbsorbLog{
+		AppName: app, UserID: user, SessionID: "s1", ScopeID: scopeA,
+		PageURL: "https://example.com/a", PageTitle: "Article A",
+		SeqFrom: 1, SeqTo: 2, RoundCount: 1,
+		Decision: "create", ItemID: "k1", ItemTitle: "B+ 树", Reason: "深度机制",
+		Model: "deepseek-flash", LatencyMs: 1200, PromptTokens: 900, CachedTokens: 600,
+	}); err != nil {
+		t.Fatalf("InsertAutoAbsorbLog: %v", err)
+	}
+	st.mu.Lock()
+	var logCount int
+	err = st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM auto_absorb_logs WHERE decision='create' AND item_id='k1'`).Scan(&logCount)
+	st.mu.Unlock()
+	if err != nil || logCount != 1 {
+		t.Fatalf("auto_absorb_logs count=%d err=%v, want 1", logCount, err)
+	}
 }

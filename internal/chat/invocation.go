@@ -542,7 +542,9 @@ func resolvePriorKnowledge(
 	res := searchPriorKnowledge(ctx, app, user, askCtx, ks)
 	compareID := strings.TrimSpace(compareItemID)
 	if compareID == "" {
-		return toPriorKnowledge(res.Candidates), res
+		pks := toPriorKnowledge(res.Candidates)
+		recordRecalledPriorKnowledge(ctx, app, user, pks, "", ks)
+		return pks, res
 	}
 
 	// 从关联卡片候选中排除正在比较的条目，避免点完比较后再次弹出同一张比较卡片。
@@ -558,6 +560,7 @@ func resolvePriorKnowledge(
 	// 按 ID 精准加载被比较条目置顶注入 Prompt（失败/已删除时降级仅用检索结果）。
 	var pinned *PriorKnowledge
 	if item, sources, err := ks.Get(ctx, app, user, compareID); err == nil && item != nil {
+		ks.RecordCompare(ctx, app, user, compareID)
 		pk := PriorKnowledge{
 			ItemID:            item.ID,
 			Title:             item.Title,
@@ -581,6 +584,7 @@ func resolvePriorKnowledge(
 
 	rest := toPriorKnowledge(filtered)
 	if pinned == nil {
+		recordRecalledPriorKnowledge(ctx, app, user, rest, "", ks)
 		return rest, res
 	}
 	out := make([]PriorKnowledge, 0, priorKnowledgeMaxItems)
@@ -594,7 +598,24 @@ func resolvePriorKnowledge(
 		}
 		out = append(out, pk)
 	}
+	recordRecalledPriorKnowledge(ctx, app, user, out, pinned.ItemID, ks)
 	return out, res
+}
+
+// recordRecalledPriorKnowledge 上报本轮真正注入 Prompt 的召回条目（跳过 compare 置顶条目，避免重复计入）。
+func recordRecalledPriorKnowledge(ctx context.Context, app, user string, items []PriorKnowledge, skipID string, ks *knowledge.Service) {
+	if ks == nil || len(items) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(items))
+	for _, pk := range items {
+		if pk.ItemID != "" && pk.ItemID != skipID {
+			ids = append(ids, pk.ItemID)
+		}
+	}
+	if len(ids) > 0 {
+		ks.RecordRecall(ctx, app, user, ids)
+	}
 }
 
 // searchPriorKnowledge 执行生成前个人知识召回；未启用/超时/失败均返回零值结果，不阻断组装。

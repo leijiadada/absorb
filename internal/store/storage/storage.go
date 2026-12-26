@@ -130,11 +130,14 @@ type Storage interface {
 	SetKnowledgeStatus(ctx context.Context, app, user, id, status string) error
 	DeleteKnowledge(ctx context.Context, app, user, id string) error
 
-	// 自动知识沉淀游标与原始事件读取：按 (session_id, scope_id) 持久追踪评估/沉淀水位线，
-	// 避开冷启动历史轰炸并支持进程重启补扫。
+	// 自动知识沉淀游标、决策账本与原始事件读取：按 (session_id, scope_id) 持久追踪评估/沉淀水位线，
+	// 记录门控决策与召回/比较消费信号，为后续数据驱动优化提供闭环依据。
 	ListAutoAbsorbCandidates(ctx context.Context, app, user string, activeAfter, idleBefore time.Time, excludeScopeID string, maxFails, limit int) ([]AutoAbsorbScope, error)
 	UpsertAutoAbsorbCursor(ctx context.Context, app, user, sessionID, scopeID string, evaluatedSeq, absorbedSeq int64, failCount int) error
 	ListScopeRawEventsAfter(ctx context.Context, key session.Key, filterKey string, afterSeq int64) ([]RawEventRow, error)
+	InsertAutoAbsorbLog(ctx context.Context, rec *AutoAbsorbLog) error
+	RecordKnowledgeRecall(ctx context.Context, app, user string, itemIDs []string) error
+	RecordKnowledgeCompare(ctx context.Context, app, user, itemID string) error
 
 	// SearchKnowledgeWithSources 按关键词 LIKE 预筛 active 知识条目（匹配条目文本或来源字段），
 	// 返回条目及其全部来源；limit ≤ 0 取实现默认，keywords 为空返回空切片。
@@ -264,6 +267,30 @@ type AutoAbsorbScope struct {
 type RawEventRow struct {
 	Seq   int64
 	Event event.Event
+}
+
+// AutoAbsorbLog auto_absorb_logs 表行：自动沉淀门控的决策审计账本（只增不改）。
+// Decision 取值："skip" | "create" | "merge" | "error"。
+type AutoAbsorbLog struct {
+	AppName      string
+	UserID       string
+	SessionID    string
+	ScopeID      string
+	PageURL      string
+	PageTitle    string
+	SeqFrom      int64
+	SeqTo        int64
+	RoundCount   int
+	Decision     string
+	ItemID       string
+	ItemTitle    string
+	Reason       string
+	ErrorMsg     string
+	Model        string
+	LatencyMs    int64
+	PromptTokens int
+	CachedTokens int
+	CreatedAt    time.Time
 }
 
 // NormalizeScopeID scope 身份的 URL 规范化（幂等）：去 fragment、scheme/host 小写、

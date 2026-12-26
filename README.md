@@ -23,7 +23,7 @@
 
 Absorb is an AI reading assistant that helps you understand what you're reading and distill the understanding worth keeping into your own knowledge.
 
-While reading an article, you can ask about a single sentence or discuss the whole piece with AI; for complex concepts and logic, let AI explain them with diagrams and visualizations. What's worth keeping can be saved together with the source evidence, the AI distillation, and your own thinking.
+While reading an article, you can ask about a single sentence or discuss the whole piece with AI; for complex concepts and logic, let AI explain them with diagrams and visualizations. Once you finish reading, the insights worth keeping settle into local knowledge automatically — with the original evidence and your own take — without stopping to click save or organize notes.
 
 More importantly, that understanding doesn't vanish when the conversation ends. When you encounter related content again, your past understanding can take part in new thinking.
 
@@ -72,19 +72,15 @@ PDF documents work the same way: once the document card extracts the text, you c
 
 ### 2. Absorb: keep what you truly understood
 
-Not everything in a read is worth saving.
+Not every conversation during a read is worth keeping. Quick lookups, one-off fixes, and passing summaries don't belong in your knowledge base.
 
-When you find a claim, conclusion, or explanation worth keeping, save it as your own knowledge record:
+When you actually work through a concept or state a view of your own, Absorb quietly distills it into a knowledge record after you're done reading. If the same topic comes up later in another article, the new insight folds into the existing record instead of creating duplicates:
 
-- **Source evidence**: the origin and key quotes.
-- **AI distillation**: the core points, organized.
-- **My understanding**: your own take, judgment, and additions.
+- **Source evidence**: the link and the passages you selected.
+- **AI distillation**: the core mechanism, takeaways, and boundaries.
+- **My understanding**: only the judgments and thoughts you actually expressed — left blank when you didn't state one.
 
 The source provides the evidence, AI helps organize, and your own thinking is the part that truly belongs to you.
-
-<p align="center">
-  <img src="assets/screenshot-keep.png" width="880" alt="Save this insight as a knowledge record" />
-</p>
 
 ### 3. Relate: let past understanding resurface
 
@@ -129,9 +125,9 @@ Absorb doesn't aim to replace your browser, note app, or chat AI — it wants to
 | **One reading, one conversation** | Keep following up on the whole piece; AI asks back when a reference is ambiguous | Available |
 | **When it's hard to see, let it draw** | Flowcharts, charts, visual explanations — screenshots work too | Available |
 | **Illustrations on the page, understood too** | Page images relevant to the question are attached to the request automatically — no manual screenshots needed | Available |
-| **Turn reading into owning** | The source is evidence, AI is distillation, **you are the judgment** | Available |
+| **Turn reading into owning** | Worthwhile understanding is distilled and merged by topic in the background; source is evidence, AI is distillation, **you are the judgment** | Available |
 | **Read PDF documents** | Once the PDF text is extracted, ask and follow up on the whole document | Available |
-| **Past understanding returns when it matters** | Relevant past understanding is recalled automatically on each question; compare old and new in one click | Partially available |
+| **Past understanding returns when it matters** | Relevant past understanding is recalled automatically on each question; compare old and new in one click | Available |
 | **Your knowledge doesn't belong to one model** | Nine model providers, switchable; keys and knowledge records stay on your machine, reading content is processed by the model provider you choose | Available |
 | **It remembers where you've read** | Long-term memory, switchable at any time | Available |
 
@@ -140,8 +136,8 @@ Absorb doesn't aim to replace your browser, note app, or chat AI — it wants to
 | Milestone | What it covers | Status |
 |---|---|---|
 | **M1 · Reading you can trust** | Ask on a selection, talk to the whole page, keep following up — answers carry the selected sentence and the page's full text | Shipped |
-| **M2 · Keeping the understanding** | Quote + AI distillation + your own words, saved as an editable record; whole-turn summaries in one click | Shipped |
-| **M3 · Letting old understanding return** | When related content appears, a "Related to your past understanding" card, and one-click comparison | Partially available |
+| **M2 · Keeping the understanding** | Background distillation of worthwhile reading insights, merged by topic with source evidence, AI distillation, and your own words | Shipped |
+| **M3 · Letting old understanding return** | Relevant past understanding resurfaces automatically as a "Related to your past understanding" card, with one-click comparison | Shipped |
 | **M4 · Evolving judgment** | Comparing old and new views, conflict hints, tracking how understanding changes | Planned |
 | **M5 · Personal AI** | Trustworthy personal context assisting proposal writing and design reviews | Long-term |
 
@@ -177,4 +173,4 @@ This project is open source under the [MIT License](LICENSE). Bundled third-part
 
 ---
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-26

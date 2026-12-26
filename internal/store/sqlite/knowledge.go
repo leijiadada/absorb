@@ -19,7 +19,7 @@ type queryRower interface {
 }
 
 const knowledgeItemCols = `id, app_name, user_id, title, ai_summary, user_understanding, status,
-	origin_session_id, origin_event_id, dedup_key, created_at, updated_at`
+	origin_session_id, origin_event_id, dedup_key, recall_count, compare_count, last_recalled_at, created_at, updated_at`
 
 const knowledgeSourceCols = `id, item_id, app_name, user_id, source_type, source_title, source_url,
 	quote_text, source_session_id, source_event_id, source_document_id, created_at`
@@ -27,10 +27,14 @@ const knowledgeSourceCols = `id, item_id, app_name, user_id, source_type, source
 // scanKnowledgeItem 读出一行 knowledge_items。
 func scanKnowledgeItem(sc scanner) (*storage.KnowledgeItem, error) {
 	var it storage.KnowledgeItem
-	var created, updated int64
+	var lastRecalled, created, updated int64
 	if err := sc.Scan(&it.ID, &it.AppName, &it.UserID, &it.Title, &it.AISummary, &it.UserUnderstanding,
-		&it.Status, &it.OriginSessionID, &it.OriginEventID, &it.DedupKey, &created, &updated); err != nil {
+		&it.Status, &it.OriginSessionID, &it.OriginEventID, &it.DedupKey,
+		&it.RecallCount, &it.CompareCount, &lastRecalled, &created, &updated); err != nil {
 		return nil, err
+	}
+	if lastRecalled > 0 {
+		it.LastRecalledAt = time.Unix(lastRecalled, 0)
 	}
 	it.CreatedAt = time.Unix(created, 0)
 	it.UpdatedAt = time.Unix(updated, 0)
@@ -68,9 +72,9 @@ func (ss *sqliteStore) CreateKnowledge(ctx context.Context, app, user string, it
 	now := time.Now().Unix()
 	res, err := tx.ExecContext(ctx,
 		`INSERT OR IGNORE INTO knowledge_items(`+knowledgeItemCols+`)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		item.ID, app, user, item.Title, item.AISummary, item.UserUnderstanding, item.Status,
-		item.OriginSessionID, item.OriginEventID, item.DedupKey, now, now)
+		item.OriginSessionID, item.OriginEventID, item.DedupKey, 0, 0, 0, now, now)
 	if err != nil {
 		return nil, false, err
 	}
@@ -223,6 +227,58 @@ func (ss *sqliteStore) AppendKnowledgeSources(ctx context.Context, app, user, it
 		}
 	}
 	return tx.Commit()
+}
+
+// RecordKnowledgeRecall 批量累加召回次数并刷新最近召回时间（不修改 updated_at，不影响列表排序）。
+func (ss *sqliteStore) RecordKnowledgeRecall(ctx context.Context, app, user string, itemIDs []string) error {
+	if len(itemIDs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(itemIDs))
+	uniq := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return nil
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(uniq)), ",")
+	args := make([]any, 0, len(uniq)+3)
+	args = append(args, time.Now().Unix(), app, user)
+	for _, id := range uniq {
+		args = append(args, id)
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	_, err := ss.db.ExecContext(ctx,
+		`UPDATE knowledge_items
+		 SET recall_count = recall_count + 1, last_recalled_at = ?
+		 WHERE app_name = ? AND user_id = ? AND id IN (`+ph+`)`, args...)
+	return err
+}
+
+// RecordKnowledgeCompare 累加用户主动点击「比较新旧理解」的强正反馈次数（不修改 updated_at）。
+func (ss *sqliteStore) RecordKnowledgeCompare(ctx context.Context, app, user, itemID string) error {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return nil
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	_, err := ss.db.ExecContext(ctx,
+		`UPDATE knowledge_items
+		 SET compare_count = compare_count + 1, last_recalled_at = ?
+		 WHERE app_name = ? AND user_id = ? AND id = ?`,
+		time.Now().Unix(), app, user, itemID)
+	return err
 }
 
 // SetKnowledgeStatus 归档/重开（软删除语义），刷新 updated_at。

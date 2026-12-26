@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"absorb-agent/internal/log"
 	"absorb-agent/internal/store/storage"
 )
 
@@ -284,6 +285,26 @@ func (s *Service) Delete(ctx context.Context, app, user, id string) error {
 	}
 	s.emit(KnowledgeEvent{Kind: EventDeleted, Item: item})
 	return nil
+}
+
+// RecordRecall 记录条目被生成前召回（旁路统计：失败仅记告警，不阻断主问答）。
+func (s *Service) RecordRecall(ctx context.Context, app, user string, itemIDs []string) {
+	if s == nil || s.st == nil || len(itemIDs) == 0 {
+		return
+	}
+	if err := s.st.RecordKnowledgeRecall(ctx, app, user, itemIDs); err != nil {
+		log.Warnf("[Absorb] record knowledge recall failed: %v", err)
+	}
+}
+
+// RecordCompare 记录用户在关联卡片中主动点击「比较新旧理解」（旁路强正反馈，失败仅记告警）。
+func (s *Service) RecordCompare(ctx context.Context, app, user, itemID string) {
+	if s == nil || s.st == nil || strings.TrimSpace(itemID) == "" {
+		return
+	}
+	if err := s.st.RecordKnowledgeCompare(ctx, app, user, itemID); err != nil {
+		log.Warnf("[Absorb] record knowledge compare failed (id=%s): %v", itemID, err)
+	}
 }
 
 // dedupKey 幂等锚点：sha256(origin_session_id ‖ origin_event_id)。

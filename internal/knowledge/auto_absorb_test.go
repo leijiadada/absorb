@@ -272,6 +272,18 @@ func TestAutoAbsorberSweepCreateSkipMergeAndRetry(t *testing.T) {
 	if fm.idx != len(fm.errs) {
 		t.Fatalf("expected exactly 3 failed attempts, fm.idx=%d want=%d", fm.idx, len(fm.errs))
 	}
+
+	// 验证服务层 Recall / Compare 统计入口
+	svc.RecordRecall(ctx, app, user, []string{createdID})
+	svc.RecordCompare(ctx, app, user, createdID)
+	finalItem, _, err := svc.Get(ctx, app, user, createdID)
+	if err != nil {
+		t.Fatalf("svc.Get final: %v", err)
+	}
+	if finalItem.RecallCount != 1 || finalItem.CompareCount != 1 {
+		t.Fatalf("expected recall=1 compare=1, got recall=%d compare=%d",
+			finalItem.RecallCount, finalItem.CompareCount)
+	}
 }
 
 // TestAutoAbsorbRealDBOfflineSmoke 离线冒烟验证：设 ABSORB_REAL_DB=<sessions.db> 时，
@@ -297,8 +309,8 @@ func TestAutoAbsorbRealDBOfflineSmoke(t *testing.T) {
 
 	ctx := context.Background()
 	info, err := st.SchemaInfo(ctx)
-	if err != nil || info.Version != 12 {
-		t.Fatalf("SchemaInfo: version=%d err=%v, want 12", info.Version, err)
+	if err != nil || info.Version != 13 {
+		t.Fatalf("SchemaInfo: version=%d err=%v, want 13", info.Version, err)
 	}
 	cands, err := st.ListAutoAbsorbCandidates(ctx, "absorb-reader", "absorb-user",
 		time.Unix(0, 0), time.Now().Add(time.Hour), kind.ScopeGeneral, 3, 100)

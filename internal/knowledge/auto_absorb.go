@@ -107,6 +107,13 @@ type autoAbsorbMergeResult struct {
 	UserUnderstanding string `json:"user_understanding"`
 }
 
+type llmCallMeta struct {
+	Model        string
+	LatencyMs    int64
+	PromptTokens int
+	CachedTokens int
+}
+
 // AutoAbsorber 后台静默自动知识沉淀器：
 // 持久化双游标（evaluated_seq / absorbed_seq）+ 周期长静默巡检 + 启动补扫，
 // 通用对话（kind.ScopeGeneral）不参与，前端零提示。
@@ -410,25 +417,8 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 	indexText := BuildOKFIndex(activeItems)
 	userPrompt, quotes := buildAutoAbsorbPrompt(indexText, cand.PageTitle, cand.URL, cluster)
 
-	callCtx, cancel := context.WithTimeout(ctx, a.callTimeout)
-	gateRes, err := a.callGate(callCtx, userPrompt)
-	cancel()
-	if err != nil {
-		// LLM 临时失败：不推进游标，累加 fail_count 供下次巡检重试（达上限后停止防死循环）
-		_ = a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
-			cand.EvaluatedSeq, cand.AbsorbedSeq, cand.FailCount+1)
-		return false, err
-	}
-
+	firstRound := cluster[0]
 	lastRound := cluster[len(cluster)-1]
-	if len(gateRes.Actions) == 0 {
-		log.Infof("[Absorb] auto_absorb skip | session=%s scope=%s rounds=%d reason=%q",
-			cand.SessionID, cand.ScopeID, len(cluster), gateRes.SkipReason)
-		// skip：推进 evaluated_seq，保留 absorbed_seq（用户后续追问可打包前轮一起再评）
-		return true, a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
-			cand.SessionMaxSeq, cand.AbsorbedSeq, 0)
-	}
-
 	pageTitle := strings.TrimSpace(cand.PageTitle)
 	if pageTitle == "" {
 		for _, r := range cluster {
@@ -438,14 +428,74 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 			}
 		}
 	}
+
+	callCtx, cancel := context.WithTimeout(ctx, a.callTimeout)
+	gateRes, gateMeta, err := a.callGate(callCtx, userPrompt)
+	cancel()
+	if err != nil {
+		a.logDecision(ctx, &storage.AutoAbsorbLog{
+			AppName:      a.app,
+			UserID:       a.user,
+			SessionID:    cand.SessionID,
+			ScopeID:      cand.ScopeID,
+			PageURL:      cand.URL,
+			PageTitle:    pageTitle,
+			SeqFrom:      firstRound.UserSeq,
+			SeqTo:        lastRound.FinalSeq,
+			RoundCount:   len(cluster),
+			Decision:     "error",
+			ErrorMsg:     clipRunes(err.Error(), 300),
+			Model:        gateMeta.Model,
+			LatencyMs:    gateMeta.LatencyMs,
+			PromptTokens: gateMeta.PromptTokens,
+			CachedTokens: gateMeta.CachedTokens,
+			CreatedAt:    a.now(),
+		})
+		// LLM 临时失败：不推进游标，累加 fail_count 供下次巡检重试（达上限后停止防死循环）
+		_ = a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
+			cand.EvaluatedSeq, cand.AbsorbedSeq, cand.FailCount+1)
+		return false, err
+	}
+
+	if len(gateRes.Actions) == 0 {
+		log.Infof("[Absorb] auto_absorb skip | session=%s scope=%s rounds=%d reason=%q",
+			cand.SessionID, cand.ScopeID, len(cluster), gateRes.SkipReason)
+		a.logDecision(ctx, &storage.AutoAbsorbLog{
+			AppName:      a.app,
+			UserID:       a.user,
+			SessionID:    cand.SessionID,
+			ScopeID:      cand.ScopeID,
+			PageURL:      cand.URL,
+			PageTitle:    pageTitle,
+			SeqFrom:      firstRound.UserSeq,
+			SeqTo:        lastRound.FinalSeq,
+			RoundCount:   len(cluster),
+			Decision:     "skip",
+			Reason:       strings.TrimSpace(gateRes.SkipReason),
+			Model:        gateMeta.Model,
+			LatencyMs:    gateMeta.LatencyMs,
+			PromptTokens: gateMeta.PromptTokens,
+			CachedTokens: gateMeta.CachedTokens,
+			CreatedAt:    a.now(),
+		})
+		// skip：推进 evaluated_seq，保留 absorbed_seq（用户后续追问可打包前轮一起再评）
+		return true, a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
+			cand.SessionMaxSeq, cand.AbsorbedSeq, 0)
+	}
+
 	sources := buildAutoAbsorbSources(cand.SessionID, lastRound.InvocationID, pageTitle, cand.URL, quotes)
 
 	applied := 0
+	metaAttributed := false
 	actions := gateRes.Actions
 	if len(actions) > autoAbsorbMaxActionsPerWindow {
 		actions = actions[:autoAbsorbMaxActionsPerWindow]
 	}
 	for idx, act := range actions {
+		rowMeta := llmCallMeta{Model: gateMeta.Model}
+		if !metaAttributed {
+			rowMeta = gateMeta
+		}
 		switch strings.ToLower(strings.TrimSpace(act.Action)) {
 		case "create":
 			title := strings.TrimSpace(act.Title)
@@ -466,6 +516,27 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 				continue
 			}
 			applied++
+			metaAttributed = true
+			a.logDecision(ctx, &storage.AutoAbsorbLog{
+				AppName:      a.app,
+				UserID:       a.user,
+				SessionID:    cand.SessionID,
+				ScopeID:      cand.ScopeID,
+				PageURL:      cand.URL,
+				PageTitle:    pageTitle,
+				SeqFrom:      firstRound.UserSeq,
+				SeqTo:        lastRound.FinalSeq,
+				RoundCount:   len(cluster),
+				Decision:     "create",
+				ItemID:       item.ID,
+				ItemTitle:    item.Title,
+				Reason:       strings.TrimSpace(act.Reason),
+				Model:        rowMeta.Model,
+				LatencyMs:    rowMeta.LatencyMs,
+				PromptTokens: rowMeta.PromptTokens,
+				CachedTokens: rowMeta.CachedTokens,
+				CreatedAt:    a.now(),
+			})
 			log.Infof("[Absorb] auto_absorb created | id=%s created=%v title=%q reason=%q",
 				item.ID, created, item.Title, act.Reason)
 
@@ -487,13 +558,34 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 				log.Infof("[Absorb] auto_absorb merge target archived (id=%s), skip", targetID)
 				continue
 			}
-			merged := a.mergeWithFallback(ctx, oldItem, act)
+			merged, mergeMeta := a.mergeWithFallback(ctx, oldItem, act)
 			if merr := a.svc.Merge(ctx, a.app, a.user, targetID,
 				merged.Title, merged.AISummary, merged.UserUnderstanding, sources); merr != nil {
 				log.Warnf("[Absorb] auto_absorb merge failed (id=%s): %v", targetID, merr)
 				continue
 			}
 			applied++
+			metaAttributed = true
+			a.logDecision(ctx, &storage.AutoAbsorbLog{
+				AppName:      a.app,
+				UserID:       a.user,
+				SessionID:    cand.SessionID,
+				ScopeID:      cand.ScopeID,
+				PageURL:      cand.URL,
+				PageTitle:    pageTitle,
+				SeqFrom:      firstRound.UserSeq,
+				SeqTo:        lastRound.FinalSeq,
+				RoundCount:   len(cluster),
+				Decision:     "merge",
+				ItemID:       targetID,
+				ItemTitle:    merged.Title,
+				Reason:       strings.TrimSpace(act.Reason),
+				Model:        rowMeta.Model,
+				LatencyMs:    rowMeta.LatencyMs + mergeMeta.LatencyMs,
+				PromptTokens: rowMeta.PromptTokens + mergeMeta.PromptTokens,
+				CachedTokens: rowMeta.CachedTokens + mergeMeta.CachedTokens,
+				CreatedAt:    a.now(),
+			})
 			log.Infof("[Absorb] auto_absorb merged | id=%s title=%q reason=%q",
 				targetID, merged.Title, act.Reason)
 		}
@@ -531,20 +623,26 @@ func buildAutoAbsorbSources(sessionID, eventID, pageTitle, pageURL string, quote
 	}}
 }
 
-func (a *AutoAbsorber) callGate(ctx context.Context, userPrompt string) (autoAbsorbGateResult, error) {
-	raw, err := a.callJSONModel(ctx, autoAbsorbProductionSystemPrompt, userPrompt)
+func (a *AutoAbsorber) logDecision(ctx context.Context, rec *storage.AutoAbsorbLog) {
+	if err := a.st.InsertAutoAbsorbLog(ctx, rec); err != nil {
+		log.Warnf("[Absorb] auto_absorb log insert failed: %v", err)
+	}
+}
+
+func (a *AutoAbsorber) callGate(ctx context.Context, userPrompt string) (autoAbsorbGateResult, llmCallMeta, error) {
+	raw, meta, err := a.callJSONModel(ctx, autoAbsorbProductionSystemPrompt, userPrompt)
 	if err != nil {
-		return autoAbsorbGateResult{}, err
+		return autoAbsorbGateResult{}, meta, err
 	}
 	var res autoAbsorbGateResult
 	if err := json.Unmarshal([]byte(extractJSONBlock(raw)), &res); err != nil {
-		return autoAbsorbGateResult{}, fmt.Errorf("auto_absorb gate output not json: %w (raw=%.200s)", err, raw)
+		return autoAbsorbGateResult{}, meta, fmt.Errorf("auto_absorb gate output not json: %w (raw=%.200s)", err, raw)
 	}
-	return res, nil
+	return res, meta, nil
 }
 
 // mergeWithFallback 命中 merge 后做二次精炼无损合并；二次调用失败时降级为确定性追加，绝不丢失旧内容。
-func (a *AutoAbsorber) mergeWithFallback(ctx context.Context, old *storage.KnowledgeItem, inc autoAbsorbGateAction) autoAbsorbMergeResult {
+func (a *AutoAbsorber) mergeWithFallback(ctx context.Context, old *storage.KnowledgeItem, inc autoAbsorbGateAction) (autoAbsorbMergeResult, llmCallMeta) {
 	fallback := deterministicMerge(old, inc)
 
 	var ub strings.Builder
@@ -570,15 +668,15 @@ func (a *AutoAbsorber) mergeWithFallback(ctx context.Context, old *storage.Knowl
 
 	callCtx, cancel := context.WithTimeout(ctx, a.callTimeout)
 	defer cancel()
-	raw, err := a.callJSONModel(callCtx, autoAbsorbMergeSystemPrompt, ub.String())
+	raw, meta, err := a.callJSONModel(callCtx, autoAbsorbMergeSystemPrompt, ub.String())
 	if err != nil {
 		log.Warnf("[Absorb] auto_absorb 2nd-pass merge degraded to append (id=%s): %v", old.ID, err)
-		return fallback
+		return fallback, meta
 	}
 	var res autoAbsorbMergeResult
 	if err := json.Unmarshal([]byte(extractJSONBlock(raw)), &res); err != nil {
 		log.Warnf("[Absorb] auto_absorb 2nd-pass merge parse failed (id=%s): %v", old.ID, err)
-		return fallback
+		return fallback, meta
 	}
 	res.Title = strings.TrimSpace(res.Title)
 	res.AISummary = strings.TrimSpace(res.AISummary)
@@ -597,7 +695,7 @@ func (a *AutoAbsorber) mergeWithFallback(ctx context.Context, old *storage.Knowl
 			res.UserUnderstanding = fallback.UserUnderstanding
 		}
 	}
-	return res
+	return res, meta
 }
 
 func deterministicMerge(old *storage.KnowledgeItem, inc autoAbsorbGateAction) autoAbsorbMergeResult {
@@ -628,7 +726,14 @@ func deterministicMerge(old *storage.KnowledgeItem, inc autoAbsorbGateAction) au
 	}
 }
 
-func (a *AutoAbsorber) callJSONModel(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+func (a *AutoAbsorber) callJSONModel(ctx context.Context, systemPrompt, userPrompt string) (string, llmCallMeta, error) {
+	start := time.Now()
+	meta := llmCallMeta{Model: a.m.Info().Name}
+	if r, ok := a.m.(ModelResolver); ok {
+		if _, mc, rerr := r.Current(ctx); rerr == nil && mc != nil && mc.ModelID != "" {
+			meta.Model = mc.ModelID
+		}
+	}
 	temp := 0.0
 	req := &model.Request{
 		Messages: []model.Message{
@@ -643,7 +748,8 @@ func (a *AutoAbsorber) callJSONModel(ctx context.Context, systemPrompt, userProm
 
 	respCh, err := a.m.GenerateContent(ctx, req)
 	if err != nil {
-		return "", err
+		meta.LatencyMs = time.Since(start).Milliseconds()
+		return "", meta, err
 	}
 	var sb strings.Builder
 	var usage *model.Usage
@@ -652,7 +758,8 @@ func (a *AutoAbsorber) callJSONModel(ctx context.Context, systemPrompt, userProm
 			continue
 		}
 		if resp.Error != nil {
-			return "", fmt.Errorf("auto_absorb model error: %s", resp.Error.Message)
+			meta.LatencyMs = time.Since(start).Milliseconds()
+			return "", meta, fmt.Errorf("auto_absorb model error: %s", resp.Error.Message)
 		}
 		if resp.Usage != nil {
 			usage = resp.Usage
@@ -661,15 +768,12 @@ func (a *AutoAbsorber) callJSONModel(ctx context.Context, systemPrompt, userProm
 			sb.WriteString(ch.Message.Content)
 		}
 	}
+	meta.LatencyMs = time.Since(start).Milliseconds()
 
 	if usage != nil && usage.TotalTokens > 0 {
-		modelName := a.m.Info().Name
-		if r, ok := a.m.(ModelResolver); ok {
-			if _, mc, rerr := r.Current(ctx); rerr == nil && mc != nil {
-				modelName = mc.ModelID
-			}
-		}
-		tokentracker.Track(tokentracker.KindAutoAbsorb, modelName, tokentracker.Usage{
+		meta.PromptTokens = usage.PromptTokens
+		meta.CachedTokens = usage.PromptTokensDetails.CachedTokens
+		tokentracker.Track(tokentracker.KindAutoAbsorb, meta.Model, tokentracker.Usage{
 			PromptTokens:     usage.PromptTokens,
 			CompletionTokens: usage.CompletionTokens,
 			ReasoningTokens:  usage.CompletionTokensDetails.ReasoningTokens,
@@ -680,9 +784,9 @@ func (a *AutoAbsorber) callJSONModel(ctx context.Context, systemPrompt, userProm
 
 	out := strings.TrimSpace(sb.String())
 	if out == "" {
-		return "", fmt.Errorf("auto_absorb model returned empty output")
+		return "", meta, fmt.Errorf("auto_absorb model returned empty output")
 	}
-	return out, nil
+	return out, meta, nil
 }
 
 func extractJSONBlock(raw string) string {
