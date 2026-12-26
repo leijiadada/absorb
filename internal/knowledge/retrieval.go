@@ -45,8 +45,8 @@ type RetrievalQuery struct {
 
 // RetrievalCandidate 单条召回候选。
 //
-// 观点归属约定：UserUnderstanding 为空表示用户只保存过原文/AI 提炼、
-// 未表达个人观点——展示层只能说"你保存过"，不能说"你曾认为"。
+// 观点归属约定：UserUnderstanding 为空表示用户只记录过原文/AI 提炼、
+// 未表达个人观点——展示层只能说"此前记录"，不能说"你曾认为"。
 type RetrievalCandidate struct {
 	ItemID            string                   `json:"itemId"`
 	Title             string                   `json:"title"`

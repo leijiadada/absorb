@@ -208,25 +208,6 @@ test.describe('商店截图产出', () => {
     await panel.screenshot({ path: path.join(RAW_DIR, 'panel-2.png') });
     await article.screenshot({ path: path.join(RAW_DIR, 'article-2.png') });
 
-    // ---- Shot 3：知识保存（草稿回填 → 保存成功只读视图） ----
-    await article.evaluate(() => window.scrollTo(0, Math.floor(document.body.scrollHeight * 0.6)));
-    await panel.locator('.keep-entry').first().click();
-    await expect(panel.locator('.keep-panel')).toBeVisible();
-    await expect(panel.locator('[data-kf="title"]')).not.toHaveValue('', { timeout: 10_000 });
-    // 覆盖 mock 草稿为真实感文案（保存响应 item 原样回显，落库 payload 一致）
-    await panel.locator('[data-kf="title"]').fill('Cursor 迁移 Codex 的两周适应法');
-    await panel.locator('[data-kf="summary"]').fill('补全风格、上下文引用与计费三类差异；建议并行两周逐步替换肌肉记忆');
-    await panel.locator('[data-kf="understanding"]').fill('我的理解：迁移节奏比工具选择更重要，先并行再全量切换');
-    // 商店图用草稿态（信息量足：标题/摘录/AI 提炼/个人理解/来源）；保存成功视图留作备选
-    await panel.screenshot({ path: path.join(RAW_DIR, 'panel-3.png') });
-    await panel.locator('[data-kf="save"]').click();
-    await expect(panel.locator('.keep-saved')).toBeVisible();
-    await expect(panel.locator('[data-kf="svTitle"]')).toHaveText('Cursor 迁移 Codex 的两周适应法');
-    // 级联浮现动画完成后才截图（否则卡片空白）
-    await expect(panel.locator('[data-kf="svTitle"]')).toHaveCSS('opacity', '1', { timeout: 5_000 });
-    await panel.screenshot({ path: path.join(RAW_DIR, 'panel-3-saved.png') });
-    await article.screenshot({ path: path.join(RAW_DIR, 'article-3.png') });
-
     // ---- Promo 瓷砖（440×280 直出） ----
     const promo = await context.newPage();
     await promo.setViewportSize({ width: 440, height: 280 });

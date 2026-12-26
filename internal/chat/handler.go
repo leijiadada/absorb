@@ -82,6 +82,17 @@ func (rr *RunRegistry) get(sessionID string) string {
 	return rr.bySession[sessionID]
 }
 
+// IsBusy 返回该会话当前是否有正在进行中的流式问答（供后台自动沉淀巡检避让）。
+func (rr *RunRegistry) IsBusy(sessionID string) bool {
+	if rr == nil || sessionID == "" {
+		return false
+	}
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	_, busy := rr.bySession[sessionID]
+	return busy
+}
+
 func imageSource(im ImageInput) string {
 	if im.URL != "" {
 		return im.URL

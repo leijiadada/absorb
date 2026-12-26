@@ -126,8 +126,15 @@ type Storage interface {
 	GetKnowledge(ctx context.Context, app, user, id string) (*KnowledgeItem, []*KnowledgeSource, error)
 	ListKnowledge(ctx context.Context, app, user, status string) ([]*KnowledgeItem, error)
 	UpdateKnowledgeText(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string) error
+	AppendKnowledgeSources(ctx context.Context, app, user, itemID string, sources []*KnowledgeSource) error
 	SetKnowledgeStatus(ctx context.Context, app, user, id, status string) error
 	DeleteKnowledge(ctx context.Context, app, user, id string) error
+
+	// 自动知识沉淀游标与原始事件读取：按 (session_id, scope_id) 持久追踪评估/沉淀水位线，
+	// 避开冷启动历史轰炸并支持进程重启补扫。
+	ListAutoAbsorbCandidates(ctx context.Context, app, user string, activeAfter, idleBefore time.Time, excludeScopeID string, maxFails, limit int) ([]AutoAbsorbScope, error)
+	UpsertAutoAbsorbCursor(ctx context.Context, app, user, sessionID, scopeID string, evaluatedSeq, absorbedSeq int64, failCount int) error
+	ListScopeRawEventsAfter(ctx context.Context, key session.Key, filterKey string, afterSeq int64) ([]RawEventRow, error)
 
 	// SearchKnowledgeWithSources 按关键词 LIKE 预筛 active 知识条目（匹配条目文本或来源字段），
 	// 返回条目及其全部来源；limit ≤ 0 取实现默认，keywords 为空返回空切片。
@@ -238,6 +245,25 @@ type RecentRound struct {
 	UserEvent  event.Event // 轮次用户消息事件
 	FinalEvent event.Event // 轮次最终 assistant 文本事件
 	ToolCount  int         // 轮内工具相关事件数（工具结果与工具调用），0=纯文本轮
+}
+
+// AutoAbsorbScope 自动沉淀巡检候选窗口：按 (session_id, scope_id) 聚合页面活跃时间与双游标。
+type AutoAbsorbScope struct {
+	SessionID     string
+	ScopeID       string
+	URL           string
+	PageTitle     string
+	LastSeen      time.Time
+	EvaluatedSeq  int64
+	AbsorbedSeq   int64
+	SessionMaxSeq int64
+	FailCount     int
+}
+
+// RawEventRow session_events 表的原始反序列化行（含单调递增 seq）。
+type RawEventRow struct {
+	Seq   int64
+	Event event.Event
 }
 
 // NormalizeScopeID scope 身份的 URL 规范化（幂等）：去 fragment、scheme/host 小写、

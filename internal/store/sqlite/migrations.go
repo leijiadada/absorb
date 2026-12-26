@@ -22,7 +22,7 @@ import (
 
 // schemaVersion 本版本代码所支持的数据库 schema 版本。
 // 每次增改表结构或数据语义：migrations 追加一条，并把此常量 +1。
-const schemaVersion = 11
+const schemaVersion = 12
 
 // migration 一条前向迁移。Up 在单个事务内执行。
 type migration struct {
@@ -89,6 +89,11 @@ var migrations = []migration{
 		Version: 11,
 		Name:    "document_content_heading_marks",
 		Up:      migrateDocumentHeadingMarks,
+	},
+	{
+		Version: 12,
+		Name:    "auto_absorb_cursors",
+		Up:      migrateAutoAbsorbCursors,
 	},
 }
 

@@ -15,9 +15,8 @@ import (
 	"absorb-agent/internal/bridge"
 )
 
-// newTestHTTP 起一个注册了知识端点的 httptest 服务（内存之外落临时 SQLite）。
-// 预建来源会话 s1：M2.5 起保存链路有 L1 校验，createBody 里的 originSessionId 必须真实存在。
-func newTestHTTP(t *testing.T) *httptest.Server {
+// newTestHTTP 起一个注册了知识端点的 httptest 服务并返回对应的 Service（供自动沉淀写入路径测试）。
+func newTestHTTP(t *testing.T) (*httptest.Server, *Service) {
 	t.Helper()
 	st := newTestStore(t)
 	seedSession(t, st, "app", "user", "s1")
@@ -26,20 +25,9 @@ func newTestHTTP(t *testing.T) *httptest.Server {
 	NewHTTP(svc, "app", "user").Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, svc
 }
 
-// postBody JSON POST 快捷方法，返回响应（调用方负责 Close）。
-func postBody(t *testing.T, url, body string) *http.Response {
-	t.Helper()
-	resp, err := http.Post(url, "application/json", strings.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST %s: %v", url, err)
-	}
-	return resp
-}
-
-// decode 解析 JSON 响应体到 map（同时关闭 body）。
 func decode(t *testing.T, resp *http.Response) map[string]any {
 	t.Helper()
 	defer resp.Body.Close()
@@ -50,64 +38,59 @@ func decode(t *testing.T, resp *http.Response) map[string]any {
 	return m
 }
 
-const createBody = `{
-  "title": "checkpoint 机制",
-  "aiSummary": "WAL 通过 checkpoint 把日志并回主库",
-  "originSessionId": "s1",
-  "originEventId": "e1",
-  "sources": [{"sourceTitle": "SQLite WAL 文档", "sourceUrl": "https://example.invalid/wal",
-               "quoteText": "checkpoint 会把 WAL 中的内容写回数据库", "sourceSessionId": "s1", "sourceEventId": "e1"}]
-}`
+func sampleCreateInput() CreateInput {
+	return CreateInput{
+		Title:           "checkpoint 机制",
+		AISummary:       "WAL 通过 checkpoint 把日志并回主库",
+		OriginSessionID: "s1",
+		OriginEventID:   "e1",
+		Sources: []SourceInput{{
+			SourceTitle:     "SQLite WAL 文档",
+			SourceURL:       "https://example.invalid/wal",
+			QuoteText:       "checkpoint 会把 WAL 中的内容写回数据库",
+			SourceSessionID: "s1",
+			SourceEventID:   "e1",
+		}},
+	}
+}
 
-// TestHTTPCRUD 全链路：创建（201）→ 幂等命中（200, created=false）→ 列表 → 详情（含来源）
-// → 编辑（改提炼不改引用）→ 归档 → 删除（幂等）→ 404。
-func TestHTTPCRUD(t *testing.T) {
-	srv := newTestHTTP(t)
+// TestHTTPReadPatchDelete 全链路：服务端创建 → 列表 → 详情（含来源）
+// → 编辑（改提炼不改引用）→ 归档 → 删除（幂等）→ 404，并验证手动创建/草稿端点已下线。
+func TestHTTPReadPatchDelete(t *testing.T) {
+	srv, svc := newTestHTTP(t)
 	base := srv.URL
 
-	// 校验错误 → 400（缺 title）
-	resp := postBody(t, base+"/api/knowledge", `{"sources":[]}`)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("empty title status = %d, want 400", resp.StatusCode)
+	// 手动创建与草稿端点已彻底移除
+	resp, err := http.Post(base+"/api/knowledge", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("post /api/knowledge: %v", err)
 	}
 	resp.Body.Close()
-
-	resp = postBody(t, base+"/api/knowledge", createBody)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create status = %d, want 201", resp.StatusCode)
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/knowledge status = %d, want 405", resp.StatusCode)
 	}
-	m := decode(t, resp)
-	if m["created"] != true {
-		t.Fatalf("created = %v, want true", m["created"])
+	resp, err = http.Post(base+"/api/knowledge/draft", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("post /api/knowledge/draft: %v", err)
 	}
-	item := m["item"].(map[string]any)
-	id := item["id"].(string)
-	if id == "" {
-		t.Fatalf("item id empty")
-	}
-	if _, leak := item["dedupKey"]; leak {
-		t.Fatalf("dedupKey leaked to frontend")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST /api/knowledge/draft status = %d, want 404/405", resp.StatusCode)
 	}
 
-	// 幂等重复提交：200 + created=false + 同一条目
-	resp = postBody(t, base+"/api/knowledge", createBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("idempotent create status = %d, want 200", resp.StatusCode)
+	// 通过 Service 写入一条知识（模拟后台自动沉淀）
+	createdItem, created, err := svc.Create(context.Background(), "app", "user", sampleCreateInput())
+	if err != nil || !created {
+		t.Fatalf("svc.Create: err=%v created=%v", err, created)
 	}
-	m = decode(t, resp)
-	if m["created"] != false {
-		t.Fatalf("idempotent created = %v, want false", m["created"])
-	}
-	if dup := m["item"].(map[string]any)["id"]; dup != id {
-		t.Fatalf("idempotent id = %v, want same %s", dup, id)
-	}
+	id := createdItem.ID
 
 	// 列表：active 有 1 条；非法 status 400
-	resp, err := http.Get(base + "/api/knowledge?status=active")
+	resp, err = http.Get(base + "/api/knowledge?status=active")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	m = decode(t, resp)
+	m := decode(t, resp)
 	if len(m["items"].([]any)) != 1 {
 		t.Fatalf("active items = %v, want 1", m["items"])
 	}
@@ -126,6 +109,10 @@ func TestHTTPCRUD(t *testing.T) {
 		t.Fatalf("get: %v", err)
 	}
 	m = decode(t, resp)
+	itemMap := m["item"].(map[string]any)
+	if _, leak := itemMap["dedupKey"]; leak {
+		t.Fatalf("dedupKey leaked to frontend")
+	}
 	srcs := m["sources"].([]any)
 	if len(srcs) != 1 {
 		t.Fatalf("sources = %d, want 1", len(srcs))
@@ -193,36 +180,11 @@ func TestHTTPCRUD(t *testing.T) {
 		t.Fatalf("after delete status = %d, want 404", resp.StatusCode)
 	}
 	resp.Body.Close()
-
-	// 方法不符 → 405（ServeMux 自动带 Allow）
-	resp, err = http.Post(base+"/api/knowledge/"+id, "application/json", strings.NewReader("{}"))
-	if err != nil {
-		t.Fatalf("post to {id}: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("method mismatch status = %d, want 405", resp.StatusCode)
-	}
-}
-
-// TestHTTPCreateRejectsUnknownSession L1 校验：origin 会话不存在 → 400 + 固定中文提示。
-func TestHTTPCreateRejectsUnknownSession(t *testing.T) {
-	srv := newTestHTTP(t)
-	body := strings.Replace(createBody, `"originSessionId": "s1"`, `"originSessionId": "ghost"`, 1)
-	resp := postBody(t, srv.URL+"/api/knowledge", body)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("unknown origin session status = %d, want 400", resp.StatusCode)
-	}
-	m := decode(t, resp)
-	if msg, _ := m["message"].(string); !strings.Contains(msg, "来源会话不存在") {
-		t.Fatalf("message = %q, want 来源会话不存在提示", msg)
-	}
 }
 
 // TestHTTPOPTIONSPreflight 预检放行 PATCH/DELETE 且带正确方法集。
 func TestHTTPOPTIONSPreflight(t *testing.T) {
-	srv := newTestHTTP(t)
+	srv, _ := newTestHTTP(t)
 	req, _ := http.NewRequest(http.MethodOptions, srv.URL+"/api/knowledge", nil)
 	req.Header.Set("Access-Control-Request-Method", "PATCH")
 	resp, err := http.DefaultClient.Do(req)
@@ -238,16 +200,13 @@ func TestHTTPOPTIONSPreflight(t *testing.T) {
 	}
 }
 
-// TestHTTPEventsSSE 订阅 SSE 后做 创建→编辑→删除，按序收到三种事件；
-// 幂等命中不发事件。订阅先于写入建立（服务端 Flush 后客户端才拿到响应头），
-// 因此时序确定无竞态。
+// TestHTTPEventsSSE 订阅 SSE 后做 创建→幂等重复（静默）→编辑→删除，按序收到三种事件。
 func TestHTTPEventsSSE(t *testing.T) {
-	srv := newTestHTTP(t)
+	srv, svc := newTestHTTP(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/knowledge/events", nil)
-	// evResp 独立变量：后续 CRUD 请求不得覆盖，读流始终来自订阅响应
 	evResp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)
@@ -257,34 +216,35 @@ func TestHTTPEventsSSE(t *testing.T) {
 		t.Fatalf("content-type = %q", ct)
 	}
 
-	// 创建 → 幂等重复提交（静默，不发事件）→ 编辑 → 删除
-	var resp *http.Response
-	resp = postBody(t, srv.URL+"/api/knowledge", createBody)
-	id := decode(t, resp)["item"].(map[string]any)["id"].(string)
-	if resp = postBody(t, srv.URL+"/api/knowledge", createBody); resp.StatusCode != http.StatusOK {
-		t.Fatalf("idempotent status = %d, want 200", resp.StatusCode)
+	item, created, err := svc.Create(ctx, "app", "user", sampleCreateInput())
+	if err != nil || !created {
+		t.Fatalf("svc.Create: err=%v created=%v", err, created)
 	}
-	resp.Body.Close()
+	id := item.ID
+	if _, dupCreated, err := svc.Create(ctx, "app", "user", sampleCreateInput()); err != nil || dupCreated {
+		t.Fatalf("idempotent create: err=%v created=%v", err, dupCreated)
+	}
 	req, _ = http.NewRequest(http.MethodPatch, srv.URL+"/api/knowledge/"+id, strings.NewReader(`{"aiSummary":"改"}`))
-	if resp, err = http.DefaultClient.Do(req); err != nil {
+	if resp, err := http.DefaultClient.Do(req); err != nil {
 		t.Fatalf("patch: %v", err)
+	} else {
+		resp.Body.Close()
 	}
-	resp.Body.Close()
 	req, _ = http.NewRequest(http.MethodDelete, srv.URL+"/api/knowledge/"+id, nil)
-	if resp, err = http.DefaultClient.Do(req); err != nil {
+	if resp, err := http.DefaultClient.Do(req); err != nil {
 		t.Fatalf("delete: %v", err)
+	} else {
+		resp.Body.Close()
 	}
-	resp.Body.Close()
 
-	// 读流：期望恰好 3 帧，类型与顺序确定
 	reader := bufio.NewReader(evResp.Body)
 	want := []string{EventCreated, EventUpdated, EventDeleted}
 	for _, w := range want {
 		line, err := reader.ReadString('\n')
 		if err != nil {
-			t.Fatalf("read event %q: %v (frames may be missing/dropped)", w, err)
+			t.Fatalf("read event %q: %v", w, err)
 		}
-		if line == "\n" { // SSE 帧以空行收尾，跳过
+		if line == "\n" {
 			line, err = reader.ReadString('\n')
 			if err != nil {
 				t.Fatalf("read event %q after blank: %v", w, err)
@@ -304,12 +264,11 @@ func TestHTTPEventsSSE(t *testing.T) {
 			t.Fatalf("event %s missing item", w)
 		}
 	}
-	// 幂等提交的静默验证：短暂等待后流上不应再有数据帧
 	extra := make(chan string, 1)
 	go func() {
 		for {
 			line, _ := reader.ReadString('\n')
-			if line != "\n" { // 跳过帧尾空行，只认数据行
+			if line != "\n" {
 				extra <- line
 				return
 			}
@@ -321,12 +280,10 @@ func TestHTTPEventsSSE(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	cancel()
-	// 丢弃剩余读取错误（ctx 取消所致），确保 body 已关闭
 	_, _ = io.Copy(io.Discard, evResp.Body)
 }
 
-// TestBridgeExtraRoutes 端到端：bridge.Deps.Extra 整组注册后知识端点经桥可达，
-// 堵 main.go 装配盲区（单测不覆盖路由装配）。
+// TestBridgeExtraRoutes 端到端：bridge.Deps.Extra 整组注册后知识端点经桥可达。
 func TestBridgeExtraRoutes(t *testing.T) {
 	svc := NewService(newTestStore(t))
 	b := bridge.New(0, "test", "", bridge.Deps{Extra: NewHTTP(svc, "app", "user").Register})

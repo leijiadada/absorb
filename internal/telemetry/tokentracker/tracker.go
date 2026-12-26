@@ -15,11 +15,12 @@ import (
 	"absorb-agent/internal/log"
 )
 
-// Kind 用量上报的三类调用点（对应 token_usage.kind 列）。
+// Kind 用量上报的调用点分类（对应 token_usage.kind 列）。
 const (
-	KindChat    = "chat"    // 问答主链路（AskHandler 最终 assistant 事件）
-	KindDraft   = "draft"   // 知识草稿生成（KnowledgeDraftFn）
-	KindSummary = "summary" // 会话摘要（summarizer report hook）
+	KindChat       = "chat"        // 问答主链路（AskHandler 最终 assistant 事件）
+	KindDraft      = "draft"       // 目录检索/草稿辅助调用
+	KindSummary    = "summary"     // 会话摘要（summarizer report hook）
+	KindAutoAbsorb = "auto_absorb" // 后台自动知识沉淀（门控 + 无损合并）
 )
 
 // Usage 单次调用的 token 用量（字段映射框架 model.Usage，本包保持与框架类型解耦）。

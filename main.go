@@ -137,11 +137,15 @@ type coreRuntime struct {
 	dm         *chat.DynamicModel
 	reg        *chat.RunRegistry
 	bridge     *bridge.Bridge
+	autoAbsorb *knowledge.AutoAbsorber
 	token      string
 }
 
 // Close 按初始化逆序释放公共核心资源（幂等）。
 func (rt *coreRuntime) Close() {
+	if rt.autoAbsorb != nil {
+		rt.autoAbsorb.Stop()
+	}
 	if rt.runner != nil {
 		_ = rt.runner.Close()
 	}
@@ -179,13 +183,14 @@ func initRuntime(cfgPath string) *coreRuntime {
 
 	r, sessionSvc, prompt, memReader, memGate, dm := startCore(cfg, cfgPath, proxyFn)
 
-	br, token, reg, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memReader, memGate)
+	br, token, reg, absorber, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memReader, memGate)
 	if err != nil {
 		_ = r.Close()
 		_ = sessionSvc.Close()
 		obs.Close()
 		log.Fatalf("build HTTP bridge failed: %v", err)
 	}
+	absorber.Start()
 
 	return &coreRuntime{
 		cfg:        cfg,
@@ -198,6 +203,7 @@ func initRuntime(cfgPath string) *coreRuntime {
 		dm:         dm,
 		reg:        reg,
 		bridge:     br,
+		autoAbsorb: absorber,
 		token:      token,
 	}
 }
@@ -212,17 +218,26 @@ func buildBridge(
 	dm *chat.DynamicModel,
 	memReader memory.Reader,
 	memGate *chat.MemoryGate,
-) (*bridge.Bridge, string, *chat.RunRegistry, error) {
+) (*bridge.Bridge, string, *chat.RunRegistry, *knowledge.AutoAbsorber, error) {
 	token, err := bridge.GenerateToken()
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("generate bridge token: %w", err)
+		return nil, "", nil, nil, fmt.Errorf("generate bridge token: %w", err)
 	}
 	reg := chat.NewRunRegistry()
 	// 知识持久化与 OKF 目录召回：复用后台模型视图（不继承主问答思考配置，失败自动降级规则词法）
 	ksvc := knowledge.NewService(sessionSvc.Storage()).
 		SetIndexPicker(knowledge.NewLLMIndexPicker(dm.Background()))
-	kapi := knowledge.NewHTTP(ksvc, chat.AppName, chat.UserID).
-		SetDraft(knowledge.NewDraftFn(dm))
+	kapi := knowledge.NewHTTP(ksvc, chat.AppName, chat.UserID)
+	// 后台静默自动沉淀：复用主模型（保留思考开关），按页静默巡检 + 启动补扫
+	aaCfg := cfgH.Get().AutoAbsorb
+	absorber := knowledge.NewAutoAbsorber(
+		ksvc, sessionSvc.Storage(), dm, chat.AppName, chat.UserID,
+		knowledge.WithBusyChecker(reg.IsBusy),
+		knowledge.WithEnabledFunc(func() bool { return cfgH.Get().AutoAbsorb.On() }),
+		knowledge.WithIdleAfter(aaCfg.IdleDuration()),
+		knowledge.WithSweepInterval(aaCfg.SweepInterval()),
+		knowledge.WithStartupLimit(aaCfg.StartupMax()),
+	)
 	// 文档准备端点：代理与内容上限经 cfgH 实时读取
 	docAPI := newDocumentAPI(
 		sessionSvc,
@@ -256,7 +271,7 @@ func buildBridge(
 			}
 		},
 	})
-	return br, token, reg, nil
+	return br, token, reg, absorber, nil
 }
 
 // resolveCLIPortDir 计算 CLI 模式的端口与 token 文件目录（优先数据库目录，兜底日志目录）。

@@ -177,6 +177,54 @@ func (ss *sqliteStore) UpdateKnowledgeText(ctx context.Context, app, user, id, t
 	return err
 }
 
+// AppendKnowledgeSources 向已有条目追加来源（1:N 合并演进用），单事务写入并刷新条目 updated_at。
+// 同条目内已存在相同 (source_url, quote_text) 时静默跳过，避免多次合并产生重复来源行。
+func (ss *sqliteStore) AppendKnowledgeSources(ctx context.Context, app, user, itemID string, sources []*storage.KnowledgeSource) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	tx, err := ss.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	inserted := 0
+	for _, src := range sources {
+		if src == nil {
+			continue
+		}
+		var dup int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM knowledge_sources
+			 WHERE app_name=? AND user_id=? AND item_id=? AND source_url=? AND quote_text=?`,
+			app, user, itemID, src.SourceURL, src.QuoteText).Scan(&dup); err != nil {
+			return err
+		}
+		if dup > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO knowledge_sources(`+knowledgeSourceCols+`)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			src.ID, itemID, app, user, src.SourceType, src.SourceTitle, src.SourceURL,
+			src.QuoteText, src.SourceSessionID, src.SourceEventID, src.SourceDocumentID, now); err != nil {
+			return err
+		}
+		inserted++
+	}
+	if inserted > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE knowledge_items SET updated_at=? WHERE app_name=? AND user_id=? AND id=?`,
+			now, app, user, itemID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // SetKnowledgeStatus 归档/重开（软删除语义），刷新 updated_at。
 func (ss *sqliteStore) SetKnowledgeStatus(ctx context.Context, app, user, id, status string) error {
 	ss.mu.Lock()

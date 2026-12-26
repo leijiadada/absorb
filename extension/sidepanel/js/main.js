@@ -10,13 +10,12 @@ import { initDocCard } from './doccard.js';
 import { initWebChips } from './webchips.js';
 import { selectPageImages, downloadPageImages } from './page-images.js';
 import { refreshPageSnapshot } from './page-context.js';
-import { keepContextFrom, attachKnowledgeEntry, attachAssociations } from './knowledge.js';
+import { attachAssociations } from './knowledge.js';
 import { handleFigAction, attachFigToolbar } from './figToolbar.js';
 import { renderAssistantContentWithVisual, decorateMermaidWithVisual } from './visual/assistant-content.js';
 import { uploadMirror, refreshRemoteIndex, loadRemoteSession, remoteOnlyStubs } from './sync.js';
 
-function attachKnowledgeToAssistant(node, session, userMsg, assistantMsg, associations) {
-  attachKnowledgeEntry(node, keepContextFrom(session, userMsg, assistantMsg));
+function attachKnowledgeToAssistant(node, _session, _userMsg, _assistantMsg, associations) {
   if (associations && associations.candidates && associations.candidates.length) {
     attachAssociations(node, associations);
   }

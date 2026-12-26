@@ -272,7 +272,25 @@ CREATE TABLE IF NOT EXISTS document_index_state (
 `
 
 // schemaDDL 全新库的完整建库 DDL。
-const schemaDDL = baseSchemaDDL + knowledgeTablesDDL + documentsDDL + TraceTablesDDL + extMirrorDDL + tokenUsageDDL + documentContentsDDL + documentIndexDDL + chunkVectorsDDL
+const schemaDDL = baseSchemaDDL + knowledgeTablesDDL + documentsDDL + TraceTablesDDL + extMirrorDDL + tokenUsageDDL + documentContentsDDL + documentIndexDDL + chunkVectorsDDL + autoAbsorbCursorsDDL
+
+// autoAbsorbCursorsDDL 自动知识沉淀双游标表：按 (app, user, session, scope) 持久追踪
+// evaluated_seq（上次门控检查水位）与 absorbed_seq（上次真正沉淀/合并水位）。
+const autoAbsorbCursorsDDL = `
+CREATE TABLE IF NOT EXISTS auto_absorb_cursors (
+	app_name      TEXT NOT NULL,
+	user_id       TEXT NOT NULL,
+	session_id    TEXT NOT NULL,
+	scope_id      TEXT NOT NULL,
+	evaluated_seq INTEGER NOT NULL DEFAULT 0,
+	absorbed_seq  INTEGER NOT NULL DEFAULT 0,
+	fail_count    INTEGER NOT NULL DEFAULT 0,
+	updated_at    INTEGER NOT NULL,
+	PRIMARY KEY (app_name, user_id, session_id, scope_id)
+);
+CREATE INDEX IF NOT EXISTS idx_auto_absorb_cursors_updated
+ON auto_absorb_cursors(app_name, user_id, updated_at);
+`
 
 // chunkVectorsDDL 文档 chunk 向量表：vector 为 float32 little-endian BLOB，
 // 复合主键 (chunk_id, model) 允许不同 embedding 模型的向量共存而不冲突。
@@ -314,5 +332,11 @@ func migrateExtMirror(ctx context.Context, tx *sql.Tx) error {
 // migrateDocumentContents 0007：建 document_contents 表。
 func migrateDocumentContents(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, documentContentsDDL)
+	return err
+}
+
+// migrateAutoAbsorbCursors 0012：建 auto_absorb_cursors 表。
+func migrateAutoAbsorbCursors(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, autoAbsorbCursorsDDL)
 	return err
 }

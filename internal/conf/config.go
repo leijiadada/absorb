@@ -3,6 +3,7 @@ package conf
 import (
 	"os"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,6 +33,7 @@ type Config struct {
 	Skills     SkillsConfig     `yaml:"skills"`
 	Summary    SummaryConfig    `yaml:"summary"`
 	WorkingSet WorkingSetConfig `yaml:"working_set"`
+	AutoAbsorb AutoAbsorbConfig `yaml:"auto_absorb"`
 	Upgrade    UpgradeConfig    `yaml:"upgrade"`
 	Proxy      ProxyConfig      `yaml:"proxy"`
 	Fetch      FetchConfig      `yaml:"fetch"`
@@ -98,6 +100,41 @@ func (c WorkingSetConfig) L1Tokens() int {
 		return c.L1MaxTokens
 	}
 	return 16000
+}
+
+// AutoAbsorbConfig 后台自动知识沉淀配置（不写 auto_absorb 段即默认启用）。
+type AutoAbsorbConfig struct {
+	Enabled              *bool `yaml:"enabled"`                // 指针三态：未设置=启用，显式 false 关闭
+	IdleMinutes          int   `yaml:"idle_minutes"`           // 单页静默结算分钟数，0=默认 15
+	SweepIntervalMinutes int   `yaml:"sweep_interval_minutes"` // 周期巡检间隔分钟数，0=默认 5
+	StartupLimit         int   `yaml:"startup_limit"`          // 启动补扫单次上限，0=默认 3
+}
+
+// On 返回开关有效值（未设置 = 启用）。
+func (c AutoAbsorbConfig) On() bool { return c.Enabled == nil || *c.Enabled }
+
+// IdleDuration 返回静默结算时长（0 = 默认 15 分钟）。
+func (c AutoAbsorbConfig) IdleDuration() time.Duration {
+	if c.IdleMinutes > 0 {
+		return time.Duration(c.IdleMinutes) * time.Minute
+	}
+	return 15 * time.Minute
+}
+
+// SweepInterval 返回周期巡检间隔（0 = 默认 5 分钟）。
+func (c AutoAbsorbConfig) SweepInterval() time.Duration {
+	if c.SweepIntervalMinutes > 0 {
+		return time.Duration(c.SweepIntervalMinutes) * time.Minute
+	}
+	return 5 * time.Minute
+}
+
+// StartupMax 返回启动补扫单次最多处理的窗口数（0 = 默认 3）。
+func (c AutoAbsorbConfig) StartupMax() int {
+	if c.StartupLimit > 0 {
+		return c.StartupLimit
+	}
+	return 3
 }
 
 // SummaryConfig 跨文章长会话摘要压缩配置（不写 summary 段即启用默认阈值）。

@@ -10,9 +10,15 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/model"
 
 	"absorb-agent/internal/log"
+	"absorb-agent/internal/store"
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/telemetry/tokentracker"
 )
+
+// ModelResolver 运行时模型解析契约：供后台目录路由与自动沉淀读取当前默认模型标识。
+type ModelResolver interface {
+	Current(ctx context.Context) (model.Model, *store.ModelConfig, error)
+}
 
 // IndexPicker OKF 风格个人知识目录选择器：基于精炼目录与当前阅读上下文挑选实质相关的条目 ID。
 type IndexPicker interface {

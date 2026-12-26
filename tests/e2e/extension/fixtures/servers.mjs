@@ -35,15 +35,10 @@ function readBody(req) {
 
 // ---------- mock 桥（桌面端 HTTP API 替身） ----------
 
-// 最近一次 /api/ask payload：scope-isolation / knowledge 用例用它断言请求归属
+// 最近一次 /api/ask payload：scope-isolation 用例用它断言请求归属
 export let lastAsk = null;
 // /api/ask 请求历史（调试用，cap 6，/__ask-script null 时重置）
 let askHistory = [];
-// 最近一次 /api/knowledge payload；originEventId 已保存集合（模拟服务端幂等去重）
-let lastSave = null;
-const savedEvents = new Set();
-// /api/knowledge 故障注入开关（保存失败提示用例）
-let knowledgeFail = false;
 // /api/capabilities 覆盖开关（W8 非视觉模型路径回归）：null=默认放开图片链路
 let capsOverride = null;
 // 用例可经 POST /__ask-script 定制 SSE 事件序列（超时/断流/错误码等场景）
@@ -127,9 +122,6 @@ const mock = http.createServer(async (req, res) => {
         // 还原默认脚本的同时重置全部 mock 记录态，杜绝跨 spec 文件泄漏
         // （同名 question 会让 pollLastAsk 命中上一个 spec 的陈旧 lastAsk）
         lastAsk = null;
-        lastSave = null;
-        savedEvents.clear();
-        knowledgeFail = false;
         lastPrepare = null;
         prepareScript = null;
         lastVisualEvents = null;
@@ -179,11 +171,6 @@ const mock = http.createServer(async (req, res) => {
         ]
       });
     }
-    case '/__last-save':
-      return json(res, { lastSave });
-    case '/__knowledge-fail':
-      knowledgeFail = !!body?.on;
-      return json(res, { ok: true, knowledgeFail });
     case '/__caps':
       // 覆盖 /api/capabilities 的 imageSupport（null 还原默认放开）；面板重开生效
       capsOverride = body === null ? null : !!body?.imageSupport;
@@ -206,21 +193,6 @@ const mock = http.createServer(async (req, res) => {
       // ask_user 续答（官方 HITL）：记录 payload 供断言，剧本按调用次序消费
       lastAnswer = body;
       return sse(res, answerScripts.shift() || defaultAnswerScript(body));
-    }
-    case '/api/knowledge/draft':
-      return json(res, { ok: true, title: 'E2E 草稿标题', summary: 'E2E 草稿摘要' });
-    case '/api/knowledge': {
-      if (knowledgeFail) {
-        return json(res, { error: 'mock bridge: knowledge down' }, 500);
-      }
-      lastSave = body;
-      const dup = !!(body?.originEventId && savedEvents.has(body.originEventId));
-      if (body?.originEventId) savedEvents.add(body.originEventId);
-      return json(
-        res,
-        { created: !dup, item: { id: 'mock-kb-1', title: body?.title, aiSummary: body?.aiSummary } },
-        dup ? 200 : 201,
-      );
     }
     default:
       return json(res, { error: `mock bridge: no route ${req.method} ${url.pathname}` }, 404);

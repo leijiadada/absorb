@@ -178,6 +178,80 @@ func (s *Service) Update(ctx context.Context, app, user, id, title, aiSummary, u
 	return nil
 }
 
+// Merge 自动沉淀合并更新：更新条目文本并追加新来源（同 URL+quote 自动去重），
+// 原有来源不可变地保留，最后发一次 EventUpdated。
+func (s *Service) Merge(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string, sources []SourceInput) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Errorf("%w: title is required", ErrValidation)
+	}
+	if _, _, err := s.Get(ctx, app, user, id); err != nil {
+		return err
+	}
+	if err := s.st.UpdateKnowledgeText(ctx, app, user, id, title, aiSummary, userUnderstanding); err != nil {
+		return err
+	}
+	if len(sources) > 0 {
+		built, err := s.buildSources(ctx, app, user, id, sources)
+		if err != nil {
+			return err
+		}
+		if err := s.st.AppendKnowledgeSources(ctx, app, user, id, built); err != nil {
+			return err
+		}
+	}
+	if item, _, gerr := s.Get(ctx, app, user, id); gerr == nil {
+		s.emit(KnowledgeEvent{Kind: EventUpdated, Item: item})
+	}
+	return nil
+}
+
+// buildSources 将 SourceInput 转为存储行并按 URL 维护 documents 锚点。
+func (s *Service) buildSources(ctx context.Context, app, user, itemID string, in []SourceInput) ([]*storage.KnowledgeSource, error) {
+	docIDs := make(map[string]string)
+	for _, src := range in {
+		u := strings.TrimSpace(src.SourceURL)
+		if u == "" {
+			continue
+		}
+		if _, ok := docIDs[u]; ok {
+			continue
+		}
+		doc, err := s.st.UpsertDocument(ctx, app, user, u, strings.TrimSpace(src.SourceTitle))
+		if err != nil {
+			return nil, err
+		}
+		docIDs[u] = doc.ID
+	}
+	sources := make([]*storage.KnowledgeSource, 0, len(in))
+	for i, src := range in {
+		typ := src.SourceType
+		if typ == "" {
+			typ = storage.KnowledgeSourceQuote
+		}
+		quote := strings.TrimSpace(src.QuoteText)
+		if typ == storage.KnowledgeSourceConversation {
+			quote = "" // 服务端不变量：对话来源不携带任何"伪摘录"
+		} else if quote == "" {
+			return nil, fmt.Errorf("%w: source[%d].quote is required", ErrValidation, i)
+		}
+		sources = append(sources, &storage.KnowledgeSource{
+			ID:               newID(),
+			ItemID:           itemID,
+			AppName:          app,
+			UserID:           user,
+			SourceType:       typ,
+			SourceTitle:      src.SourceTitle,
+			SourceURL:        src.SourceURL,
+			QuoteText:        quote,
+			SourceSessionID:  src.SourceSessionID,
+			SourceEventID:    src.SourceEventID,
+			SourceDocumentID: docIDs[strings.TrimSpace(src.SourceURL)],
+		})
+	}
+	return sources, nil
+}
+
 // SetStatus 归档 / 重新打开。
 func (s *Service) SetStatus(ctx context.Context, app, user, id, status string) error {
 	if status != storage.KnowledgeStatusActive && status != storage.KnowledgeStatusArchived {
