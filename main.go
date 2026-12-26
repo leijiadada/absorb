@@ -218,8 +218,9 @@ func buildBridge(
 		return nil, "", nil, fmt.Errorf("generate bridge token: %w", err)
 	}
 	reg := chat.NewRunRegistry()
-	// 知识持久化端点
-	ksvc := knowledge.NewService(sessionSvc.Storage())
+	// 知识持久化与 OKF 目录召回：复用后台模型视图（不继承主问答思考配置，失败自动降级规则词法）
+	ksvc := knowledge.NewService(sessionSvc.Storage()).
+		SetIndexPicker(knowledge.NewLLMIndexPicker(dm.Background()))
 	kapi := knowledge.NewHTTP(ksvc, chat.AppName, chat.UserID).
 		SetDraft(knowledge.NewDraftFn(dm))
 	// 文档准备端点：代理与内容上限经 cfgH 实时读取

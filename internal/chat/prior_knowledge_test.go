@@ -214,3 +214,110 @@ func TestPrepareInvocationPageTitleFilled(t *testing.T) {
 		t.Errorf("页面标题应参与检索并召回对应知识: %+v", prep.KnowledgeResult.Candidates)
 	}
 }
+
+// TestPrepareInvocationCompareItemIDPinnedAndExcludedFromAssoc 验证点击「比较新旧理解」透传 compareItemId：
+// 1. 即使问题中不含任何命中关键词，被比较条目仍按 ID 精准注入 Prompt；
+// 2. 即使关键词命中了被比较条目，该条目也必须从 associations 卡片候选中排除，不重复弹相同比较卡片。
+func TestPrepareInvocationCompareItemIDPinnedAndExcludedFromAssoc(t *testing.T) {
+	svc, err := store.NewSessionService(filepath.Join(t.TempDir(), "session.db"))
+	if err != nil {
+		t.Fatalf("NewSessionService: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	ctx := context.Background()
+	it := &storage.KnowledgeItem{
+		ID: "k-cmp", AppName: AppName, UserID: UserID,
+		Title:             "检索质量决定 RAG 效果",
+		UserUnderstanding: "我认为检索比换模型更关键",
+		AISummary:         "检索质量直接影响 RAG 准确率",
+		Status:            storage.KnowledgeStatusActive,
+		DedupKey:          "dk-cmp",
+	}
+	ks := knowledge.NewService(svc.Storage())
+	if _, _, err := svc.Storage().CreateKnowledge(ctx, AppName, UserID, it, []*storage.KnowledgeSource{{
+		ID: "src-cmp", ItemID: it.ID, AppName: AppName, UserID: UserID,
+		SourceType: storage.KnowledgeSourceQuote, SourceTitle: "RAG 实践", QuoteText: "先优化检索再换模型",
+	}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// 场景 1：问题完全改写（不含关键词），仍按 compareItemId 精准注入 Prompt
+	prep1, err := PrepareInvocation(ctx, AppName, UserID, InvocationInput{
+		Question:      "帮我对比一下新旧看法",
+		SessionID:     "sess-cmp-1",
+		CompareItemID: "k-cmp",
+	}, InvocationDeps{SessionSvc: svc, Prompt: NewPromptBuilder(""), Knowledge: ks})
+	if err != nil {
+		t.Fatalf("PrepareInvocation(rewritten): %v", err)
+	}
+	if !strings.Contains(prep1.Message.Content, "我认为检索比换模型更关键") {
+		t.Errorf("compareItemId 应精准注入 Prompt，实际:\n%s", prep1.Message.Content)
+	}
+	for _, c := range prep1.KnowledgeResult.Candidates {
+		if c.ItemID == "k-cmp" {
+			t.Errorf("compareItemId 不应再出现在 associations 候选中: %+v", prep1.KnowledgeResult.Candidates)
+		}
+	}
+
+	// 场景 2：问题包含标题关键词（检索必然命中 k-cmp），仍应从 associations 中排除
+	prep2, err := PrepareInvocation(ctx, AppName, UserID, InvocationInput{
+		Question:      "把当前内容和「检索质量决定 RAG 效果」比较一下",
+		SessionID:     "sess-cmp-2",
+		CompareItemID: "k-cmp",
+	}, InvocationDeps{SessionSvc: svc, Prompt: NewPromptBuilder(""), Knowledge: ks})
+	if err != nil {
+		t.Fatalf("PrepareInvocation(keyword-hit): %v", err)
+	}
+	if !strings.Contains(prep2.Message.Content, "<prior_knowledge>") {
+		t.Errorf("比较轮 Prompt 仍应包含 <prior_knowledge>")
+	}
+	for _, c := range prep2.KnowledgeResult.Candidates {
+		if c.ItemID == "k-cmp" {
+			t.Errorf("关键词命中时 compareItemId 仍必须从 associations 排除: %+v", prep2.KnowledgeResult.Candidates)
+		}
+	}
+}
+
+// TestAssocTrackerSessionScopeDedup 验证同会话同 scope 不重复弹同一条关联卡片，
+// 切到新文章 scope 或新会话后重新允许展示。
+func TestAssocTrackerSessionScopeDedup(t *testing.T) {
+	tr := newAssocTracker()
+	res := KnowledgeRetrievalResult{
+		Kind: knowledge.RetrievalKindQuestion,
+		Candidates: []*knowledge.RetrievalCandidate{
+			{ItemID: "k1", Title: "知识 1"},
+			{ItemID: "k2", Title: "知识 2"},
+		},
+	}
+
+	// 首次：全部保留
+	first := tr.filterUnseen("s1", "scope-a", res)
+	if len(first.Candidates) != 2 {
+		t.Fatalf("first emit = %d, want 2", len(first.Candidates))
+	}
+
+	// 同会话同 scope 再次命中相同条目：全部去重，不再刷屏
+	second := tr.filterUnseen("s1", "scope-a", res)
+	if len(second.Candidates) != 0 {
+		t.Fatalf("second emit same scope = %d, want 0", len(second.Candidates))
+	}
+
+	// 同会话同 scope 出现新条目 k3：仅下发 k3
+	withNew := KnowledgeRetrievalResult{
+		Kind: knowledge.RetrievalKindQuestion,
+		Candidates: []*knowledge.RetrievalCandidate{
+			{ItemID: "k1", Title: "知识 1"},
+			{ItemID: "k3", Title: "知识 3"},
+		},
+	}
+	third := tr.filterUnseen("s1", "scope-a", withNew)
+	if len(third.Candidates) != 1 || third.Candidates[0].ItemID != "k3" {
+		t.Fatalf("third emit should only include k3, got %+v", third.Candidates)
+	}
+
+	// 切换到另一篇文章（scope-b）：允许重新提示 k1/k2
+	otherScope := tr.filterUnseen("s1", "scope-b", res)
+	if len(otherScope.Candidates) != 2 {
+		t.Fatalf("other scope emit = %d, want 2", len(otherScope.Candidates))
+	}
+}

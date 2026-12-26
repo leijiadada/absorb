@@ -79,6 +79,9 @@ function bindDomEvents() {
   _domBound = true;
 
   els.questionInput.addEventListener('input', () => {
+    if (!els.questionInput.textContent.trim() && els.questionInput.dataset) {
+      delete els.questionInput.dataset.compareItemId;
+    }
     updatePlaceholder();
     updateAskBtn();
     syncDraft();

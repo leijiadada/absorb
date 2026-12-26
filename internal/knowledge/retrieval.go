@@ -108,8 +108,79 @@ const (
 // 生产不调用（SearchRelevant 惰性取规则源）。
 func (s *Service) SetKeywordSource(ks KeywordSource) { s.ks = ks }
 
-// SearchRelevant 执行相关知识检索，返回按分数与更新时间排序的候选及实际使用的关键词。
+// SearchRelevant 执行相关知识检索：配置了 IndexPicker 时优先走 OKF 精炼目录检索
+// （失败或超时自动降级到规则词法检索），未配置时直接走规则词法检索。
 func (s *Service) SearchRelevant(ctx context.Context, app, user string, q RetrievalQuery, opts RetrievalOptions) ([]*RetrievalCandidate, []string, error) {
+	if opts.Limit <= 0 {
+		opts.Limit = defaultLimit
+	}
+	if opts.MinScore <= 0 {
+		opts.MinScore = defaultMinScore
+	}
+
+	if s.picker != nil {
+		cands, ok := s.searchByOKFIndex(ctx, app, user, q, opts.Limit)
+		if ok {
+			return cands, nil, nil
+		}
+	}
+
+	return s.searchByKeywords(ctx, app, user, q, opts)
+}
+
+func (s *Service) searchByOKFIndex(ctx context.Context, app, user string, q RetrievalQuery, limit int) ([]*RetrievalCandidate, bool) {
+	items, err := s.st.ListKnowledge(ctx, app, user, storage.KnowledgeStatusActive)
+	if err != nil {
+		log.Warnf("[Absorb] okf index list knowledge failed, fallback to lexical: %v", err)
+		return nil, false
+	}
+	if len(items) == 0 {
+		return nil, true // 知识库为空，跳过模型调用
+	}
+	indexText := BuildOKFIndex(items)
+	if indexText == "" {
+		return nil, true
+	}
+	ids, err := s.picker.Pick(ctx, indexText, q, limit)
+	if err != nil {
+		log.Warnf("[Absorb] okf index pick failed, fallback to lexical: %v", err)
+		return nil, false
+	}
+	if len(ids) == 0 {
+		log.Infof("knowledge-retrieval: mode=okf kind=%s items=%d picked=0（无可靠关联，静默）", q.Kind, len(items))
+		return nil, true
+	}
+
+	cands := make([]*RetrievalCandidate, 0, len(ids))
+	for i, id := range ids {
+		item, sources, gerr := s.st.GetKnowledge(ctx, app, user, id)
+		if gerr != nil || item == nil || item.Status != storage.KnowledgeStatusActive {
+			continue
+		}
+		var topSrc *storage.KnowledgeSource
+		for _, src := range sources {
+			if src != nil && strings.TrimSpace(src.QuoteText) != "" {
+				topSrc = src
+				break
+			}
+		}
+		if topSrc == nil && len(sources) > 0 {
+			topSrc = sources[0]
+		}
+		cands = append(cands, &RetrievalCandidate{
+			ItemID:            item.ID,
+			Title:             item.Title,
+			AISummary:         item.AISummary,
+			UserUnderstanding: item.UserUnderstanding,
+			TopSource:         topSrc,
+			Score:             len(ids) - i,
+		})
+	}
+	log.Infof("knowledge-retrieval: mode=okf kind=%s items=%d picked=%d", q.Kind, len(items), len(cands))
+	return cands, true
+}
+
+func (s *Service) searchByKeywords(ctx context.Context, app, user string, q RetrievalQuery, opts RetrievalOptions) ([]*RetrievalCandidate, []string, error) {
 	ks := s.ks
 	if ks == nil {
 		ks = NewRuleKeywordSource()
@@ -123,12 +194,6 @@ func (s *Service) SearchRelevant(ctx context.Context, app, user string, q Retrie
 		log.Infof("knowledge-retrieval: kind=%s input_len=%d empty_keywords（不检索）",
 			q.Kind, len(q.Query)+len(q.SelectedText)+len(q.UserQuestion))
 		return nil, kws, nil
-	}
-	if opts.Limit <= 0 {
-		opts.Limit = defaultLimit
-	}
-	if opts.MinScore <= 0 {
-		opts.MinScore = defaultMinScore
 	}
 
 	hits, err := s.st.SearchKnowledgeWithSources(ctx, app, user, kws, 0)

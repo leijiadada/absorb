@@ -473,7 +473,7 @@ function buildAssocItem(c) {
   cmp.type = 'button';
   cmp.className = 'assoc-compare';
   cmp.textContent = t('knowledge.assocCompare');
-  cmp.addEventListener('click', () => prefillCompare(c.title || ''));
+  cmp.addEventListener('click', () => prefillCompare(c.title || '', c.itemId || ''));
   actions.appendChild(cmp);
   item.appendChild(actions);
   return item;
@@ -485,10 +485,12 @@ function clipText(s, n) {
   return r.length > n ? r.slice(0, n).join('') + '…' : r.join('');
 }
 
-// 把比较式提问预填进输入框并聚焦末尾，不自动发送
-function prefillCompare(title) {
+// 把比较式提问预填进输入框并聚焦末尾，同时挂上 compareItemId 供后端精准加载并去重关联卡片
+function prefillCompare(title, itemId = '') {
   const el = document.getElementById('questionInput');
   if (!el) return;
+  if (itemId) el.dataset.compareItemId = String(itemId);
+  else delete el.dataset.compareItemId;
   el.textContent = t('knowledge.assocComparePrompt', { title });
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.focus();

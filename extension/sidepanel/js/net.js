@@ -229,7 +229,7 @@ export async function fetchCapabilities() {
 
 // 调用 /api/ask 并解析 SSE 流；返回 { sessionId, requestId, associations, pending, askUser, broken }。
 // broken=true 表示流中途断开未收到 done。ctxQuotes 首条作为页面缓存主源，全部引用经 quoteTexts 随行。
-export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasoning, externalSignal, onSession, page, images = [], onPhase = null) {
+export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasoning, externalSignal, onSession, page, images = [], onPhase = null, compareItemId = '') {
   const quotes = Array.isArray(ctxQuotes) ? ctxQuotes : [];
   // 问题中标签占位 [[n]] 的替换形态：
   // 单条引用 → 材料开头短摘要作锚点，问题自然通顺，且模型不会模仿输出【引用n】编号泄漏给用户；
@@ -275,6 +275,7 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
     context,
     sessionId: sessionId || ''
   };
+  if (compareItemId) payload.compareItemId = String(compareItemId).trim();
   if (page && page.url) payload.page = getHost().document.toPagePayload(page);
   // 后端按 images[].id 关联 question 中的 [[absorb-image:id]] 占位符产出有序内容块
   if (Array.isArray(images) && images.length) {

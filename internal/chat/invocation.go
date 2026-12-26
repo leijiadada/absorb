@@ -109,11 +109,12 @@ type PageInput struct {
 // InvocationInput 一次问答的请求输入：/api/ask 请求体与评估用例共用同一形状，
 // 保证评估路径与生产一致（评估侧由 SessionInput.State 映射而来）。
 type InvocationInput struct {
-	Question  string        `json:"question"`
-	Images    []ImageInput  `json:"images"`
-	Context   *ContextInput `json:"context"`
-	Page      *PageInput    `json:"page"`
-	SessionID string        `json:"sessionId"`
+	Question      string        `json:"question"`
+	Images        []ImageInput  `json:"images"`
+	Context       *ContextInput `json:"context"`
+	Page          *PageInput    `json:"page"`
+	SessionID     string        `json:"sessionId"`
+	CompareItemID string        `json:"compareItemId"` // 点击「比较新旧理解」时显式指定的知识条目 ID
 }
 
 // InvocationDeps 组装所需的运行时依赖：生产 AskHandler 与评估入口注入同一套实例。
@@ -197,8 +198,8 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 
 	askCtx.UserProfile = loadUserProfile(deps.ProfilePath, deps.MemoryGate)
 	askCtx.RelatedMemories = searchRelatedMemories(ctx, app, user, askCtx.Question, deps.MemoryReader)
-	knowledgeResult := searchPriorKnowledge(ctx, app, user, askCtx, deps.Knowledge)
-	askCtx.PriorKnowledge = toPriorKnowledge(knowledgeResult.Candidates)
+	priorItems, knowledgeResult := resolvePriorKnowledge(ctx, app, user, askCtx, in.CompareItemID, deps.Knowledge)
+	askCtx.PriorKnowledge = priorItems
 
 	prompt := pb.BuildUserMessage(askCtx)
 	log.Debugf("[Absorb] [%s] prompt:\n%s\n---", pb.ID(), prompt)
@@ -517,12 +518,84 @@ func searchRelatedMemories(ctx context.Context, app, user, question string, read
 	return out
 }
 
-// priorKnowledgeRecallTimeout 生成前检索的预算上限：检索是旁路增强，
-// 超时/失败一律降级为空结果，不影响主问答。
-const priorKnowledgeRecallTimeout = 250 * time.Millisecond
+// priorKnowledgeRecallTimeout 生成前知识召回的预算上限（兼顾 OKF 目录挑选与降级兜底）：
+// 超时或失败一律降级，不影响主问答。
+const priorKnowledgeRecallTimeout = 2500 * time.Millisecond
 
 // assocPlaceholderRe 引用占位符 [[n]]：问题里的 chip 占位对检索是噪声，剥掉。
 var assocPlaceholderRe = regexp.MustCompile(`\[\[\d+\]\]`)
+
+// resolvePriorKnowledge 组装生成前历史知识：
+//  1. 携带 compareItemId 时直接按 ID 精准加载该条知识置顶进 Prompt（不依赖关键词碰运气），
+//     并从关联卡片候选中排除该 ID（正在比较时不重复推荐「比较新旧理解」）；
+//  2. 其余候选仍由 searchPriorKnowledge 补充，确保模型上下文与关联卡片同源。
+func resolvePriorKnowledge(
+	ctx context.Context,
+	app, user string,
+	askCtx AskContext,
+	compareItemID string,
+	ks *knowledge.Service,
+) ([]PriorKnowledge, KnowledgeRetrievalResult) {
+	if ks == nil {
+		return nil, KnowledgeRetrievalResult{}
+	}
+	res := searchPriorKnowledge(ctx, app, user, askCtx, ks)
+	compareID := strings.TrimSpace(compareItemID)
+	if compareID == "" {
+		return toPriorKnowledge(res.Candidates), res
+	}
+
+	// 从关联卡片候选中排除正在比较的条目，避免点完比较后再次弹出同一张比较卡片。
+	filtered := make([]*knowledge.RetrievalCandidate, 0, len(res.Candidates))
+	for _, c := range res.Candidates {
+		if c != nil && c.ItemID == compareID {
+			continue
+		}
+		filtered = append(filtered, c)
+	}
+	res.Candidates = filtered
+
+	// 按 ID 精准加载被比较条目置顶注入 Prompt（失败/已删除时降级仅用检索结果）。
+	var pinned *PriorKnowledge
+	if item, sources, err := ks.Get(ctx, app, user, compareID); err == nil && item != nil {
+		pk := PriorKnowledge{
+			ItemID:            item.ID,
+			Title:             item.Title,
+			UserUnderstanding: item.UserUnderstanding,
+			AISummary:         item.AISummary,
+		}
+		for _, src := range sources {
+			if src != nil && strings.TrimSpace(src.QuoteText) != "" {
+				pk.SourceTitle = src.SourceTitle
+				pk.QuoteText = src.QuoteText
+				break
+			}
+		}
+		if pk.SourceTitle == "" && len(sources) > 0 && sources[0] != nil {
+			pk.SourceTitle = sources[0].SourceTitle
+		}
+		pinned = &pk
+	} else if err != nil {
+		log.Warnf("[Absorb] load compareItemId=%s failed, fallback to retrieval: %v", compareID, err)
+	}
+
+	rest := toPriorKnowledge(filtered)
+	if pinned == nil {
+		return rest, res
+	}
+	out := make([]PriorKnowledge, 0, priorKnowledgeMaxItems)
+	out = append(out, *pinned)
+	for _, pk := range rest {
+		if len(out) >= priorKnowledgeMaxItems {
+			break
+		}
+		if pk.ItemID == pinned.ItemID {
+			continue
+		}
+		out = append(out, pk)
+	}
+	return out, res
+}
 
 // searchPriorKnowledge 执行生成前个人知识召回；未启用/超时/失败均返回零值结果，不阻断组装。
 func searchPriorKnowledge(ctx context.Context, app, user string, askCtx AskContext, ks *knowledge.Service) KnowledgeRetrievalResult {

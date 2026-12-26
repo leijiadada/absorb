@@ -18,6 +18,7 @@ import (
 
 	"absorb-agent/internal/errs"
 	"absorb-agent/internal/kind"
+	"absorb-agent/internal/knowledge"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/store"
 )
@@ -125,6 +126,51 @@ func validateImageBudget(images []ImageInput) error {
 	return nil
 }
 
+// maxTrackedAssocScopes assocTracker 最多追踪的 (session, scope) 数量，防内存无限增长。
+const maxTrackedAssocScopes = 256
+
+// assocTracker 按 (sessionId, filterKey) 记录已向 UI 下发过的关联知识 itemId，
+// 避免同一篇文章内连续追问或点击比较后反复弹出同一张关联卡片。
+// 仅过滤 SSE associations 卡片，不影响 Prompt 侧 <prior_knowledge> 注入。
+type assocTracker struct {
+	mu   sync.Mutex
+	seen map[string]map[string]struct{}
+}
+
+func newAssocTracker() *assocTracker {
+	return &assocTracker{seen: make(map[string]map[string]struct{})}
+}
+
+func (t *assocTracker) filterUnseen(sessionID, filterKey string, res KnowledgeRetrievalResult) KnowledgeRetrievalResult {
+	if len(res.Candidates) == 0 || sessionID == "" {
+		return res
+	}
+	key := sessionID + "\x00" + filterKey
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	bucket, ok := t.seen[key]
+	if !ok {
+		if len(t.seen) >= maxTrackedAssocScopes {
+			clear(t.seen)
+		}
+		bucket = make(map[string]struct{})
+		t.seen[key] = bucket
+	}
+	unseen := make([]*knowledge.RetrievalCandidate, 0, len(res.Candidates))
+	for _, c := range res.Candidates {
+		if c == nil || c.ItemID == "" {
+			continue
+		}
+		if _, dup := bucket[c.ItemID]; dup {
+			continue
+		}
+		bucket[c.ItemID] = struct{}{}
+		unseen = append(unseen, c)
+	}
+	res.Candidates = unseen
+	return res
+}
+
 // AskHandler 处理 POST /api/ask：组装调用入参、运行 agent 并将流式事件以 SSE 推送给客户端。
 // 运行时依赖（SessionSvc/Prompt/WSFn/Knowledge/MemoryReader/ProfilePath/MemoryGate）统一经 deps 注入。
 func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps InvocationDeps) http.HandlerFunc {
@@ -134,6 +180,7 @@ func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps Invoca
 		pb = NewPromptBuilder("")
 		deps.Prompt = pb
 	}
+	assocSeen := newAssocTracker()
 	return func(w http.ResponseWriter, req *http.Request) {
 		// CORS 响应头（OPTIONS 预检与方法校验由路由层承担，见 bridge.CorsPreflight 与 "POST /api/ask" 模式）
 
@@ -250,7 +297,8 @@ func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps Invoca
 			EmitPendingCard: true,
 			EmitDone:        true,
 			BeforeDone: func() {
-				emitAssociations(prep.KnowledgeResult, requestID, w, flusher)
+				filtered := assocSeen.filterUnseen(prep.SessionID, prep.FilterKey, prep.KnowledgeResult)
+				emitAssociations(filtered, requestID, w, flusher)
 			},
 		})
 	}

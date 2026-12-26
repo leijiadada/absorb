@@ -228,6 +228,8 @@ export async function submitQuestion() {
   // 展示用：同样保留占位符——气泡渲染时由 buildMsgNode 按消息快照把 [[n]] 行内还原为只读标签
   // （与提问框视觉一致）。此处若先替换成文字，渲染层就再也拿不到标签位置了
   const displayQ = questionText;
+  const compareItemId = (els.questionInput.dataset && els.questionInput.dataset.compareItemId || '').trim();
+  if (els.questionInput.dataset) delete els.questionInput.dataset.compareItemId;
   els.questionInput.textContent = '';
   syncDraft(); // 提交后输入框已清，草稿同步清空
   updateAskBtn();
@@ -257,7 +259,7 @@ export async function submitQuestion() {
       showToast(t('ui.pageImagesAttached', { n: autoAssets.length }));
     }
   }
-  await runConversationOn(s, displayQ, sendQ, refQuotes, page, sendImages);
+  await runConversationOn(s, displayQ, sendQ, refQuotes, page, sendImages, { compareItemId });
   return { ok: true };
   } finally {
     endSubmission(token);
@@ -314,6 +316,7 @@ export async function submitFullDocument(instanceId) {
 // 追问上下文由 Go 端 RecentReferenceMaterial 从 SQLite 兜底重申,不依赖前端 context
 async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, opts) {
   const preserveComposer = !!(opts && opts.preserveComposer);
+  const compareItemId = (opts && opts.compareItemId) ? String(opts.compareItemId).trim() : '';
   // 引用摘要快照（剥离 pageMd 防 storage 膨胀），供历史渲染与知识保存组装来源
   const ctxDisplay = refQuotes.map((q) => ({ text: q.text, url: q.url || '' }));
   // 存尺寸 + 192px 持久化缩略 + 内存态原图 full（saveState 剥离 full 不落 storage）
@@ -336,7 +339,7 @@ async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, op
   }
   renderMessages();
   await saveState();
-  const outcome = await streamAssistantReply(s, displayQ, sendQ, refQuotes, page, images);
+  const outcome = await streamAssistantReply(s, displayQ, sendQ, refQuotes, page, images, compareItemId);
   if (outcome && outcome.invalidated) return { invalidated: true };
   s.updatedAt = Date.now();
   await saveState();
@@ -346,7 +349,7 @@ async function runConversationOn(s, displayQ, sendQ, refQuotes, page, images, op
 }
 
 // 流式接收并渲染助手回复；收到 phase 事件时定格当前气泡并开启新气泡。
-export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, images) {
+export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, images, compareItemId = '') {
   const userMsg = s.messages[s.messages.length - 1];
   els.emptyTip.style.display = 'none';
 
@@ -473,7 +476,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       if (stopRequestedOrInvalid()) return;
       // 中断恢复编排（resume.go）：恢复轮续答结束，开启新气泡渲染用户问题轮
       switchPhase();
-    });
+    }, compareItemId);
   } catch (err) {
     if (req.invalidated) {
       cleanupRequestMessages();
