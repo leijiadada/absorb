@@ -479,7 +479,7 @@ export function renderMessages() {
   [...els.messages.querySelectorAll('.msg')].forEach((n) => n.remove());
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
-    const node = buildMsgNode(m.role, m.content, false, m.context, m.reasoning, m.stopped, m.images);
+    const node = buildMsgNode(m.role, m.content, false, m.context, m.reasoning, m.stopped, m.images, m.steps, m.processDurationMs);
     // 历史重建时为已完成回答（有 requestId 且未停止）挂知识保存入口
     if (m.role === 'assistant' && m.requestId && !m.stopped && i > 0 && list[i - 1].role === 'user' && caps().knowledge) {
       const extras = getAppExtras();
@@ -492,7 +492,107 @@ export function renderMessages() {
   scrollToBottom();
 }
 
-export function buildMsgNode(role, content, streaming = false, context = null, reasoning = null, stopped = false, images = null) {
+export function formatProcessSec(ms) {
+  if (!ms || ms <= 0) return '';
+  const sec = ms / 1000;
+  return sec < 10 ? sec.toFixed(1) : String(Math.round(sec));
+}
+
+export function formatProcessSummary(steps, durationMs) {
+  const toolCount = (steps || []).filter((st) => st.type === 'tool').length;
+  const sec = formatProcessSec(durationMs);
+  if (toolCount > 0) {
+    return sec
+      ? t('process.stepsDone', { count: toolCount, sec })
+      : t('process.stepsDoneNoSec', { count: toolCount });
+  }
+  return sec ? t('process.thinkingDoneSec', { sec }) : t('process.thinkingDone');
+}
+
+export function createProcessStepEl(step) {
+  const row = document.createElement('div');
+  if (step.type === 'tool') {
+    row.className = 'process-step step-tool status-' + (step.status || 'ok');
+    const icon = document.createElement('span');
+    icon.className = 'step-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = step.status === 'running' ? '' : (step.status === 'error' ? '!' : '✓');
+    const label = document.createElement('span');
+    label.className = 'step-label';
+    label.textContent = step.label || '';
+    const dur = document.createElement('span');
+    dur.className = 'step-dur';
+    if (step.status !== 'running' && step.durationMs > 0) {
+      dur.textContent = formatProcessSec(step.durationMs) + 's';
+    } else if (step.status === 'interrupted') {
+      dur.textContent = t('process.stepInterrupted');
+    }
+    row.appendChild(icon);
+    row.appendChild(label);
+    row.appendChild(dur);
+    return { row, icon, label, dur };
+  }
+  row.className = 'process-step step-reasoning';
+  const head = document.createElement('div');
+  head.className = 'step-reasoning-head';
+  const dot = document.createElement('span');
+  dot.className = 'step-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const title = document.createElement('span');
+  title.textContent = t('process.stepThinking');
+  head.appendChild(dot);
+  head.appendChild(title);
+  const body = document.createElement('div');
+  body.className = 'reasoning-body';
+  body.textContent = step.text || '';
+  row.appendChild(head);
+  row.appendChild(body);
+  return { row, body };
+}
+
+// 渲染历史持久化消息的过程折叠块：兼容新 steps[] 时间线与旧 reasoning 字符串
+export function buildProcessDetails(steps, processDurationMs, legacyReasoning) {
+  const list = Array.isArray(steps) && steps.length > 0 ? steps : null;
+  if (!list && !legacyReasoning) return null;
+  const details = document.createElement('details');
+  details.className = 'reasoning';
+  details.open = false;
+  const summary = document.createElement('summary');
+  const summaryText = document.createElement('span');
+  summaryText.className = 'reasoning-summary-text';
+  summary.appendChild(summaryText);
+  details.appendChild(summary);
+
+  if (!list) {
+    summaryText.textContent = t('process.thinkingDone');
+    const body = document.createElement('div');
+    body.className = 'reasoning-body';
+    body.textContent = legacyReasoning;
+    details.appendChild(body);
+    return details;
+  }
+
+  summaryText.textContent = formatProcessSummary(list, processDurationMs);
+  const hasTimeline = list.some((st) => st.type === 'tool') || list.length > 1;
+  if (!hasTimeline) {
+    const body = document.createElement('div');
+    body.className = 'reasoning-body';
+    body.textContent = list[0].text || '';
+    details.appendChild(body);
+    return details;
+  }
+
+  details.classList.add('has-timeline');
+  const timeline = document.createElement('div');
+  timeline.className = 'process-timeline';
+  for (const step of list) {
+    timeline.appendChild(createProcessStepEl(step).row);
+  }
+  details.appendChild(timeline);
+  return details;
+}
+
+export function buildMsgNode(role, content, streaming = false, context = null, reasoning = null, stopped = false, images = null, steps = null, processDurationMs = 0) {
   const wrap = document.createElement('div');
   wrap.className = `msg ${role}${streaming ? ' streaming' : ''}`;
 
@@ -597,20 +697,11 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
   }
 
   wrap.appendChild(roleEl);
-  // 思考过程折叠块:仅历史重建时渲染(流式时由 conversation.js 动态构造,避免重复)
-  // 默认折叠,与流式结束时一致;空 reasoning 不渲染,老数据无此字段也兼容
-  if (role === 'assistant' && !streaming && reasoning) {
-    const details = document.createElement('details');
-    details.className = 'reasoning';
-    details.open = false;
-    const summary = document.createElement('summary');
-    summary.textContent = t('process.thinkingDone');
-    const body = document.createElement('div');
-    body.className = 'reasoning-body';
-    body.textContent = reasoning;
-    details.appendChild(summary);
-    details.appendChild(body);
-    wrap.appendChild(details);
+  // 思考与查阅过程折叠块:仅历史重建时渲染(流式时由 conversation.js 动态构造,避免重复)
+  // 默认折叠;优先渲染新 steps[] 时间线,老数据无 steps 时无缝兼容旧 reasoning 字段
+  if (role === 'assistant' && !streaming) {
+    const procEl = buildProcessDetails(steps, processDurationMs, reasoning);
+    if (procEl) wrap.appendChild(procEl);
   }
   // 主动停止后保留的半截回答尾部追加"已停止"标记(非气泡正文,灰色小字独立行)
   if (role === 'assistant' && !streaming && stopped) {

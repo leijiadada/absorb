@@ -11,7 +11,8 @@ import { getHost } from './host/index.js';
 import { getAppExtras } from './extras.js';
 import { evaluateSessionForDocument } from './session-owner.js';
 import {
-  els, buildMsgNode, renderMarkdown, renderAssistantContent, decorateMermaid, renderComposerChips, appendNewQuoteChip, chipText, updatePlaceholder,
+  els, buildMsgNode, createProcessStepEl, formatProcessSec, formatProcessSummary,
+  renderMarkdown, renderAssistantContent, decorateMermaid, renderComposerChips, appendNewQuoteChip, chipText, updatePlaceholder,
   renderMessages, renderHistoryList, serializeComposer, syncDraft,
   scrollToBottom, isNearBottom, updateAskBtn, showToast, hideToast
 } from './render.js';
@@ -381,27 +382,188 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   updateAskBtn();
 
   // 当前流式气泡的可变状态（phase 事件切换时整体重建）
+  // 过程块（1B+2A+3A）：流式期默认折叠为单行动态状态头（实时切换思考/查阅文案与计时），
+  // 用户可随时点击展开看完整交错时间线；用户未手动展开则全程不占屏。
   const createBubble = () => {
-    // reasoning 持久化到消息对象,刷新后由 buildMsgNode 重建折叠块(默认折叠,与流式结束时一致)
-    const msg = { role: 'assistant', content: '', reasoning: '', ts: Date.now() };
+    const msg = { role: 'assistant', content: '', reasoning: '', steps: [], processDurationMs: 0, ts: Date.now() };
     s.messages.push(msg);
     requestMsgs.push(msg);
     const node = buildMsgNode('assistant', '', true);
     els.messages.appendChild(node);
     const bubble = node.querySelector('.bubble');
     const caret = bubble.querySelector('.stream-caret');
-    // 思考过程折叠块:流式时展开让用户看见思考;首个正式 token 到达时折叠(防抢焦点、防闪烁)
+
     const reasoningEl = document.createElement('details');
-    reasoningEl.className = 'reasoning';
-    reasoningEl.open = true;
+    reasoningEl.className = 'reasoning is-live';
+    reasoningEl.open = false; // 1B：流式期默认单行动态状态头，点击随时展开
     const reasoningSummary = document.createElement('summary');
-    reasoningSummary.textContent = t('process.thinking');
-    const reasoningBody = document.createElement('div');
-    reasoningBody.className = 'reasoning-body';
+    const summaryText = document.createElement('span');
+    summaryText.className = 'reasoning-summary-text';
+    summaryText.textContent = t('process.thinking');
+    reasoningSummary.appendChild(summaryText);
+    const timelineEl = document.createElement('div');
+    timelineEl.className = 'process-timeline';
     reasoningEl.appendChild(reasoningSummary);
-    reasoningEl.appendChild(reasoningBody);
+    reasoningEl.appendChild(timelineEl);
     node.insertBefore(reasoningEl, bubble);
-    return { msg, node, bubble, caret, reasoningEl, reasoningSummary, reasoningBody, reasoningDone: false };
+
+    const b = {
+      msg, node, bubble, caret,
+      reasoningEl, reasoningSummary, summaryText, timelineEl,
+      startedAt: Date.now(),
+      liveTimer: null,
+      activeToolLabel: '',
+      toolStepEls: new Map(), // tool id -> { step, row, icon, label, dur }
+      lastReasoningBody: null,
+      userToggled: false,
+      settled: false,
+    };
+
+    reasoningEl.addEventListener('toggle', () => {
+      if (!b.settled) b.userToggled = true;
+    });
+
+    const ensureMounted = () => {
+      if (!b.reasoningEl.isConnected) {
+        b.node.insertBefore(b.reasoningEl, b.bubble);
+      }
+    };
+
+    const refreshLiveSummary = () => {
+      if (b.settled) return;
+      const elapsedSec = Math.floor((Date.now() - b.startedAt) / 1000);
+      if (b.activeToolLabel) {
+        b.summaryText.textContent = elapsedSec > 0
+          ? `${b.activeToolLabel}… ${elapsedSec}s`
+          : `${b.activeToolLabel}…`;
+      } else {
+        b.summaryText.textContent = elapsedSec > 0
+          ? t('process.thinkingFor', { sec: elapsedSec })
+          : t('process.thinking');
+      }
+    };
+
+    const startLiveTimer = () => {
+      if (b.liveTimer) return;
+      b.liveTimer = setInterval(refreshLiveSummary, 500);
+    };
+    const stopLiveTimer = () => {
+      if (b.liveTimer) {
+        clearInterval(b.liveTimer);
+        b.liveTimer = null;
+      }
+    };
+    startLiveTimer();
+
+    const syncTimelineClass = () => {
+      const hasTimeline = b.msg.steps.some((st) => st.type === 'tool') || b.msg.steps.length > 1;
+      b.reasoningEl.classList.toggle('has-timeline', hasTimeline);
+    };
+
+    b.resumeLive = () => {
+      ensureMounted();
+      b.settled = false;
+      b.reasoningEl.classList.add('is-live');
+      startLiveTimer();
+      refreshLiveSummary();
+    };
+
+    b.appendReasoning = (chunk) => {
+      if (!chunk) return;
+      const stick = isNearBottom();
+      if (b.settled) b.resumeLive();
+      else ensureMounted();
+      b.msg.reasoning += chunk;
+      const last = b.msg.steps[b.msg.steps.length - 1];
+      if (last && last.type === 'reasoning' && b.lastReasoningBody) {
+        last.text += chunk;
+        b.lastReasoningBody.textContent += chunk;
+      } else {
+        const step = { type: 'reasoning', text: chunk };
+        b.msg.steps.push(step);
+        const created = createProcessStepEl(step);
+        b.lastReasoningBody = created.body;
+        b.timelineEl.appendChild(created.row);
+        syncTimelineClass();
+      }
+      if (b.reasoningEl.open) {
+        b.timelineEl.scrollTop = b.timelineEl.scrollHeight;
+      }
+      if (stick) scrollToBottom();
+    };
+
+    b.handleToolEvent = (evt) => {
+      if (!evt) return;
+      const stick = isNearBottom();
+      if (evt.type === 'tool_start') {
+        if (b.settled) b.resumeLive();
+        else ensureMounted();
+        b.lastReasoningBody = null; // 封口前一段思考，下一轮自动开新段
+        const step = {
+          type: 'tool',
+          id: evt.id || '',
+          label: evt.label || '',
+          status: 'running',
+        };
+        b.msg.steps.push(step);
+        const created = createProcessStepEl(step);
+        b.timelineEl.appendChild(created.row);
+        if (step.id) b.toolStepEls.set(step.id, { step, ...created });
+        b.activeToolLabel = step.label;
+        syncTimelineClass();
+        refreshLiveSummary();
+      } else if (evt.type === 'tool_end') {
+        const entry = evt.id ? b.toolStepEls.get(evt.id) : null;
+        if (entry) {
+          entry.step.status = evt.status === 'error' ? 'error' : 'ok';
+          entry.step.label = evt.label || entry.step.label;
+          entry.step.durationMs = typeof evt.durationMs === 'number' ? evt.durationMs : 0;
+          entry.row.className = 'process-step step-tool status-' + entry.step.status;
+          entry.icon.textContent = entry.step.status === 'error' ? '!' : '✓';
+          entry.label.textContent = entry.step.label;
+          entry.dur.textContent = entry.step.durationMs > 0 ? formatProcessSec(entry.step.durationMs) + 's' : '';
+          b.toolStepEls.delete(evt.id);
+        }
+        // 若仍有其他并行工具在跑，状态头切换到最后一个在跑工具；否则回到思考态
+        const remaining = [...b.toolStepEls.values()];
+        b.activeToolLabel = remaining.length > 0 ? remaining[remaining.length - 1].step.label : '';
+        refreshLiveSummary();
+      }
+      if (b.reasoningEl.open) {
+        b.timelineEl.scrollTop = b.timelineEl.scrollHeight;
+      }
+      if (stick) scrollToBottom();
+    };
+
+    b.settleProcess = (interrupted = false) => {
+      stopLiveTimer();
+      if (interrupted && b.toolStepEls.size > 0) {
+        for (const entry of b.toolStepEls.values()) {
+          entry.step.status = 'interrupted';
+          entry.row.className = 'process-step step-tool status-interrupted';
+          entry.icon.textContent = '×';
+          entry.dur.textContent = t('process.stepInterrupted');
+        }
+        b.toolStepEls.clear();
+      }
+      b.activeToolLabel = '';
+      if (!b.settled) {
+        b.msg.processDurationMs = Math.max(0, Date.now() - b.startedAt);
+        b.settled = true;
+      }
+      b.reasoningEl.classList.remove('is-live');
+      if (b.msg.steps.length === 0) {
+        b.reasoningEl.remove();
+        return;
+      }
+      syncTimelineClass();
+      b.summaryText.textContent = formatProcessSummary(b.msg.steps, b.msg.processDurationMs);
+      if (!b.userToggled) {
+        b.reasoningEl.open = false;
+      }
+    };
+
+    return b;
   };
   let cur = createBubble();
   scrollToBottom();
@@ -431,6 +593,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   const switchPhase = () => {
     if (req.invalidated) return;
     const stick = isNearBottom();
+    cur.settleProcess(false);
     renderStream(true);
     cur.node.classList.remove('streaming');
     if (cur.caret) cur.caret.remove();
@@ -444,27 +607,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   try {
     streamResult = await callAgent(sendQ, ctxQuotes, s.sessionId, (token) => {
       if (stopRequestedOrInvalid()) return;
-      // 首个正式 token → 思考结束:有思考则折叠显示字数,无思考则移除空块
-      if (!cur.reasoningDone) {
-        cur.reasoningDone = true;
-        if (cur.reasoningBody.textContent.length === 0) {
-          cur.reasoningEl.remove();
-        } else {
-          cur.reasoningEl.open = false;
-          cur.reasoningSummary.textContent = t('process.thinkingDone');
-        }
-      }
+      if (!cur.settled) cur.settleProcess(false);
       cur.msg.content += token;
       scheduleStreamRender();
     }, (reasoningChunk) => {
       if (stopRequestedOrInvalid()) return;
-      // 思考过程流式追加(GLM-4.5+ 思考模式,reasoning 与 token 互斥,不会重复)
-      // 同步累积到 msg.reasoning,刷新后可由 buildMsgNode 重建折叠块
-      // 粘底判定同样前置采样（与 renderStream 同因：先长高再判定会误断跟随）
-      const stick = isNearBottom();
-      cur.msg.reasoning += reasoningChunk;
-      cur.reasoningBody.textContent += reasoningChunk;
-      if (stick) scrollToBottom();
+      cur.appendReasoning(reasoningChunk);
     }, req.abort.signal, (sid) => {
       if (!sid) return;
       req.sessionId = sid;
@@ -476,8 +624,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       if (stopRequestedOrInvalid()) return;
       // 中断恢复编排（resume.go）：恢复轮续答结束，开启新气泡渲染用户问题轮
       switchPhase();
-    }, compareItemId);
+    }, compareItemId, (toolEvt) => {
+      if (stopRequestedOrInvalid()) return;
+      cur.handleToolEvent(toolEvt);
+    });
   } catch (err) {
+    cur.settleProcess(true);
     if (req.invalidated) {
       cleanupRequestMessages();
       clearTimeout(renderTimer);
@@ -496,8 +648,6 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       // 连接拒绝/超时(已重试 3 次)、HTTP 错误 → 统一中文提示
       cur.msg.content = '⚠️ ' + classifyNetError(err);
       cur.bubble.innerHTML = renderMarkdown(cur.msg.content, s.sessionId);
-      // 服务未连上谈不上思考：移除空的"思考中"占位，避免误导
-      if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
       // 模型实际拒收图片（1210）时即时关闭视觉软闸，下次重开面板按 /api/capabilities 校准
       if (err && err.code === 'model.image_unsupported') {
         markImageUnsupported();
@@ -521,6 +671,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   clearTimeout(renderTimer);
   renderTimer = null;
   if (req.invalidated) {
+    cur.settleProcess(true);
     cleanupRequestMessages();
     return { invalidated: true };
   }
@@ -529,27 +680,23 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   // 只有全程跟随流式输出的用户才需要补滚底(中途上滑阅读的不劫持滚动位置)
   const follow = isNearBottom();
   if (streamResult) {
+    cur.settleProcess(false);
     renderStream(true);
     s.sessionId = streamResult.sessionId || s.sessionId;
     if (streamResult.pending && streamResult.askUser) {
-      // ask_user 挂起：渲染逐题回答卡片，回答经 /api/ask/answer 续答；pending 轮无 token，需手动收尾思考块
-      const settleReasoning = () => {
-        if (cur.reasoningDone) return;
-        cur.reasoningDone = true;
-        if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
-        else { cur.reasoningEl.open = false; cur.reasoningSummary.textContent = t('process.thinkingDone'); }
-      };
+      // ask_user 挂起：渲染逐题回答卡片，回答经 /api/ask/answer 续答
       let ask = streamResult.askUser;
       let chain = 0;
       let cardStopped = false; // 卡片等待期用户主动停止（不续答，气泡标记已停止）
       while (ask) {
         if (req.invalidated) {
+          cur.settleProcess(true);
           cleanupRequestMessages();
           clearTimeout(renderTimer);
           renderTimer = null;
           return { invalidated: true };
         }
-        settleReasoning();
+        cur.settleProcess(false);
         cur.msg.content = formatPendingQuestions(ask);
         renderStream(true);
         cur.node.classList.remove('streaming');
@@ -572,25 +719,23 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           contResult = await callAgentAnswer(s.sessionId, ask.ticketId, answers,
             (token) => {
               if (stopRequestedOrInvalid()) return;
-              if (!cur.reasoningDone) {
-                cur.reasoningDone = true;
-                if (cur.reasoningBody.textContent.length === 0) cur.reasoningEl.remove();
-                else { cur.reasoningEl.open = false; cur.reasoningSummary.textContent = t('process.thinkingDone'); }
-              }
+              if (!cur.settled) cur.settleProcess(false);
               cur.msg.content += token;
               scheduleStreamRender();
             },
             (rc) => {
               if (stopRequestedOrInvalid()) return;
-              // 粘底判定前置采样（与 renderStream 同因）
-              const stick = isNearBottom();
-              cur.msg.reasoning += rc;
-              cur.reasoningBody.textContent += rc;
-              if (stick) scrollToBottom();
+              cur.appendReasoning(rc);
             },
-            req.abort.signal);
+            req.abort.signal,
+            (toolEvt) => {
+              if (stopRequestedOrInvalid()) return;
+              cur.handleToolEvent(toolEvt);
+            });
+          cur.settleProcess(false);
           renderStream(true);
         } catch (err) {
+          cur.settleProcess(true);
           if (req.invalidated) {
             cleanupRequestMessages();
             clearTimeout(renderTimer);
@@ -624,7 +769,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
         }
         decorateMermaid(cur.bubble);
         if (contResult.pending && contResult.askUser) {
-          settleReasoning();
+          cur.settleProcess(false);
           if (chain >= MAX_PENDING_CHAIN) {
             // 连环达上限：不再弹卡，气泡追加提示并终止（防模型无限追问）
             cur.msg.content += (cur.msg.content ? '\n\n' : '') + t('ask.chainLimit');
@@ -663,6 +808,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     }
   }
   if (req.invalidated) {
+    cur.settleProcess(true);
     cleanupRequestMessages();
     return { invalidated: true };
   }

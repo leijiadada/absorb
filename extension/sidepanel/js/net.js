@@ -229,7 +229,7 @@ export async function fetchCapabilities() {
 
 // 调用 /api/ask 并解析 SSE 流；返回 { sessionId, requestId, associations, pending, askUser, broken }。
 // broken=true 表示流中途断开未收到 done。ctxQuotes 首条作为页面缓存主源，全部引用经 quoteTexts 随行。
-export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasoning, externalSignal, onSession, page, images = [], onPhase = null, compareItemId = '') {
+export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasoning, externalSignal, onSession, page, images = [], onPhase = null, compareItemId = '', onToolEvent = null) {
   const quotes = Array.isArray(ctxQuotes) ? ctxQuotes : [];
   // 问题中标签占位 [[n]] 的替换形态：
   // 单条引用 → 材料开头短摘要作锚点，问题自然通顺，且模型不会模仿输出【引用n】编号泄漏给用户；
@@ -320,6 +320,8 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
       try { evt = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
       if (evt.type === 'reasoning') {
         onReasoning && onReasoning(evt.content || '');
+      } else if (evt.type === 'tool_start' || evt.type === 'tool_end') {
+        onToolEvent && onToolEvent(evt);
       } else if (evt.type === 'token') {
         onToken(evt.content || '');
       } else if (evt.type === 'session') {
@@ -376,7 +378,7 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
 // 更新 JSON 发起续答 Run，SSE 流式返回（token/reasoning/done）。
 // 续答轮模型再次提问（连环追问）时捕获 ask_user 卡片帧，done 带 pending:true。
 // 返回 { requestId, pending, askUser, broken }；错误语义与 callAgent 相同。
-export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal) {
+export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal, onToolEvent = null) {
   const { base, token } = await resolveAskCreds();
   const resp = await fetchWithRetry(base + '/api/ask/answer', {
     method: 'POST',
@@ -411,6 +413,8 @@ export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onR
       try { evt = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
       if (evt.type === 'reasoning') {
         onReasoning && onReasoning(evt.content || '');
+      } else if (evt.type === 'tool_start' || evt.type === 'tool_end') {
+        onToolEvent && onToolEvent(evt);
       } else if (evt.type === 'token') {
         onToken(evt.content || '');
       } else if (evt.type === 'ask_user') {

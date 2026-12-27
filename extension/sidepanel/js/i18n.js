@@ -45,10 +45,16 @@ const zh = {
     'model.unavailable': '服务暂不可用，请稍后重试',
     'agent.internal': '服务内部错误，请稍后重试',
   },
-  // 过程提示（进行态）
+  // 过程提示（进行态与完成态）
   process: {
     thinking: '思考中…',
+    thinkingFor: '思考中… {sec}s',
     thinkingDone: '思考过程',
+    thinkingDoneSec: '思考过程（{sec}s）',
+    stepsDone: '已思考并查阅 {count} 步（{sec}s）',
+    stepsDoneNoSec: '已思考并查阅 {count} 步',
+    stepThinking: '思考',
+    stepInterrupted: '已中断',
     testing: '测试中…',
   },
   // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答；
@@ -258,7 +264,13 @@ const en = {
   },
   process: {
     thinking: 'Thinking…',
+    thinkingFor: 'Thinking… {sec}s',
     thinkingDone: 'Thought process',
+    thinkingDoneSec: 'Thought process ({sec}s)',
+    stepsDone: 'Thought & checked {count} steps ({sec}s)',
+    stepsDoneNoSec: 'Thought & checked {count} steps',
+    stepThinking: 'Thinking',
+    stepInterrupted: 'Interrupted',
     testing: 'Testing…',
   },
   ask: {

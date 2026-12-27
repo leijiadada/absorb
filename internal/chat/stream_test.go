@@ -370,3 +370,117 @@ func TestStreamRunEmitDoneOnEOF(t *testing.T) {
 		t.Fatalf("expected fallback done frame, SSE=%s", rec.Body.String())
 	}
 }
+
+func TestStreamRunToolLifecycleAndHiddenSkill(t *testing.T) {
+	_, finishSpan, env, rec := newTestSpan(t, "ask")
+
+	ch := make(chan *event.Event, 12)
+	// 第 1 轮思考 + 触发 read_page(目录) + 隐藏 skill_load
+	ch <- makeDeltaEvent("先看目录", "", nil)
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{
+				Role: model.RoleAssistant,
+				ToolCalls: []model.ToolCall{
+					{ID: "call-1", Function: model.FunctionDefinitionParam{Name: "read_page", Arguments: []byte(`{"section":0}`)}},
+					{ID: "call-skill", Function: model.FunctionDefinitionParam{Name: "skill_load", Arguments: []byte(`{"name":"visual-explanation"}`)}},
+				},
+			},
+		}},
+	}}
+	// 工具返回（skill_load 不应下发 tool_end）
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{Role: model.RoleTool, ToolID: "call-1", ToolName: "read_page", Content: `{"success":true,"content":"目录"}`},
+		}},
+	}}
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{Role: model.RoleTool, ToolID: "call-skill", ToolName: "skill_load", Content: `{"ok":true}`},
+		}},
+	}}
+	// 第 2 轮思考 + 触发 search_document(失败)
+	ch <- makeDeltaEvent("再查文档", "", nil)
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{
+				Role: model.RoleAssistant,
+				ToolCalls: []model.ToolCall{
+					{ID: "call-2", Function: model.FunctionDefinitionParam{Name: "search_document", Arguments: []byte(`{"query":"mutex 锁争用"}`)}},
+				},
+			},
+		}},
+	}}
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{Role: model.RoleTool, ToolID: "call-2", ToolName: "search_document", Content: `{"success":false,"message":"no hits"}`},
+		}},
+	}}
+	ch <- makeDeltaEvent("", "最终回答", nil)
+	ch <- makeFinalEvent("最终回答", nil)
+	close(ch)
+
+	res := streamRun(ch, env, streamConfig{
+		Phase:     "ask",
+		SessionID: "s-tool",
+		RequestID: "req-tool",
+		EmitDone:  true,
+	})
+	_ = finishSpan()
+	if res.HadError || !res.SentDone {
+		t.Fatalf("unexpected res: %+v", res)
+	}
+	sse := rec.Body.String()
+	for _, want := range []string{
+		`"type":"tool_start"`, `"id":"call-1"`, `"label":"正在查看页面目录"`,
+		`"type":"tool_end"`, `"status":"ok"`, `"label":"已查看页面目录"`,
+		`"id":"call-2"`, `"label":"正在检索文档「mutex 锁争用」"`,
+		`"status":"error"`, `"label":"检索文档「mutex 锁争用」未成功"`,
+	} {
+		if !strings.Contains(sse, want) {
+			t.Errorf("SSE missing %s\nfull SSE:\n%s", want, sse)
+		}
+	}
+	if strings.Contains(sse, "skill_load") || strings.Contains(sse, "call-skill") {
+		t.Errorf("hidden skill_load must not leak to SSE:\n%s", sse)
+	}
+}
+
+func TestStreamRunHiddenSkillSeparatesReasoning(t *testing.T) {
+	_, finishSpan, env, rec := newTestSpan(t, "ask")
+
+	ch := make(chan *event.Event, 8)
+	ch <- makeDeltaEvent("第一段思考", "", nil)
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{
+				Role: model.RoleAssistant,
+				ToolCalls: []model.ToolCall{
+					{ID: "call-s", Function: model.FunctionDefinitionParam{Name: "skill_load", Arguments: []byte(`{}`)}},
+				},
+			},
+		}},
+	}}
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{Role: model.RoleTool, ToolID: "call-s", ToolName: "skill_load", Content: `ok`},
+		}},
+	}}
+	ch <- makeDeltaEvent("第二段思考", "", nil)
+	ch <- makeFinalEvent("答", nil)
+	close(ch)
+
+	_ = streamRun(ch, env, streamConfig{Phase: "ask", SessionID: "s-h", RequestID: "r-h", EmitDone: true})
+	_ = finishSpan()
+	sse := rec.Body.String()
+	if !strings.Contains(sse, `\n\n第二段思考`) {
+		t.Errorf("expected paragraph break before second reasoning after hidden skill_load, got:\n%s", sse)
+	}
+}

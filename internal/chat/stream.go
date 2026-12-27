@@ -1,6 +1,11 @@
 package chat
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
 	"go.opentelemetry.io/otel/attribute"
 	"trpc.group/trpc-go/trpc-agent-go/event"
 	"trpc.group/trpc-go/trpc-agent-go/model"
@@ -54,7 +59,7 @@ func streamRun(eventChan <-chan *event.Event, env *sseEnv, cfg streamConfig) str
 			continue
 		}
 		if evt.Response != nil && len(evt.Response.Choices) > 0 {
-			p.handleChoice(evt.Response.Choices[0])
+			p.handleChoice(evt.Response.Choices[0], evt.Response.IsPartial)
 		}
 		if p.res.Pending == nil && !p.res.SentDone && evt.IsFinalResponse() {
 			p.handleFinal(evt.Response)
@@ -64,11 +69,21 @@ func streamRun(eventChan <-chan *event.Event, env *sseEnv, cfg streamConfig) str
 	return p.res
 }
 
+type activeTool struct {
+	name      string
+	doneLabel string
+	errLabel  string
+	startedAt time.Time
+}
+
 type streamPump struct {
-	env           *sseEnv
-	cfg           streamConfig
-	pendingPrefix string
-	res           streamResult
+	env                 *sseEnv
+	cfg                 streamConfig
+	pendingPrefix       string
+	res                 streamResult
+	activeTools         map[string]activeTool
+	emittedReasoning    bool // 本轮已流出过思考文本（供隐藏工具后的段落分隔判定）
+	pendingReasoningSep bool // 隐藏工具（如 skill_load）完成后，下一段思考前插入空行分隔
 }
 
 func (p *streamPump) handleError(evtErr *model.ResponseError) {
@@ -89,13 +104,15 @@ func (p *streamPump) handleError(evtErr *model.ResponseError) {
 	p.res.HadError = true
 }
 
-func (p *streamPump) handleChoice(c model.Choice) {
+func (p *streamPump) handleChoice(c model.Choice, isPartial bool) {
 	if p.res.HadError {
 		return
 	}
-	if pending := detectPendingAsk(c); pending != nil {
-		p.onPending(pending)
-		return
+	if !isPartial {
+		if pending := detectPendingAsk(c); pending != nil {
+			p.onPending(pending)
+			return
+		}
 	}
 	// content_filter/length 等异常在 HTTP 200 流里通过 finish_reason 承载，不会进入 evt.Error。
 	if fr := finishReason(c.FinishReason); fr != "" {
@@ -110,7 +127,163 @@ func (p *streamPump) handleChoice(c model.Choice) {
 			p.res.HadError = true
 		}
 	}
+	if !isPartial {
+		p.emitToolLifecycle(c.Message)
+	}
+	if rc := c.Delta.ReasoningContent; rc != "" {
+		if p.pendingReasoningSep {
+			p.pendingReasoningSep = false
+			if !strings.HasPrefix(rc, "\n") {
+				c.Delta.ReasoningContent = "\n\n" + rc
+			}
+		}
+		p.emittedReasoning = true
+	}
 	forwardDelta(p.env.w, p.env.flusher, c)
+}
+
+// isHiddenProcessTool 判定不需要暴露给用户的内部/专用工具：
+//   - ask_user 走专属交互提问卡片；
+//   - skill_*（如 skill_load）属内部排版规范加载，不展示为查阅步骤。
+func isHiddenProcessTool(name string) bool {
+	n := strings.TrimSpace(name)
+	return n == "" || n == "ask_user" || strings.HasPrefix(n, "skill_")
+}
+
+func (p *streamPump) emitToolLifecycle(msg model.Message) {
+	switch msg.Role {
+	case model.RoleAssistant:
+		if len(msg.ToolCalls) == 0 {
+			return
+		}
+		for _, tc := range msg.ToolCalls {
+			name := strings.TrimSpace(tc.Function.Name)
+			if isHiddenProcessTool(name) {
+				if name != "ask_user" && p.emittedReasoning {
+					p.pendingReasoningSep = true
+				}
+				continue
+			}
+			id := strings.TrimSpace(tc.ID)
+			if id == "" {
+				id = fmt.Sprintf("%s-%d", name, time.Now().UnixNano())
+			}
+			startLabel, doneLabel, errLabel := formatToolStepLabels(name, tc.Function.Arguments)
+			if p.activeTools == nil {
+				p.activeTools = make(map[string]activeTool)
+			}
+			p.activeTools[id] = activeTool{
+				name:      name,
+				doneLabel: doneLabel,
+				errLabel:  errLabel,
+				startedAt: time.Now(),
+			}
+			p.pendingReasoningSep = false
+			writeSSE(p.env.w, map[string]any{
+				"type":   "tool_start",
+				"id":     id,
+				"action": name,
+				"label":  startLabel,
+			})
+			p.flush()
+		}
+	case model.RoleTool:
+		id := strings.TrimSpace(msg.ToolID)
+		if id == "" || p.activeTools == nil {
+			return
+		}
+		at, ok := p.activeTools[id]
+		if !ok {
+			return
+		}
+		delete(p.activeTools, id)
+		status := "ok"
+		label := at.doneLabel
+		if toolResultFailed(msg.Content) {
+			status = "error"
+			label = at.errLabel
+		}
+		durMs := time.Since(at.startedAt).Milliseconds()
+		if durMs < 0 {
+			durMs = 0
+		}
+		writeSSE(p.env.w, map[string]any{
+			"type":       "tool_end",
+			"id":         id,
+			"status":     status,
+			"label":      label,
+			"durationMs": durMs,
+		})
+		p.flush()
+	}
+}
+
+// toolResultFailed 解析工具返回 JSON 中的 {"success": false} 标记；非 JSON 或缺省按成功处理。
+func toolResultFailed(content string) bool {
+	s := strings.TrimSpace(content)
+	if !strings.HasPrefix(s, "{") {
+		return false
+	}
+	var payload struct {
+		Success *bool `json:"success"`
+	}
+	if err := json.Unmarshal([]byte(s), &payload); err != nil || payload.Success == nil {
+		return false
+	}
+	return !*payload.Success
+}
+
+// formatToolStepLabels 将内部工具名与参数转为面向用户的自然语言过程文案，
+// 严禁暴露内部函数名（对齐 system.md 工具边界约定）。
+func formatToolStepLabels(name string, rawArgs []byte) (startLabel, doneLabel, errLabel string) {
+	switch name {
+	case "read_page":
+		var args struct {
+			Section int `json:"section"`
+		}
+		_ = json.Unmarshal(rawArgs, &args)
+		if args.Section > 0 {
+			return fmt.Sprintf("正在阅读页面第 %d 节", args.Section),
+				fmt.Sprintf("已阅读页面第 %d 节", args.Section),
+				fmt.Sprintf("读取页面第 %d 节未成功", args.Section)
+		}
+		return "正在查看页面目录", "已查看页面目录", "查看页面目录未成功"
+
+	case "search_document":
+		var args struct {
+			Query     string `json:"query"`
+			StartPage int    `json:"start_page"`
+			PageCount int    `json:"page_count"`
+		}
+		_ = json.Unmarshal(rawArgs, &args)
+		if q := strings.TrimSpace(args.Query); q != "" {
+			q = truncateRunes(q, 16)
+			return fmt.Sprintf("正在检索文档「%s」", q),
+				fmt.Sprintf("已检索文档「%s」", q),
+				fmt.Sprintf("检索文档「%s」未成功", q)
+		}
+		if args.StartPage > 0 {
+			if args.PageCount > 1 {
+				endPage := args.StartPage + args.PageCount - 1
+				return fmt.Sprintf("正在阅读文档第 %d–%d 页", args.StartPage, endPage),
+					fmt.Sprintf("已阅读文档第 %d–%d 页", args.StartPage, endPage),
+					fmt.Sprintf("读取文档第 %d–%d 页未成功", args.StartPage, endPage)
+			}
+			return fmt.Sprintf("正在阅读文档第 %d 页", args.StartPage),
+				fmt.Sprintf("已阅读文档第 %d 页", args.StartPage),
+				fmt.Sprintf("读取文档第 %d 页未成功", args.StartPage)
+		}
+		return "正在检索文档", "已检索文档", "检索文档未成功"
+
+	case "fetch_page":
+		return "正在读取网页正文", "已读取网页正文", "读取网页正文未成功"
+
+	case "recall_history":
+		return "正在回溯较早对话记录", "已回溯较早对话记录", "回溯历史记录未成功"
+
+	default:
+		return "正在查阅相关资料", "已查阅相关资料", "查阅资料未成功"
+	}
 }
 
 func (p *streamPump) onPending(pending *askuser.PendingOutput) {
