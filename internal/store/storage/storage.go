@@ -103,6 +103,11 @@ type DocumentStore interface {
 	LoadDocumentContent(ctx context.Context, app, user, url string) (*DocumentContent, error)
 	LoadDocumentContentByID(ctx context.Context, app, user, documentID string) (*DocumentContent, error)
 
+	// 文档页级 OCR 增量缓存：SaveDocumentOCRPages 批量 upsert 指定文档的页结果；
+	// LoadDocumentOCRPages 按 page_no 升序返回全部已缓存页。
+	SaveDocumentOCRPages(ctx context.Context, app, user, url string, pages []*DocumentOCRPage) error
+	LoadDocumentOCRPages(ctx context.Context, app, user, url string) ([]*DocumentOCRPage, error)
+
 	// 文档检索索引：ReplaceDocumentIndex 单事务整体替换 chunks/FTS 并更新 index_state
 	// （chunks 为 nil 时仅写 index_state）。SearchDocumentChunks 执行 FTS5 + bm25 检索，
 	// documentIDs 为空查当前用户全部文档，按 bm25 升序返回。

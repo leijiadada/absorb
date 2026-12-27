@@ -35,11 +35,12 @@ type Store interface {
 
 // Service 文档准备服务，负责校验、提取编排、状态分类、落库与索引构建。
 type Service struct {
-	app, user string
-	st        Store
-	extractor extract.Extractor
-	embedder  retrieval.Embedder // nil 时仅构建词法索引
-	pipe      *pkgdoc.Pipeline   // 摄入管线（提取编排 + 公网策略终审）
+	app, user    string
+	st           Store
+	extractor    extract.Extractor
+	embedder     retrieval.Embedder // nil 时仅构建词法索引
+	pipe         *pkgdoc.Pipeline   // 摄入管线（提取编排 + 公网策略终审）
+	ocrInstalled func() bool        // 可选：检测本地 OCR 组件是否已安装（供 no_text 返回引导元信息）
 }
 
 // NewService 构建文档准备服务。extractor 为 PDF 提取器（未来格式经同一接缝注入）。
@@ -51,6 +52,12 @@ func NewService(st Store, ex extract.Extractor, app, user string) *Service {
 			pkgdoc.WithFetchPolicy(fetchhttp.DefaultFetchPolicy()),
 		),
 	}
+}
+
+// WithOCRInstalledFunc 注入 OCR 组件安装状态探测函数（用于 no_text 响应附带引导元信息）。
+func (s *Service) WithOCRInstalledFunc(fn func() bool) *Service {
+	s.ocrInstalled = fn
+	return s
 }
 
 // extractionVersion 提取器版本号，升级提取逻辑后递增，用于标识正文提取产物版本。
@@ -71,6 +78,11 @@ type PrepareResult struct {
 	Message     string `json:"message,omitempty"`
 	// Suggestions 基于文档章节结构生成的建议提问，仅 ready/partial 且有足够素材时返回。
 	Suggestions []string `json:"suggestions,omitempty"`
+	// 扫描件与按页 OCR 元信息（普通文字文档缺省不输出）。
+	TotalPages      int    `json:"totalPages,omitempty"`
+	RecognizedPages string `json:"recognizedPages,omitempty"`
+	OCRInstalled    *bool  `json:"ocrInstalled,omitempty"`
+	OCRUsed         bool   `json:"ocrUsed,omitempty"`
 }
 
 // Prepare 准备文档并在 ready/partial 时完整落库与建索引；失败状态不落库。
@@ -142,10 +154,36 @@ func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start
 		}
 		slog.Warn("[Absorb] local document prepare failed",
 			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
+		if base.Status == extract.StatusNoText {
+			s.attachScanMeta(ctx, url, &base)
+		}
 		return &base, nil
 	}
 	return s.persist(ctx, res.Content, res.ContentType, res.FinalURL, res.Truncated,
 		res.Marks, res.Diagnostics, url, title, start, base)
+}
+
+// attachScanMeta 在本地 PDF 命中 no_text 时补充总页数、OCR 组件状态与已有缓存页范围，
+// 便于扩展端直接渲染扫描件选页引导卡片。
+func (s *Service) attachScanMeta(ctx context.Context, rawURL string, res *PrepareResult) {
+	if path, err := extract.LocalFilePath(rawURL); err == nil {
+		if info, ierr := extract.ProbePDFInfoFile(ctx, path); ierr == nil && info.Pages > 0 {
+			res.TotalPages = info.Pages
+		}
+	}
+	if s.ocrInstalled != nil {
+		installed := s.ocrInstalled()
+		res.OCRInstalled = &installed
+	}
+	if ps, ok := s.st.(OCRPageStore); ok {
+		if cached, err := ps.LoadDocumentOCRPages(ctx, s.app, s.user, rawURL); err == nil && len(cached) > 0 {
+			pages := make([]int, 0, len(cached))
+			for _, p := range cached {
+				pages = append(pages, p.PageNo)
+			}
+			res.RecognizedPages = extract.FormatPageRanges(pages)
+		}
+	}
 }
 
 // persist 提取产物落库段（远程 Bundle 与本地 ExtractLocal 两路共用）：空文本

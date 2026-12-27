@@ -35,6 +35,7 @@ type Config struct {
 	WorkingSet WorkingSetConfig `yaml:"working_set"`
 	AutoAbsorb AutoAbsorbConfig `yaml:"auto_absorb"`
 	Upgrade    UpgradeConfig    `yaml:"upgrade"`
+	OCR        OCRConfig        `yaml:"ocr"`
 	Proxy      ProxyConfig      `yaml:"proxy"`
 	Fetch      FetchConfig      `yaml:"fetch"`
 	Embedding  EmbeddingConfig  `yaml:"embedding"`
@@ -186,6 +187,15 @@ func (c UpgradeConfig) On() bool { return c.Enabled == nil || *c.Enabled }
 
 // AutoCheckOn 启动时自动检查有效值（未设置 = 启用）。
 func (c UpgradeConfig) AutoCheckOn() bool { return c.AutoCheck == nil || *c.AutoCheck }
+
+// OCRConfig 本地离线 OCR（RapidOCR 按需组件）配置（不写 ocr 段 = 默认配置）。
+type OCRConfig struct {
+	ManifestURL string `yaml:"manifest_url"` // ocr.json 地址，空=默认 GitHub raw 地址
+	InstallDir  string `yaml:"install_dir"`  // 托管组件目录，空=%LOCALAPPDATA%\absorb-agent\components\rapidocr
+	DPI         int    `yaml:"dpi"`          // 默认渲染目标 DPI，0=默认 180
+	MaxSidePx   int    `yaml:"max_side_px"`  // 渲染长边像素上限，0=默认 2200
+	Threads     int    `yaml:"threads"`      // RapidOCR 推理线程数，0=自动（clamp(NumCPU/2, 1, 4)）
+}
 
 // ProxyConfig 全局出网代理（作用于 fetch 抓取、模型 API 调用等所有对外请求）。
 // 空=跟随系统代理（Windows WinINET）/ 环境变量，未检测到则直连。

@@ -224,12 +224,11 @@ func main() {
 					pr.Chars = len([]rune(layout.Text))
 					pr.Blocks = layout.KeptBlocks
 					pr.DroppedNoise = layout.DroppedNoise
-					pr.DroppedMarginNum = layout.DroppedMarginNum
 					pr.AvgScore = round3(layout.AvgScore)
 					pr.LayoutMode = layout.LayoutMode
 					pr.DoubleColumn = layout.DoubleColumn
-					fmt.Printf("[page %d] source=rapidocr render=%dms ocr=%dms chars=%d blocks=%d score=%.3f layout=%s marginDrop=%d\n",
-						rp.Page, pr.RenderMs, pr.OCRMs, pr.Chars, pr.Blocks, pr.AvgScore, pr.LayoutMode, pr.DroppedMarginNum)
+					fmt.Printf("[page %d] source=rapidocr render=%dms ocr=%dms chars=%d blocks=%d score=%.3f layout=%s\n",
+						rp.Page, pr.RenderMs, pr.OCRMs, pr.Chars, pr.Blocks, pr.AvgScore, pr.LayoutMode)
 				}
 				ocrStats[rp.Page] = pr
 			}

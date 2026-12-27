@@ -23,8 +23,8 @@ type processMemoryCounters struct {
 }
 
 var (
-	modPsapi                = syscall.NewLazyDLL("psapi.dll")
-	procGetProcessMemInfo   = modPsapi.NewProc("GetProcessMemoryInfo")
+	modPsapi              = syscall.NewLazyDLL("psapi.dll")
+	procGetProcessMemInfo = modPsapi.NewProc("GetProcessMemoryInfo")
 )
 
 // processPeakMemoryMB 查询指定 Windows 进程的峰值工作集内存（MB）；失败返回 0。

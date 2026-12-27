@@ -22,7 +22,7 @@ import (
 
 // schemaVersion 本版本代码所支持的数据库 schema 版本。
 // 每次增改表结构或数据语义：migrations 追加一条，并把此常量 +1。
-const schemaVersion = 14
+const schemaVersion = 15
 
 // migration 一条前向迁移。Up 在单个事务内执行。
 type migration struct {
@@ -104,6 +104,11 @@ var migrations = []migration{
 		Version: 14,
 		Name:    "knowledge_source_unique_with_url",
 		Up:      migrateKnowledgeSourceUniqueWithURL,
+	},
+	{
+		Version: 15,
+		Name:    "document_ocr_pages",
+		Up:      migrateDocumentOCRPages,
 	},
 }
 

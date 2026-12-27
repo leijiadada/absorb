@@ -93,6 +93,19 @@ type DocumentContent struct {
 	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
+// DocumentOCRPage document_ocr_pages 表行：单页提取/OCR 增量缓存（按 app/user/url/page_no 唯一）。
+// 用于支持扫描件按页范围增量补扫、取消后断点续传以及避免重复识别已处理页。
+type DocumentOCRPage struct {
+	URL        string    `json:"url"`
+	PageNo     int       `json:"pageNo"`
+	FileHash   string    `json:"fileHash"`   // 源 PDF 指纹（变化时整批失效）
+	Source     string    `json:"source"`     // "text_layer" | "rapidocr"
+	Text       string    `json:"text"`       // 单页提取正文
+	AvgScore   float64   `json:"avgScore"`   // OCR 平均置信度（text_layer 为 1）
+	OCRVersion int       `json:"ocrVersion"` // OCR 后处理版本号
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
 // DocumentChunk document_chunks 表行：检索片段（document_contents 的派生物）。
 // Content 为原文，SearchText 为分词文本；StartOffset/EndOffset 为正文 rune 偏移。
 type DocumentChunk struct {

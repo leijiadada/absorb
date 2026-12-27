@@ -145,3 +145,69 @@ func (ss *sqliteStore) LoadDocumentContentByID(ctx context.Context, app, user, d
 	dc.UpdatedAt = time.Unix(updated, 0)
 	return &dc, nil
 }
+
+// SaveDocumentOCRPages 单事务批量写入/更新指定文档的页级 OCR 增量缓存。
+func (ss *sqliteStore) SaveDocumentOCRPages(ctx context.Context, app, user, url string, pages []*storage.DocumentOCRPage) error {
+	if len(pages) == 0 {
+		return nil
+	}
+	now := time.Now().Unix()
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	tx, err := ss.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx,
+		`INSERT INTO document_ocr_pages
+			(app_name, user_id, url, page_no, file_hash, source, text, avg_score, ocr_version, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?)
+		 ON CONFLICT(app_name, user_id, url, page_no) DO UPDATE SET
+			file_hash=excluded.file_hash, source=excluded.source, text=excluded.text,
+			avg_score=excluded.avg_score, ocr_version=excluded.ocr_version, updated_at=excluded.updated_at`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, p := range pages {
+		if p == nil || p.PageNo <= 0 {
+			continue
+		}
+		if _, err := stmt.ExecContext(ctx, app, user, url, p.PageNo, p.FileHash, p.Source, p.Text, p.AvgScore, p.OCRVersion, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// LoadDocumentOCRPages 按 page_no 升序读取指定文档已缓存的全部 OCR 页。
+func (ss *sqliteStore) LoadDocumentOCRPages(ctx context.Context, app, user, url string) ([]*storage.DocumentOCRPage, error) {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	rows, err := ss.db.QueryContext(ctx,
+		`SELECT page_no, file_hash, source, text, avg_score, ocr_version, updated_at
+		 FROM document_ocr_pages
+		 WHERE app_name=? AND user_id=? AND url=?
+		 ORDER BY page_no ASC`,
+		app, user, url)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []*storage.DocumentOCRPage
+	for rows.Next() {
+		var p storage.DocumentOCRPage
+		var updated int64
+		if err := rows.Scan(&p.PageNo, &p.FileHash, &p.Source, &p.Text, &p.AvgScore, &p.OCRVersion, &updated); err != nil {
+			return nil, err
+		}
+		p.URL = url
+		p.UpdatedAt = time.Unix(updated, 0)
+		out = append(out, &p)
+	}
+	return out, rows.Err()
+}

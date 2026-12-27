@@ -125,6 +125,10 @@ func (p *PDFExtractor) ExtractLocal(ctx context.Context, rawURL string) (*Result
 			Message: fmt.Sprintf("本地文件 %dMB 超过 %dMB 上限", fi.Size()>>20, maxLocalPDFBytes>>20),
 		}
 	}
+	// 优先识别带打开密码的加密 PDF，避免走到提取空文本误报为扫描件（no_text）。
+	if info, ierr := ProbePDFInfoFile(ctx, path); ierr == nil && info.Encrypted {
+		return nil, &Error{Status: StatusEncrypted, Message: "文档受密码保护或已加密，暂不支持提取"}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, &Error{Status: StatusNetworkError, Message: localReadMessage(err)}
@@ -161,6 +165,36 @@ func localReadMessage(err error) string {
 		return "无读取权限（文件或目录受系统保护）: " + err.Error()
 	default:
 		return "本地文件读取失败: " + err.Error()
+	}
+}
+
+// FinishOCRText 对 OCR 拼出的分页文本（\f 分隔）执行与普通 PDF 相同的后处理：
+// 页眉/页脚过滤 → 可选书签结构叠加（pdfBytes 非 nil 且含原生书签时）→ 目录页剥离。
+func FinishOCRText(ctx context.Context, url, content string, pdfBytes []byte, truncated bool) *Result {
+	var furnitureLines int
+	if strings.Contains(content, "\f") {
+		content, furnitureLines = stripPDFFurniture(content)
+	}
+	var marks []HeadingMark
+	marksHit := 0
+	if len(pdfBytes) > 0 {
+		var outlineHit int
+		marks, outlineHit = HybridOutlinePaths(ctx, nil, pdfBytes, content)
+		if outlineHit > 0 {
+			marksHit = len(marks)
+		}
+	}
+	var tocPages, tocLines int
+	content, marks, tocPages, tocLines = stripTOCWithStats(content, marks)
+	diagnostics := fmt.Sprintf("ocr=true marks=%d tocPages=%d tocLines=%d furniture=%d",
+		marksHit, tocPages, tocLines, furnitureLines)
+	return &Result{
+		Content:     content,
+		ContentType: "application/pdf",
+		FinalURL:    url,
+		Truncated:   truncated,
+		Marks:       marks,
+		Diagnostics: diagnostics,
 	}
 }
 

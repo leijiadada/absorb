@@ -283,7 +283,7 @@ CREATE TABLE IF NOT EXISTS document_index_state (
 `
 
 // schemaDDL 全新库的完整建库 DDL。
-const schemaDDL = baseSchemaDDL + knowledgeTablesDDL + documentsDDL + TraceTablesDDL + extMirrorDDL + tokenUsageDDL + documentContentsDDL + documentIndexDDL + chunkVectorsDDL + autoAbsorbCursorsDDL + autoAbsorbLogsDDL
+const schemaDDL = baseSchemaDDL + knowledgeTablesDDL + documentsDDL + TraceTablesDDL + extMirrorDDL + tokenUsageDDL + documentContentsDDL + documentOCRPagesDDL + documentIndexDDL + chunkVectorsDDL + autoAbsorbCursorsDDL + autoAbsorbLogsDDL
 
 // autoAbsorbLogsDDL 自动知识沉淀决策账本表（只增不改）：记录每次门控的 skip/create/merge/error 依据与开销。
 const autoAbsorbLogsDDL = `
@@ -351,6 +351,31 @@ CREATE TABLE IF NOT EXISTS document_chunk_vectors (
 CREATE INDEX IF NOT EXISTS idx_chunk_vectors_doc
 ON document_chunk_vectors(app_name, user_id, document_id, model);
 `
+
+// documentOCRPagesDDL 扫描件/混合 PDF 页级 OCR 增量缓存表，主键 (app_name, user_id, url, page_no)。
+const documentOCRPagesDDL = `
+CREATE TABLE IF NOT EXISTS document_ocr_pages (
+	app_name    TEXT NOT NULL,
+	user_id     TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	page_no     INTEGER NOT NULL,
+	file_hash   TEXT NOT NULL DEFAULT '',
+	source      TEXT NOT NULL DEFAULT 'rapidocr',
+	text        TEXT NOT NULL DEFAULT '',
+	avg_score   REAL NOT NULL DEFAULT 0,
+	ocr_version INTEGER NOT NULL DEFAULT 1,
+	updated_at  INTEGER NOT NULL,
+	PRIMARY KEY (app_name, user_id, url, page_no)
+);
+CREATE INDEX IF NOT EXISTS idx_document_ocr_pages_doc
+ON document_ocr_pages(app_name, user_id, url);
+`
+
+// migrateDocumentOCRPages 0015：建 document_ocr_pages 页级 OCR 增量缓存表。
+func migrateDocumentOCRPages(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, documentOCRPagesDDL)
+	return err
+}
 
 // migrateTraceTable 0004：建 request_traces 表。
 func migrateTraceTable(ctx context.Context, tx *sql.Tx) error {

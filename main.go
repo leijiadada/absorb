@@ -26,6 +26,7 @@ import (
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/nativehost"
 	"absorb-agent/internal/obs"
+	"absorb-agent/internal/ocr"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store"
 	"absorb-agent/internal/store/storage"
@@ -137,11 +138,15 @@ type coreRuntime struct {
 	bridge     *bridge.Bridge
 	ksvc       *knowledge.Service
 	autoAbsorb *knowledge.AutoAbsorber
+	ocrRunner  *document.OCRRunner
 	token      string
 }
 
 // Close 按初始化逆序释放公共核心资源（幂等）。
 func (rt *coreRuntime) Close() {
+	if rt.ocrRunner != nil {
+		_ = rt.ocrRunner.Close()
+	}
 	if rt.autoAbsorb != nil {
 		rt.autoAbsorb.Stop()
 	}
@@ -182,7 +187,7 @@ func initRuntime(cfgPath string) *coreRuntime {
 
 	r, sessionSvc, prompt, memGate, dm := startCore(cfg, cfgPath, proxyFn)
 
-	br, token, reg, ksvc, absorber, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memGate)
+	br, token, reg, ksvc, absorber, ocrRunner, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memGate)
 	if err != nil {
 		_ = r.Close()
 		_ = sessionSvc.Close()
@@ -203,6 +208,7 @@ func initRuntime(cfgPath string) *coreRuntime {
 		bridge:     br,
 		ksvc:       ksvc,
 		autoAbsorb: absorber,
+		ocrRunner:  ocrRunner,
 		token:      token,
 	}
 }
@@ -216,10 +222,10 @@ func buildBridge(
 	sessionSvc *store.SessionService,
 	dm *chat.DynamicModel,
 	memGate *chat.MemoryGate,
-) (*bridge.Bridge, string, *chat.RunRegistry, *knowledge.Service, *knowledge.AutoAbsorber, error) {
+) (*bridge.Bridge, string, *chat.RunRegistry, *knowledge.Service, *knowledge.AutoAbsorber, *document.OCRRunner, error) {
 	token, err := bridge.GenerateToken()
 	if err != nil {
-		return nil, "", nil, nil, nil, fmt.Errorf("generate bridge token: %w", err)
+		return nil, "", nil, nil, nil, nil, fmt.Errorf("generate bridge token: %w", err)
 	}
 	reg := chat.NewRunRegistry()
 	// 知识持久化与 OKF 目录召回：复用后台模型视图（不继承主问答思考配置，失败自动降级规则词法）
@@ -236,18 +242,28 @@ func buildBridge(
 		knowledge.WithSweepInterval(aaCfg.SweepInterval()),
 		knowledge.WithStartupLimit(aaCfg.StartupMax()),
 	)
-	// 文档准备端点：代理与内容上限经 cfgH 实时读取
-	docAPI := newDocumentAPI(
+	// 本地离线 OCR 按需组件管理端点（/api/ocr/*）：复用全局代理链
+	ocrCfg := cfgH.Get().OCR
+	ocrMgr := ocr.NewManager(
+		ocr.WithInstallDir(ocrCfg.InstallDir),
+		ocr.WithManifestURL(ocrCfg.ManifestURL),
+		ocr.WithProxyFunc(func() string { return cfgH.Get().Proxy.URL }),
+	)
+	ocrAPI := ocr.NewAPI(ocrMgr)
+	// 文档准备与扫描件异步 OCR 端点：代理、内容上限与 OCR 参数经 cfgH 实时读取
+	docAPI, ocrRunner := newDocumentAPI(
 		sessionSvc,
+		cfgH,
+		ocrMgr,
 		func() string { return cfgH.Get().Proxy.URL },
 		func() int64 { return int64(cfgH.Get().Fetch.MaxContentMB) * 1024 * 1024 },
 	)
 
 	br := bridge.New(0, versionDisplay(), token, bridge.Deps{
 		Ask: chat.AskHandler(r, chat.AppName, chat.UserID, reg, chat.InvocationDeps{
-			SessionSvc:   sessionSvc,
-			Prompt:       prompt,
-			WSFn:         func() conf.WorkingSetConfig { return cfgH.Get().WorkingSet },
+			SessionSvc:  sessionSvc,
+			Prompt:      prompt,
+			WSFn:        func() conf.WorkingSetConfig { return cfgH.Get().WorkingSet },
 			Knowledge:   ksvc,
 			ProfilePath: cfgH.Get().Memory.Profile.FilePath,
 			MemoryGate:  memGate,
@@ -257,6 +273,7 @@ func buildBridge(
 		Extra: func(mux *http.ServeMux) {
 			kapi.Register(mux)
 			docAPI.Register(mux)
+			ocrAPI.Register(mux)
 			// 扩展端会话镜像同步端点
 			extsync.NewHTTP(sessionSvc.ExtMirrorStore(), chat.AppName, chat.UserID).Register(mux)
 			// ask_user 提问的用户回答端点（官方 HITL 续答；OPTIONS 由 bridge.Protect 统一处理）
@@ -268,7 +285,7 @@ func buildBridge(
 			}
 		},
 	})
-	return br, token, reg, ksvc, absorber, nil
+	return br, token, reg, ksvc, absorber, ocrRunner, nil
 }
 
 // resolveCLIPortDir 计算 CLI 模式的端口与 token 文件目录（优先数据库目录，兜底日志目录）。
@@ -330,13 +347,39 @@ func runCLI() {
 	}
 }
 
-// newDocumentAPI 装配文档准备端点；SharedEmbedder 为 nil 时仅使用词法检索。
-func newDocumentAPI(sessionSvc *store.SessionService, proxyFn func() string, maxBytesFn func() int64) *document.API {
-	return document.NewAPI(document.NewService(
+// newDocumentAPI 装配文档准备与扫描件异步 OCR 端点；SharedEmbedder 为 nil 时仅使用词法检索。
+func newDocumentAPI(
+	sessionSvc *store.SessionService,
+	cfgH *conf.Handle,
+	ocrMgr *ocr.Manager,
+	proxyFn func() string,
+	maxBytesFn func() int64,
+) (*document.API, *document.OCRRunner) {
+	pdfFetch := docadapter.NewPDFFetch(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn)
+	svc := document.NewService(
 		sessionSvc.DocumentStore(),
-		docextract.NewPDFExtractor(docadapter.NewPDFFetch(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn)),
+		docextract.NewPDFExtractor(pdfFetch),
 		chat.AppName, chat.UserID,
-	).WithEmbedder(retrieval.SharedEmbedder()))
+	).WithEmbedder(retrieval.SharedEmbedder()).WithOCRInstalledFunc(func() bool {
+		bin, _, _, _ := ocrMgr.ResolveBin()
+		return bin != ""
+	})
+	ocrRunner := document.NewOCRRunner(svc, document.OCRDeps{
+		BinResolver: func() string {
+			bin, _, _, _ := ocrMgr.ResolveBin()
+			return bin
+		},
+		ConfigFn: func() document.OCRRunConfig {
+			c := cfgH.Get().OCR
+			return document.OCRRunConfig{
+				DPI:       c.DPI,
+				MaxSidePx: c.MaxSidePx,
+				Threads:   c.Threads,
+			}
+		},
+		FetchBytes: pdfFetch.FetchBytes,
+	})
+	return document.NewAPI(svc).WithOCRRunner(ocrRunner), ocrRunner
 }
 
 // setupEmbedding 装配云端语义检索 Embedder 与可选 Reranker；未配置 APIKey 时禁用（纯词法）。

@@ -36,10 +36,11 @@ func newTestBridgeRuntime(t *testing.T) *coreRuntime {
 	prompt := chat.NewPromptBuilder("glm")
 	dm := chat.NewDynamicModel(sessionSvc, nil)
 
-	br, token, reg, ksvc, absorber, err := buildBridge(cfgH, nil, prompt, sessionSvc, dm, nil)
+	br, token, reg, ksvc, absorber, ocrRunner, err := buildBridge(cfgH, nil, prompt, sessionSvc, dm, nil)
 	if err != nil {
 		t.Fatalf("buildBridge failed: %v", err)
 	}
+	t.Cleanup(func() { _ = ocrRunner.Close() })
 	return &coreRuntime{
 		cfg:        cfg,
 		cfgH:       cfgH,
@@ -50,6 +51,7 @@ func newTestBridgeRuntime(t *testing.T) *coreRuntime {
 		bridge:     br,
 		ksvc:       ksvc,
 		autoAbsorb: absorber,
+		ocrRunner:  ocrRunner,
 		token:      token,
 	}
 }
@@ -100,6 +102,8 @@ func TestBuildBridgeRoutesAndAuth(t *testing.T) {
 		{http.MethodGet, "/api/capabilities", ""},
 		{http.MethodGet, "/api/knowledge", ""},
 		{http.MethodPost, "/api/page/prepare", "{}"},
+		{http.MethodPost, "/api/page/prepare/ocr", "{}"},
+		{http.MethodGet, "/api/ocr/status", ""},
 		{http.MethodGet, "/api/ext/sessions", ""},
 		{http.MethodPost, "/api/telemetry/visual", "{}"},
 	}

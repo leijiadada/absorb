@@ -1,6 +1,6 @@
 # 扫描件 PDF 本地 OCR 预研与架构设计（RapidOCR C++ 子进程 + 按需下载）
 
-- **状态**：预研设计（待评估拍板）
+- **状态**：已定稿（方案 A：本地 RapidOCR 打底 + 侧栏截图/VLM 补精读；PoC 三书实测通过，进入 M1 开发）
 - **日期**：2026-12-27
 - **目标模块**：
   - 文档提取与渲染：[pkg/document/extract/](../../pkg/document/extract/)
@@ -228,11 +228,22 @@ RapidOCR 输出为文本框数组 `[{box: [[x1,y1]..[x4,y4]], text, score}]`，�
 
 ## 7. 决策记录与 PoC 探针使用说明
 
-### 已确认方向
-- **按需下载源**：先挂 GitHub Releases（走现有系统/配置代理 + 支持离线 `.zip` 手动导入兜底）。
+### 已确认方向与三书 PoC 实测结论（2026-12-27）
+
+- **产品定位（方案 A）**：本地 RapidOCR 负责免费、离线给纯扫描件建全文索引和常规文字问答；复杂代码框、公式（如上标 `O(n²)`）、复杂表格与架构示意图，由侧栏现有的「区域截图 → 视觉模型」互补精读。
+- **按需下载源**：先挂 GitHub Releases（manifest 置仓库 `releases/ocr.json`，走系统/配置代理，同时支持离线 `.zip` 手动导入兜底）。
 - **默认触发策略**：始终由用户选择页范围（或全本）后触发，不做静默自动 OCR。
-- **引擎策略**：专一做本地 RapidOCR，不引入 Windows OCR 双引擎维护成本。
-- **二进制来源（待探针实测后定）**：先用 `RapidOCR-json` 跑通探针拿真实数据；若实测准确率/速度/内存达标则首版直接重打包 `.zip`，若需升级 PP-OCRv5 或裁体积再评估自编译 `RapidOcrOnnx`。
+- **引擎策略**：专一做本地 RapidOCR（基于 `RapidOCR-json v0.2.0` 重打包 `.zip`），不引入 Windows OCR 双引擎维护成本。
+- **实测锁定默认参数**：
+  - 渲染格式：**彩色 JPEG（`pdftoppm -jpeg`）**（兼顾彩色底纹/彩底白字对比度，单页渲染仅 ~80–110ms，比 PNG 快 5 倍以上）；
+  - 分辨率：**目标 `180 DPI` + 长边像素封顶 `2200px`**（按 `pdfinfo` 页面尺寸自动收敛，如 15.33in 虚大页自动降到 143 DPI）；
+  - 推理参数：**`--ensureAscii=1 --doAngle=0 --mostAngle=0`**（避免 `--mostAngle=1` 把示意图密集页误投成倒置 180°；低分单页可按需回退 `--doAngle=1 --mostAngle=0`）；
+  - 三书实测基线（4 线程）：冷启动 `197–338ms`、单页 OCR `1.16–1.97s`、峰值内存 `355–368MB`、正文置信度 `89.5%–96%`。
+
+### 分阶段实施计划
+- **M1（本期）**：`internal/ocr/` 按需下载、SHA-256 校验、防 ZipSlip 原子解压、离线 `.zip` 导入、卸载清理 + 桌面桥 `/api/ocr/*` 端点 + `releases/ocr.json` 清单与重打包脚本。
+- **M2**：`pkg/document/extract/` 正式化 OCR 提取管线（`pdfinfo` / `pdftoppm` / 常驻 Worker 池 + 60s 空闲回收 + 取消即杀进程 + 布局后处理）+ SQLite `document_ocr_pages` 页级增量缓存 + `/api/page/prepare/ocr` 异步 SSE 进度端点。
+- **M3**：浏览器扩展侧栏扫描件选页卡片/进度条/取消 UI + 桌面端设置页 OCR 组件管理 + WPS PDF 侧栏复用。
 
 ### PoC 探针（[cmd/ocr-probe/](../../cmd/ocr-probe/)）实测命令（Windows PowerShell）
 
