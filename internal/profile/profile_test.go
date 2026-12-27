@@ -86,7 +86,7 @@ func TestProfileOutputClamp(t *testing.T) {
 	if got := clampProfileOutput("短画像"); got != "短画像" {
 		t.Fatalf("未超限应原样返回, got %q", got)
 	}
-	// 1000 行 × 4 runes = 4000 runes + 无换行尾部 200 runes，确保超过 maxProfileOutputRunes(3500)
+	// 1000 行 × 4 runes = 4000 runes + 无换行尾部 200 runes，确保超过 maxProfileOutputRunes(800)
 	long := strings.Repeat("第一段\n", 1000) + strings.Repeat("尾巴", 100)
 	got := clampProfileOutput(long)
 	if n := len([]rune(got)); n > maxProfileOutputRunes {

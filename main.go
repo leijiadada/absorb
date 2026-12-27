@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"trpc.group/trpc-go/trpc-agent-go/memory"
 	"trpc.group/trpc-go/trpc-agent-go/runner"
 
 	"absorb-agent/internal/bridge"
@@ -132,7 +131,6 @@ type coreRuntime struct {
 	runner     runner.Runner
 	sessionSvc *store.SessionService
 	prompt     *chat.PromptBuilder
-	memReader  memory.Reader
 	memGate    *chat.MemoryGate
 	dm         *chat.DynamicModel
 	reg        *chat.RunRegistry
@@ -181,9 +179,9 @@ func initRuntime(cfgPath string) *coreRuntime {
 	// 语义检索装配：未配置 APIKey 时仅使用词法检索；代理经 cfgH 热生效
 	setupEmbedding(cfg, proxyFn)
 
-	r, sessionSvc, prompt, memReader, memGate, dm := startCore(cfg, cfgPath, proxyFn)
+	r, sessionSvc, prompt, memGate, dm := startCore(cfg, cfgPath, proxyFn)
 
-	br, token, reg, absorber, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memReader, memGate)
+	br, token, reg, absorber, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memGate)
 	if err != nil {
 		_ = r.Close()
 		_ = sessionSvc.Close()
@@ -198,7 +196,6 @@ func initRuntime(cfgPath string) *coreRuntime {
 		runner:     r,
 		sessionSvc: sessionSvc,
 		prompt:     prompt,
-		memReader:  memReader,
 		memGate:    memGate,
 		dm:         dm,
 		reg:        reg,
@@ -216,7 +213,6 @@ func buildBridge(
 	prompt *chat.PromptBuilder,
 	sessionSvc *store.SessionService,
 	dm *chat.DynamicModel,
-	memReader memory.Reader,
 	memGate *chat.MemoryGate,
 ) (*bridge.Bridge, string, *chat.RunRegistry, *knowledge.AutoAbsorber, error) {
 	token, err := bridge.GenerateToken()
@@ -250,10 +246,9 @@ func buildBridge(
 			SessionSvc:   sessionSvc,
 			Prompt:       prompt,
 			WSFn:         func() conf.WorkingSetConfig { return cfgH.Get().WorkingSet },
-			Knowledge:    ksvc,
-			MemoryReader: memReader,
-			ProfilePath:  cfgH.Get().Memory.Profile.FilePath,
-			MemoryGate:   memGate,
+			Knowledge:   ksvc,
+			ProfilePath: cfgH.Get().Memory.Profile.FilePath,
+			MemoryGate:  memGate,
 		}),
 		Cancel:       chat.CancelHandler(r, reg),
 		Capabilities: chat.CapabilitiesHandler(sessionSvc, chat.AppName),
@@ -463,7 +458,7 @@ func telemetryOpts(cfg conf.Config) []obs.Option {
 // proxyFn 返回当前代理地址，设置保存后经其即时生效（桌面端闭包捕获配置句柄）。
 // 返回记忆运行时开关（与画像注入/蒸馏共用），桌面端设置页热切换记忆时翻转它；
 // 另返回动态模型实例——问答与知识草稿共用，跟随"默认模型"切换即时生效。
-func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.Runner, *store.SessionService, *chat.PromptBuilder, memory.Reader, *chat.MemoryGate, *chat.DynamicModel) {
+func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.Runner, *store.SessionService, *chat.PromptBuilder, *chat.MemoryGate, *chat.DynamicModel) {
 	dbPath, err := filepath.Abs(cfg.Store.SQLite.Path)
 	if err != nil {
 		log.Fatalf("resolve db path failed: %v", err)
@@ -523,11 +518,11 @@ func startCore(cfg conf.Config, cfgPath string, proxyFn func() string) (runner.R
 
 	// 动态模型：问答、摘要、画像蒸馏与知识草稿共用同一实例（跟随默认模型切换）
 	dm := chat.NewDynamicModel(sessionSvc, proxyFn)
-	r, memReader, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessionSvc, gate)
+	r, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessionSvc, gate)
 	if err != nil {
 		log.Fatalf("create runner failed: %v", err)
 	}
-	return r, sessionSvc, prompt, memReader, gate, dm
+	return r, sessionSvc, prompt, gate, dm
 }
 
 // logDefaultModel 记录当前默认模型；未配置时告警（问答将返回引导错误）。

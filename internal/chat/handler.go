@@ -183,7 +183,7 @@ func (t *assocTracker) filterUnseen(sessionID, filterKey string, res KnowledgeRe
 }
 
 // AskHandler 处理 POST /api/ask：组装调用入参、运行 agent 并将流式事件以 SSE 推送给客户端。
-// 运行时依赖（SessionSvc/Prompt/WSFn/Knowledge/MemoryReader/ProfilePath/MemoryGate）统一经 deps 注入。
+// 运行时依赖（SessionSvc/Prompt/WSFn/Knowledge/ProfilePath/MemoryGate）统一经 deps 注入。
 func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps InvocationDeps) http.HandlerFunc {
 	sessionSvc := deps.SessionSvc
 	pb := deps.Prompt

@@ -46,9 +46,9 @@ const (
 	agentName = "reading-assistant"
 )
 
-// NewRunner 构建带 LLMAgent 的 Runner，并显式返回常驻的 memory.Reader（初始化失败时为 nil），
-// 供调用方注入 PrepareInvocation，避免通过隐式接口断言挂接依赖。
-func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *PromptBuilder, sessionSvc *store.SessionService, gate *MemoryGate) (runner.Runner, memory.Reader, error) {
+// NewRunner 构建带 LLMAgent 的 Runner。长期记忆服务由内部托管并仅作为
+// profile.md 画像蒸馏原料池，不再向对话 Prompt 直接暴露 L1 记忆检索。
+func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *PromptBuilder, sessionSvc *store.SessionService, gate *MemoryGate) (runner.Runner, error) {
 	if gate == nil {
 		gate = NewMemoryGate(cfg.Memory.Enabled) // 防御：未注入门控时按配置静态装配
 	}
@@ -61,7 +61,7 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *Prompt
 	// root 为空/目录不存在时返回空 options，技能不启用。
 	skillsOpts, warns, err := conf.NewSkillsOptions(cfg.Skills.Root)
 	if err != nil {
-		return nil, nil, fmt.Errorf("配置技能失败: %w", err)
+		return nil, fmt.Errorf("配置技能失败: %w", err)
 	}
 	for _, w := range warns {
 		log.Warnf("[Absorb] %s", w)
@@ -81,7 +81,7 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *Prompt
 	fetchMaxBytesFn := func() int64 { return int64(cfg.Fetch.MaxContentMB) * 1024 * 1024 }
 	fetchTool, ferr := fetch.NewFetchPageTool(proxyFn, fetchTimeoutFn, fetchMaxBytesFn)
 	if ferr != nil {
-		return nil, nil, fmt.Errorf("构建 fetch_page 工具失败: %w", ferr)
+		return nil, fmt.Errorf("构建 fetch_page 工具失败: %w", ferr)
 	}
 
 	// 跨文章长会话摘要压缩：摘要器跟随默认模型（DynamicModel），阈值判定在 store 层
@@ -143,5 +143,5 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *Prompt
 		// 注册后 runner 会在每次响应结束后自动触发记忆提取（EnqueueAutoMemoryJob）
 		runnerOpts = append(runnerOpts, runner.WithMemoryService(memSvc))
 	}
-	return runner.NewRunner(AppName, agt, runnerOpts...), memSvc, nil
+	return runner.NewRunner(AppName, agt, runnerOpts...), nil
 }

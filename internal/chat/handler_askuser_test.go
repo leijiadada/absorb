@@ -118,7 +118,7 @@ func setupAskUser(t *testing.T, scripts ...string) (askH, answerH http.HandlerFu
 	cfg.Fetch.TimeoutSeconds = 30
 	pb := NewPromptBuilder("")
 	dm := NewDynamicModel(svc, func() string { return "" })
-	r, _, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
+	r, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}

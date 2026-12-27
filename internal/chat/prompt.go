@@ -23,9 +23,8 @@ type PriorKnowledge struct {
 
 // AskContext 单轮问答的纯数据上下文（不含会话状态与 I/O 依赖）。
 type AskContext struct {
-	UserProfile       string           // L3 用户画像文本（由 PrepareInvocation 预加载；空则不注入）
-	RelatedMemories   []string         // L1 相关记忆条目（由 PrepareInvocation 预检索；空则不注入）
-	PriorKnowledge    []PriorKnowledge // 生成前召回的个人知识（由 PrepareInvocation 填充；空则不注入）
+	UserProfile       string           // L3 用户画像文本（仅身份与交互偏好，由 PrepareInvocation 预加载；空则不注入）
+	PriorKnowledge    []PriorKnowledge // 生成前召回的个人知识（OKF 唯一知识真源，由 PrepareInvocation 填充；空则不注入）
 	SelectedText      string           // 用户划选的句子（首轮非空，追问为空）
 	QuoteTexts        []string         // 多引用全部文本（含第一条，序号=chip 输入顺序；空表示单引用）
 	Paragraph         string           // 所在段落上下文（可空）
@@ -75,11 +74,8 @@ func PromptDigest() string {
 }
 
 const (
-	// maxProfileRunes 画像单次注入的字符上限。
-	maxProfileRunes = 4000
-
-	// relatedMemoryMaxRunes 相关记忆块总字符预算。
-	relatedMemoryMaxRunes = 1500
+	// maxProfileRunes 画像单次注入的字符上限（画像只管人，保持精炼低噪声）。
+	maxProfileRunes = 1000
 
 	// priorKnowledge 预算常量：条数上限 / 各字段截断 / 块内总字符上限。
 	priorKnowledgeMaxItems           = 3
@@ -105,10 +101,9 @@ func (b *PromptBuilder) SystemInstruction() string {
 }
 
 // BuildUserMessage 将 AskContext 纯函数渲染为 user message。
-// 动态上下文（画像、相关记忆、个人知识）统一拼在当前轮 user message 顶部（前缀缓存安全区）。
+// 动态上下文（画像管人、个人知识管知识）统一拼在当前轮 user message 顶部（前缀缓存安全区）。
 func (b *PromptBuilder) BuildUserMessage(c AskContext) string {
 	return userProfileBlock(c.UserProfile) +
-		relatedMemoriesBlock(c.RelatedMemories) +
 		priorKnowledgeBlock(c.PriorKnowledge) +
 		buildUserMessageBase(c)
 }
@@ -121,38 +116,6 @@ func userProfileBlock(profile string) string {
 		profile = string(runes[:maxProfileRunes])
 	}
 	return "<user_profile>\n" + profile + "\n</user_profile>\n\n"
-}
-
-func relatedMemoriesBlock(entries []string) string {
-	if len(entries) == 0 {
-		return ""
-	}
-	lines := make([]string, 0, len(entries))
-	budget := relatedMemoryMaxRunes
-	for _, entry := range entries {
-		s := strings.TrimSpace(entry)
-		if s == "" {
-			continue
-		}
-		line := "- " + s + "\n"
-		r := []rune(line)
-		if len(r) > budget {
-			break
-		}
-		lines = append(lines, line)
-		budget -= len(r)
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<related_memories>\n")
-	b.WriteString("以下是按当前问题检索出的用户历史学习记忆（既往主题/结论/偏好），仅用于对比、关联与延续既往学习，不是本轮事实依据：\n")
-	for _, line := range lines {
-		b.WriteString(line)
-	}
-	b.WriteString("</related_memories>\n\n")
-	return b.String()
 }
 
 // priorKnowledgeTagRe 防伪造标签闭合：破坏知识内容中出现的 </prior_knowledge> 序列。

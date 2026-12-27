@@ -1,13 +1,10 @@
 package chat
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"trpc.group/trpc-go/trpc-agent-go/memory"
 )
 
 // ===== PromptBuilder =====
@@ -390,84 +387,34 @@ func TestLoadUserProfile_AndRender(t *testing.T) {
 	}
 }
 
-// fakeMemReader 相关记忆检索假实现（记录收到的 userKey 验证 app/user 透传）。
-type fakeMemReader struct {
-	entries     []*memory.Entry // SearchMemories 返回
-	readEntries []*memory.Entry // ReadMemories 返回（缺省复用 entries）
-	err         error
-	lastKey     memory.UserKey
-}
-
-func (f *fakeMemReader) ReadMemories(ctx context.Context, userKey memory.UserKey, limit int) ([]*memory.Entry, error) {
-	f.lastKey = userKey
-	if f.readEntries == nil {
-		return f.entries, f.err
+func TestLoadUserProfile_BudgetTruncationAndOrder(t *testing.T) {
+	profilePath := filepath.Join(t.TempDir(), "profile.md")
+	gate := NewMemoryGate(true)
+	oversized := strings.Repeat("偏", maxProfileRunes+300)
+	if err := os.WriteFile(profilePath, []byte(oversized), 0o644); err != nil {
+		t.Fatalf("写画像: %v", err)
 	}
-	return f.readEntries, f.err
-}
-
-func (f *fakeMemReader) SearchMemories(ctx context.Context, userKey memory.UserKey, query string, opts ...memory.SearchOption) ([]*memory.Entry, error) {
-	f.lastKey = userKey
-	return f.entries, f.err
-}
-
-// ===== searchRelatedMemories & relatedMemoriesBlock =====
-
-func TestRelatedMemories_AssemblyAndTenantPropagation(t *testing.T) {
-	reader := &fakeMemReader{entries: []*memory.Entry{
-		{Memory: &memory.Memory{Memory: "用户此前学过 GMP 调度与 work stealing"}},
-	}}
-	mems := searchRelatedMemories(context.Background(), "custom-app", "custom-user", "图的邻接表和哈希表有什么联系", reader)
-	if reader.lastKey.AppName != "custom-app" || reader.lastKey.UserID != "custom-user" {
-		t.Fatalf("应透传 app/user 而非硬编码常量: %+v", reader.lastKey)
+	profile := loadUserProfile(profilePath, gate)
+	if n := len([]rune(profile)); n != maxProfileRunes {
+		t.Fatalf("超长画像应截断至 %d runes，got %d", maxProfileRunes, n)
 	}
 
 	pb := NewPromptBuilder("")
 	got := pb.BuildUserMessage(AskContext{
-		UserProfile:     "后端工程师",
-		RelatedMemories: mems,
-		Question:        "图的邻接表和哈希表有什么联系",
+		UserProfile: "后端工程师，偏好先全景后细节",
+		PriorKnowledge: []PriorKnowledge{{
+			ItemID:    "k1",
+			Title:     "pprof 锁剖面",
+			AISummary: "mutex 测锁争用等待时间",
+		}},
+		Question: "mutex 和 block 剖面有什么区别？",
 	})
-	if !strings.Contains(got, "<related_memories>") || !strings.Contains(got, "GMP 调度") {
-		t.Fatalf("应注入相关记忆块: %q", got)
+	if strings.Contains(got, "<related_memories>") {
+		t.Fatalf("不应再注入 <related_memories>: %q", got)
 	}
-	ip, ir := strings.Index(got, "<user_profile>"), strings.Index(got, "<related_memories>")
-	ib := strings.Index(got, "图的邻接表")
-	if !(ip >= 0 && ip < ir && ir < ib) {
-		t.Fatalf("顺序应为 画像→相关记忆→正文: profile=%d related=%d body=%d", ip, ir, ib)
-	}
-}
-
-func TestSearchRelatedMemories_NoReaderOrEmptyQuestion(t *testing.T) {
-	if got := searchRelatedMemories(context.Background(), AppName, UserID, "这是什么", nil); len(got) != 0 {
-		t.Fatalf("无 reader 不应返回记忆")
-	}
-	if got := searchRelatedMemories(context.Background(), AppName, UserID, "", &fakeMemReader{}); len(got) != 0 {
-		t.Fatalf("空问题不应返回记忆")
-	}
-}
-
-func TestSearchRelatedMemories_FallbackAndError(t *testing.T) {
-	if got := searchRelatedMemories(context.Background(), AppName, UserID, "什么意思", &fakeMemReader{err: context.DeadlineExceeded}); len(got) != 0 {
-		t.Fatalf("检索失败且回退失败应降级为空: %v", got)
-	}
-	got2 := searchRelatedMemories(context.Background(), AppName, UserID, "什么意思", &fakeMemReader{
-		readEntries: []*memory.Entry{{Memory: &memory.Memory{Memory: "回退到的最近记忆"}}},
-	})
-	if len(got2) != 1 || got2[0] != "回退到的最近记忆" {
-		t.Fatalf("空结果应回退 ReadMemories: %v", got2)
-	}
-	if got3 := searchRelatedMemories(context.Background(), AppName, UserID, "什么意思", &fakeMemReader{}); len(got3) != 0 {
-		t.Fatalf("无任何记忆时应返回空: %v", got3)
-	}
-}
-
-func TestRelatedMemoriesBlock_BudgetTruncation(t *testing.T) {
-	long := strings.Repeat("忆", 1200)
-	got := relatedMemoriesBlock([]string{long, long, long, long})
-	n := len([]rune(got))
-	if n > relatedMemoryMaxRunes+200 {
-		t.Errorf("块应按预算截断（got %d runes）", n)
+	ip, ik, ib := strings.Index(got, "<user_profile>"), strings.Index(got, "<prior_knowledge>"), strings.Index(got, "问题：")
+	if !(ip >= 0 && ip < ik && ik < ib) {
+		t.Fatalf("顺序应为 画像→个人知识→正文: profile=%d prior=%d body=%d", ip, ik, ib)
 	}
 }
 

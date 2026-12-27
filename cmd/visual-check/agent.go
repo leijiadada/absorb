@@ -77,7 +77,7 @@ func newCheckEnv(configPath string, initLog bool) (*checkEnv, error) {
 	prompt := chat.NewPromptBuilder(cfg.Model.Variant)
 	proxyFn := func() string { return cfg.Proxy.URL }
 	dm := chat.NewDynamicModel(sessSvc, proxyFn)
-	r, _, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessSvc, gate)
+	r, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessSvc, gate)
 	if err != nil {
 		sessSvc.Close()
 		os.RemoveAll(tmpDir)

@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"trpc.group/trpc-go/trpc-agent-go/agent"
-	"trpc.group/trpc-go/trpc-agent-go/memory"
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/session"
 	"trpc.group/trpc-go/trpc-agent-go/skill"
@@ -120,13 +119,12 @@ type InvocationInput struct {
 
 // InvocationDeps 组装所需的运行时依赖：生产 AskHandler 与评估入口注入同一套实例。
 type InvocationDeps struct {
-	SessionSvc   *store.SessionService
-	Prompt       *PromptBuilder               // 公共提示词渲染器（nil 时退化 NewPromptBuilder("")）
-	WSFn         func() conf.WorkingSetConfig // 工作集配置读取闭包（nil 视为默认启用）
-	Knowledge    *knowledge.Service           // 个人知识服务（nil 时跳过生成前召回）
-	MemoryReader memory.Reader                // L1 相关记忆检索（nil 时跳过注入）
-	ProfilePath  string                       // L3 用户画像文件路径（空时跳过注入）
-	MemoryGate   *MemoryGate                  // 记忆运行时开关（控制画像读取；nil 视为开启）
+	SessionSvc  *store.SessionService
+	Prompt      *PromptBuilder               // 公共提示词渲染器（nil 时退化 NewPromptBuilder("")）
+	WSFn        func() conf.WorkingSetConfig // 工作集配置读取闭包（nil 视为默认启用）
+	Knowledge   *knowledge.Service           // 个人知识服务（OKF 唯一知识真源；nil 时跳过生成前召回）
+	ProfilePath string                       // L3 用户画像文件路径（空时跳过注入）
+	MemoryGate  *MemoryGate                  // 记忆运行时开关（控制画像读取；nil 视为开启）
 }
 
 // KnowledgeRetrievalResult 单次生成前检索的完整结果，供 Prompt 注入与关联卡片复用。
@@ -198,7 +196,6 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 	pageText, docScope := hydratePageOrDocument(ctx, sessionSvc, app, user, sessionID, filterKey, in, &askCtx)
 
 	askCtx.UserProfile = loadUserProfile(deps.ProfilePath, deps.MemoryGate)
-	askCtx.RelatedMemories = searchRelatedMemories(ctx, app, user, askCtx.Question, deps.MemoryReader)
 	priorItems, knowledgeResult := resolvePriorKnowledge(ctx, app, user, askCtx, in.CompareItemID, deps.Knowledge)
 	askCtx.PriorKnowledge = priorItems
 
@@ -477,12 +474,6 @@ func isViewerURL(u string) bool {
 	return strings.HasPrefix(u, "chrome-extension://") || strings.HasPrefix(u, "moz-extension://")
 }
 
-// relatedMemory 检索预算常量：条数上限与超时。
-const (
-	relatedMemoryMaxResults = 6
-	relatedMemoryTimeout    = 1500 * time.Millisecond
-)
-
 // loadUserProfile 读取 L3 用户画像文件；路径为空、记忆关闭或文件缺失/为空时返回空串。
 func loadUserProfile(profilePath string, gate *MemoryGate) string {
 	if strings.TrimSpace(profilePath) == "" {
@@ -504,41 +495,6 @@ func loadUserProfile(profilePath string, gate *MemoryGate) string {
 		text = string(runes[:maxProfileRunes])
 	}
 	return text
-}
-
-// searchRelatedMemories 按当前问题检索 L1 相关记忆（透传 ctx/app/user 并挂 OTel 子 span）；
-// 检索失败或无结果时回退最近记忆，仍失败/未启用/问题为空时降级返回 nil。
-func searchRelatedMemories(ctx context.Context, app, user, question string, reader memory.Reader) []string {
-	if reader == nil || strings.TrimSpace(question) == "" {
-		return nil
-	}
-	rctx, rspan := otel.Tracer("absorb/chat").Start(ctx, "retrieval.related_memories")
-	defer rspan.End()
-	sctx, cancel := context.WithTimeout(rctx, relatedMemoryTimeout)
-	defer cancel()
-
-	userKey := memory.UserKey{AppName: app, UserID: user}
-	entries, err := reader.SearchMemories(sctx, userKey, question,
-		memory.WithSearchOptions(memory.SearchOptions{MaxResults: relatedMemoryMaxResults}))
-	if err != nil || len(entries) == 0 {
-		entries, err = reader.ReadMemories(sctx, userKey, relatedMemoryMaxResults)
-	}
-	if err != nil {
-		rspan.SetStatus(codes.Error, err.Error())
-		log.Debugf("[Absorb] related memories load failed, skip injection: %v", err)
-		return nil
-	}
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if e == nil || e.Memory == nil {
-			continue
-		}
-		if s := strings.TrimSpace(e.Memory.Memory); s != "" {
-			out = append(out, s)
-		}
-	}
-	rspan.SetAttributes(attribute.Int("memory_count", len(out)))
-	return out
 }
 
 // priorKnowledgeRecallTimeout 生成前知识召回的预算上限（兼顾 OKF 目录挑选与降级兜底）：

@@ -216,7 +216,7 @@ func main() {
 
 	proxyFn := func() string { return cfg.Proxy.URL }
 	dm := chat.NewDynamicModel(sessSvc, proxyFn)
-	r, _, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessSvc, gate)
+	r, err := chat.NewRunner(cfg, proxyFn, dm, prompt, sessSvc, gate)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "创建 runner 失败: %v\n", err)
 		os.Exit(1)

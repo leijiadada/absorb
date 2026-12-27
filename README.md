@@ -63,7 +63,7 @@ Personal knowledge retrieval uses an **OKF (Open Knowledge Framework)** style co
 
 - **Model-agnostic**: Nine built-in OpenAI-compatible providers (Zhipu, DeepSeek, Kimi, etc.), switchable at any time.
 - **Local storage**: API keys, chat history, document indexes, and personal knowledge stay in local SQLite; reading content is sent only to your configured model provider.
-- **Long-term memory**: Optional cross-session memory and profile distillation, toggleable in Settings.
+- **Separated profile & knowledge**: Background profile distillation tracks only stable background and interaction preferences while OKF remains the sole source of truth for knowledge, toggleable in Settings.
 - **Built-in telemetry ledger**: Local token usage breakdown by call type, background distillation decision logs, and recall/compare usage counters for data-driven iteration.
 
 ## Roadmap

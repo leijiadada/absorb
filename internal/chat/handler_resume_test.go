@@ -101,7 +101,7 @@ func setupResume(t *testing.T, okStream string) (http.HandlerFunc, *multiCapture
 	cfg.Memory.DBPath = ":memory:"
 	pb := NewPromptBuilder("")
 	dm := NewDynamicModel(svc, func() string { return "" })
-	r, _, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
+	r, err := NewRunner(cfg, func() string { return "" }, dm, pb, svc, NewMemoryGate(false))
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
