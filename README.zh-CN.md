@@ -91,54 +91,58 @@ Absorb 由浏览器扩展（Manifest V3）与本地桌面端（Wails / Go）组�
 
 ```mermaid
 flowchart TB
-    subgraph L1["1. 接入与展示层 (Client Layer)"]
-        EXT["浏览器扩展 extension/ (MV3 侧栏 · 划词/整页/配图采集 · 可视化渲染)"]
-        GUI["桌面管理端 frontend/ (Wails + Vue 3 · 模型/状态/设置/托盘)"]
+    subgraph Browser["浏览器进程 · Chrome / Edge 扩展 (MV3)"]
+        EXT["extension/ 侧栏与采集器 (划词 · 整页 · 配图 · 可视化渲染)"]
     end
 
-    subgraph L2["2. 通信与安全边界层 (Transport & Bridge)"]
-        NM["Native Messaging internal/nativehost (端口与 Token 发现)"]
-        BR["本地鉴权 HTTP/SSE 桥 internal/bridge (Token 鉴权 · Origin 校验 · SSE)"]
+    subgraph Host["本地桌面宿主进程 · Go / Wails v2"]
+        NM["Native Messaging · internal/nativehost"]
+        BR["鉴权 HTTP/SSE 桥 · internal/bridge"]
+        GUI["桌面管理端 · frontend/ (Vue 3 · 模型 / 设置 / 状态)"]
+
+        CHAT["问答编排 · internal/chat (Prompt · Runner · 摘要 · 工作集)"]
+        KB["个人知识域 · internal/knowledge (OKF 路由 · AutoAbsorber)"]
+        DOC["文档管线 · internal/document + pkg/document"]
+        PROF["用户画像 · internal/profile (身份与偏好蒸馏)"]
+        TOOLS["Agent 工具集 · tool/ (read_page · search_document · fetch_page · recall_history · ask_user)"]
     end
 
-    subgraph L3["3. 编排与领域服务层 (Orchestration & Domain)"]
-        CHAT["问答编排 internal/chat (Prompt 组装 · Runner · 会话摘要 · 工作集)"]
-        KB["个人知识域 internal/knowledge (OKF 目录路由 · AutoAbsorber 异步沉淀/合并)"]
-        DOC["文档管线 internal/document + pkg/document (提取 · 切块 · FTS5/向量混合检索)"]
+    subgraph LocalFS["本机持久化存储"]
+        SQLITE[("sessions.db · SQLite WAL (会话 · 文档/FTS5/向量 · OKF 知识 · 账本)")]
+        MEMFS[("memory.db & profile.md (人物特征池 · 精炼用户画像)")]
     end
 
-    subgraph L4["4. 工具与观测基础设施层 (Tools & Infra)"]
-        TOOLS["Agent 工具集 tool/ (read_page · search_document · fetch_page · recall_history · ask_user)"]
-        OBS["配置与可观测 internal/conf · internal/obs · tokentracker · netproxy"]
+    subgraph External["外部模型服务 · HTTPS"]
+        LLM["OpenAI 兼容 LLM 与 Embedding / Rerank API"]
     end
 
-    subgraph L5["5. 持久化与外部模型层 (Storage & Providers)"]
-        SQLITE[("本地 SQLite internal/store/sqlite (会话事件 · 文档索引 · OKF 知识 · 游标与账本)")]
-        LLM["OpenAI 兼容模型与 Embedding / Rerank API"]
-    end
-
-    EXT -->|"发现端口"| NM
-    EXT -->|"1. 提问 / PDF 准备 (HTTP+SSE)"| BR
-    GUI -->|"Wails IPC"| OBS
+    EXT -->|"stdio 发现端口与 Token"| NM
+    EXT -->|"HTTP / SSE 提问与文档准备"| BR
 
     BR --> CHAT
     BR --> DOC
-    CHAT -->|"2. 生成前 OKF 语义召回"| KB
-    CHAT -->|"工具调用"| TOOLS
+    CHAT -->|"OKF 语义召回"| KB
+    CHAT -->|"按需工具调用"| TOOLS
     TOOLS --> DOC
 
-    CHAT <-->|"3. 读写会话与页面缓存"| SQLITE
-    DOC <-->|"索引与混合检索"| SQLITE
-    KB <-->|"读目录 / 写知识与账本"| SQLITE
-    KB -.->|"后台按页双游标读取增量"| SQLITE
+    GUI <-->|"Wails IPC (配置 / 状态 / 用量)"| SQLITE
+    CHAT <-->|"会话与页面缓存"| SQLITE
+    KB <-->|"OKF 目录与知识"| SQLITE
+    DOC <-->|"正文 / 索引 / 向量"| SQLITE
+    CHAT -->|"读用户画像"| MEMFS
 
-    CHAT <-->|"4. 流式推理"| LLM
-    KB -.->|"OKF 路由 / 门控与无损合并"| LLM
-    DOC -.->|"向量化与精排"| LLM
+    CHAT <-->|"流式推理"| LLM
+    KB -->|"同步 OKF 路由"| LLM
+    DOC -->|"向量化与精排"| LLM
+
+    KB -.->|"异步双游标门控与无损合并"| LLM
+    PROF <-.->|"异步蒸馏精炼画像"| MEMFS
+    PROF -.->|"后台画像蒸馏"| LLM
 ```
 
-- **同步主链路（实线）**：扩展经 Native Messaging 发现本地端口并通过鉴权 HTTP/SSE 桥提交上下文 → `chat` 在生成前调用 `knowledge` 做 OKF 精炼目录语义召回 → Runner 按需调用 `tool/` 与 `document` 完成全文/PDF 证据检索并流式推理 → 回传回答与去重关联卡片。
-- **异步沉淀闭环（虚线）**：单页静默后，`AutoAbsorber` 按持久化双游标扫描 `session_events` 增量 → 清洗注入上下文 → 高信号门控与二次无损合并 → 回写本地 SQLite 知识表、多来源与决策账本，供后续阅读召回。
+- **边界与职责**：浏览器扩展与本地 Go 宿主分属独立进程（经 Native Messaging 发现端口并通过鉴权 HTTP/SSE 通信）；进程内通过领域窄接口隔离存储访问，横切配置、代理与可观测能力由 `internal/conf`、`internal/obs` 与 `tokentracker` 提供。
+- **同步主链路（实线）**：扩展提交上下文 → `chat` 加载精炼用户画像（管人）并调用 `knowledge` 做 OKF 目录语义召回（管知识）→ Runner 按需经 `tool/` 与 `document` 完成全文/PDF 混合检索并流式推理 → 回传回答与去重关联卡片。
+- **异步后台闭环（虚线）**：单页静默后，`AutoAbsorber` 按 SQLite 持久化双游标读取增量，经高信号门控与二次无损合并回写 OKF 知识库与决策账本；`profile` 仅从人物特征池按水位异步蒸馏精炼用户画像，不混入具体阅读知识点。
 
 ```bash
 make run        # 构建并启动桌面端

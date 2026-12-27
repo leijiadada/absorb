@@ -91,54 +91,58 @@ Personal knowledge retrieval uses an **OKF (Open Knowledge Framework)** style co
 
 ```mermaid
 flowchart TB
-    subgraph L1["1. Client & Presentation Layer"]
-        EXT["Browser Extension extension/ (MV3 Side Panel · Selection/Page/Image Capture · Visuals)"]
-        GUI["Desktop App frontend/ (Wails + Vue 3 · Models · Status · Settings · Tray)"]
+    subgraph Browser["Browser Process · Chrome / Edge Extension (MV3)"]
+        EXT["extension/ Side Panel & Capture (Selection · Full Page · Images · Visuals)"]
     end
 
-    subgraph L2["2. Transport & Security Bridge"]
-        NM["Native Messaging internal/nativehost (Port & Token Discovery)"]
-        BR["Local HTTP/SSE Bridge internal/bridge (Token Auth · Origin Guard · SSE)"]
+    subgraph Host["Local Desktop Host Process · Go / Wails v2"]
+        NM["Native Messaging · internal/nativehost"]
+        BR["Authenticated HTTP/SSE Bridge · internal/bridge"]
+        GUI["Desktop UI · frontend/ (Vue 3 · Models / Settings / Status)"]
+
+        CHAT["Chat Orchestrator · internal/chat (Prompt · Runner · Summaries · Working Set)"]
+        KB["Knowledge Domain · internal/knowledge (OKF Router · AutoAbsorber)"]
+        DOC["Document Pipeline · internal/document + pkg/document"]
+        PROF["User Profile · internal/profile (Persona & Preferences Distiller)"]
+        TOOLS["Agent Tools · tool/ (read_page · search_document · fetch_page · recall_history · ask_user)"]
     end
 
-    subgraph L3["3. Orchestration & Domain Services"]
-        CHAT["Chat Orchestrator internal/chat (Prompt Assembly · Runner · Summaries · Working Set)"]
-        KB["Knowledge Domain internal/knowledge (OKF Index Router · AutoAbsorber Sweeper & Merger)"]
-        DOC["Document Pipeline internal/document + pkg/document (Extract · Chunk · FTS5/Vector Search)"]
+    subgraph LocalFS["Local Persistent Storage"]
+        SQLITE[("sessions.db · SQLite WAL (Sessions · Docs/FTS5/Vectors · OKF Store · Logs)")]
+        MEMFS[("memory.db & profile.md (Persona Signals · Slim User Profile)")]
     end
 
-    subgraph L4["4. Agent Tools & Infrastructure"]
-        TOOLS["Agent Tools tool/ (read_page · search_document · fetch_page · recall_history · ask_user)"]
-        OBS["Config & Telemetry internal/conf · internal/obs · tokentracker · netproxy"]
-    end
-
-    subgraph L5["5. Storage & External Providers"]
-        SQLITE[("Local SQLite internal/store/sqlite (Sessions · Doc Index · OKF Store · Cursors & Logs)")]
+    subgraph External["External Providers · HTTPS"]
         LLM["OpenAI-Compatible LLM & Embedding / Rerank APIs"]
     end
 
-    EXT -->|"Discover port"| NM
-    EXT -->|"1. Ask / PDF prepare (HTTP+SSE)"| BR
-    GUI -->|"Wails IPC"| OBS
+    EXT -->|"stdio port & token discovery"| NM
+    EXT -->|"HTTP / SSE ask & PDF prepare"| BR
 
     BR --> CHAT
     BR --> DOC
-    CHAT -->|"2. Pre-generation OKF recall"| KB
-    CHAT -->|"Tool calls"| TOOLS
+    CHAT -->|"OKF semantic recall"| KB
+    CHAT -->|"On-demand tool calls"| TOOLS
     TOOLS --> DOC
 
-    CHAT <-->|"3. Session & page cache"| SQLITE
-    DOC <-->|"Index & hybrid search"| SQLITE
-    KB <-->|"Read index / Write items & logs"| SQLITE
-    KB -.->|"Background dual-cursor delta read"| SQLITE
+    GUI <-->|"Wails IPC (configs / status / usage)"| SQLITE
+    CHAT <-->|"Sessions & page cache"| SQLITE
+    KB <-->|"OKF index & items"| SQLITE
+    DOC <-->|"Content / FTS5 / vectors"| SQLITE
+    CHAT -->|"Read user profile"| MEMFS
 
-    CHAT <-->|"4. Streaming inference"| LLM
-    KB -.->|"OKF routing / Signal gate & lossless merge"| LLM
-    DOC -.->|"Embeddings & reranking"| LLM
+    CHAT <-->|"Streaming inference"| LLM
+    KB -->|"Sync OKF routing"| LLM
+    DOC -->|"Embeddings & reranking"| LLM
+
+    KB -.->|"Async dual-cursor gate & lossless merge"| LLM
+    PROF <-.->|"Async profile distillation"| MEMFS
+    PROF -.->|"Background distillation"| LLM
 ```
 
-- **Sync reading & recall (solid)**: The extension discovers the local host via Native Messaging and sends reading context through the authenticated HTTP/SSE bridge; `chat` recalls prior knowledge through `knowledge` (OKF index router), invokes `tool/` and `document` as needed, streams the response, and emits session-deduplicated association cards.
-- **Async background distillation (dashed)**: Once a page goes idle, `AutoAbsorber` reads unabsorbed turns from SQLite via persistent dual cursors, strips injected context blocks, runs the signal gate and two-pass lossless merge, and writes items, sources, and decision logs back to SQLite for future recall.
+- **Runtime boundaries**: The browser extension and local Go desktop host run as separate processes (connected via Native Messaging discovery and an authenticated local HTTP/SSE bridge); inside the host, domains access SQLite through narrow consumer-side interfaces, while cross-cutting config, proxy, and telemetry live in `internal/conf`, `internal/obs`, and `tokentracker`.
+- **Sync reading & recall (solid)**: The extension sends reading context → `chat` loads the slim user profile (persona/preferences) and queries `knowledge` via the OKF index router (knowledge) → the runner calls `tool/` and `document` as needed, streams the response, and emits session-deduplicated association cards.
+- **Async background loops (dashed)**: Once a page goes idle, `AutoAbsorber` reads unabsorbed turns from SQLite via persistent dual cursors and writes gated, losslessly merged items and decision logs back to the OKF store; `profile` asynchronously distills stable persona and interaction preferences without mixing in domain knowledge facts.
 
 ```bash
 make run        # Build and launch the desktop app
