@@ -1,7 +1,14 @@
 // 组件测试共用工具：mock window.go.main.App（Wails 注入的绑定层）+ 挂载用 router。
 import { createRouter, createMemoryHistory, type Router } from 'vue-router'
 import { flushPromises } from '@vue/test-utils'
-import type { Status, Settings, ModelConfigView, TokenUsageStats } from '../../src/lib/api'
+import type {
+  Status,
+  Settings,
+  ModelConfigView,
+  TokenUsageStats,
+  KnowledgeItem,
+  KnowledgeSource,
+} from '../../src/lib/api'
 
 export function makeStatus(overrides: Partial<Status> = {}): Status {
   return {
@@ -53,6 +60,35 @@ export function makeModelConfig(overrides: Partial<ModelConfigView> = {}): Model
   }
 }
 
+export function makeKnowledgeItem(overrides: Partial<KnowledgeItem> = {}): KnowledgeItem {
+  return {
+    id: 'k1',
+    title: 'pprof 采样陷阱与剖面选择',
+    aiSummary: 'mutex 剖面测锁争用等待时间而非 CPU 时间。',
+    userUnderstanding: '',
+    status: 'active',
+    recallCount: 2,
+    compareCount: 1,
+    sourceCount: 2,
+    createdAt: '2026-12-20T10:00:00Z',
+    updatedAt: '2026-12-20T12:00:00Z',
+    ...overrides,
+  }
+}
+
+export function makeKnowledgeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
+  return {
+    id: 'src1',
+    itemId: 'k1',
+    sourceType: 'quote',
+    sourceTitle: 'Farmer 博客《Go 性能分析工具》',
+    sourceUrl: 'https://example.com/pprof',
+    quoteText: 'mutex profile 测的是锁争用等待时间',
+    createdAt: '2026-12-20T10:00:00Z',
+    ...overrides,
+  }
+}
+
 type Handlers = Record<string, (...args: any[]) => any>
 
 // mockBackend 用给定处理器替换 window.go.main.App，未指定的方法返回默认值。
@@ -76,6 +112,16 @@ export function mockBackend(h: Handlers = {}) {
     CheckUpdate: () =>
       Promise.resolve({ current: '0.1.0', available: false, mandatory: false } as any),
     ApplyUpdate: () => Promise.resolve(),
+    ListKnowledge: () => Promise.resolve([]),
+    GetKnowledge: (id: string) =>
+      Promise.resolve({ item: makeKnowledgeItem({ id }), sources: [makeKnowledgeSource({ itemId: id })] }),
+    UpdateKnowledge: (input: { id: string; title: string; userUnderstanding: string }) =>
+      Promise.resolve(
+        makeKnowledgeItem({ id: input.id, title: input.title, userUnderstanding: input.userUnderstanding }),
+      ),
+    SetKnowledgeStatus: () => Promise.resolve(),
+    DeleteKnowledge: () => Promise.resolve(),
+    OpenExternalURL: () => Promise.resolve(),
   }
   ;(window as any).go = { main: { App: { ...base, ...h } } }
   return { status, models }
@@ -99,6 +145,7 @@ export function testRouter(): Router {
       // 对齐 src/router.ts 的 '/' → /status 重定向，消除挂载时的路由匹配警告
       { path: '/', redirect: '/status' },
       { path: '/status', component: { template: '<div />' } },
+      { path: '/knowledge', component: { template: '<div />' } },
       { path: '/models', component: { template: '<div />' } },
       { path: '/settings', component: { template: '<div />' } },
     ],

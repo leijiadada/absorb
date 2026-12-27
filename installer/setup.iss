@@ -127,7 +127,7 @@ var
 begin
   if Enable then begin
     ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'),
-      '/add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ' + AppRegValue +
+      'ADD "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ' + AppRegValue +
       ' /t REG_SZ /d "\"' + ExpandConstant('{app}\') + AppExe + '\"" /f',
       '', SW_HIDE, ewWaitUntilTerminated, rc);
     if rc <> 0 then
@@ -135,7 +135,7 @@ begin
   end else begin
     // 值不存在或已被用户手动清除时 reg delete 返回非 0，忽略。
     Exec(ExpandConstant('{sys}\reg.exe'),
-      '/delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ' + AppRegValue + ' /f',
+      'DELETE "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ' + AppRegValue + ' /f',
       '', SW_HIDE, ewWaitUntilTerminated, rc);
   end;
 end;

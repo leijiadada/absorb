@@ -359,8 +359,8 @@ func TestAutoAbsorbRealDBOfflineSmoke(t *testing.T) {
 
 	ctx := context.Background()
 	info, err := st.SchemaInfo(ctx)
-	if err != nil || info.Version != 13 {
-		t.Fatalf("SchemaInfo: version=%d err=%v, want 13", info.Version, err)
+	if err != nil || info.Version != 14 {
+		t.Fatalf("SchemaInfo: version=%d err=%v, want 14", info.Version, err)
 	}
 	cands, err := st.ListAutoAbsorbCandidates(ctx, "absorb-reader", "absorb-user",
 		time.Unix(0, 0), time.Now().Add(time.Hour), kind.ScopeGeneral, 3, 100)

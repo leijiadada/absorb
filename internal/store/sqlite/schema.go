@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS knowledge_sources (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_knowledge_dedup ON knowledge_items(app_name, user_id, dedup_key);
 CREATE INDEX IF NOT EXISTS idx_knowledge_user ON knowledge_items(app_name, user_id, status, updated_at);
 CREATE INDEX IF NOT EXISTS idx_knowledge_sources_item ON knowledge_sources(item_id);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_knowledge_source_quote ON knowledge_sources(item_id, source_type, quote_text);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_knowledge_source_quote ON knowledge_sources(item_id, source_type, source_url, quote_text);
 `
 
 // documentsDDL 原始资料聚合表，按 (app_name, user_id, url) 唯一锚定文档。

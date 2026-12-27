@@ -190,7 +190,7 @@ func (s *Service) Update(ctx context.Context, app, user, id, title, aiSummary, u
 	return nil
 }
 
-// Merge 自动沉淀合并更新：更新条目文本并追加新来源（同 URL+quote 自动去重），
+// Merge 自动沉淀合并更新：在单事务内原子更新条目文本并追加新来源（同 type+URL+quote 自动去重），
 // 原有来源不可变地保留，最后发一次 EventUpdated。
 func (s *Service) Merge(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string, sources []SourceInput) error {
 	title = strings.TrimSpace(title)
@@ -200,17 +200,16 @@ func (s *Service) Merge(ctx context.Context, app, user, id, title, aiSummary, us
 	if _, _, err := s.Get(ctx, app, user, id); err != nil {
 		return err
 	}
-	if err := s.st.UpdateKnowledgeText(ctx, app, user, id, title, aiSummary, userUnderstanding); err != nil {
-		return err
-	}
+	var built []*storage.KnowledgeSource
 	if len(sources) > 0 {
-		built, err := s.buildSources(ctx, app, user, id, sources)
+		var err error
+		built, err = s.buildSources(ctx, app, user, id, sources)
 		if err != nil {
 			return err
 		}
-		if err := s.st.AppendKnowledgeSources(ctx, app, user, id, built); err != nil {
-			return err
-		}
+	}
+	if err := s.st.MergeKnowledge(ctx, app, user, id, title, aiSummary, userUnderstanding, built); err != nil {
+		return err
 	}
 	if item, _, gerr := s.Get(ctx, app, user, id); gerr == nil {
 		s.emit(KnowledgeEvent{Kind: EventUpdated, Item: item})

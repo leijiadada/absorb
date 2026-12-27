@@ -150,3 +150,35 @@ func TestSearchDocumentChunksRanking(t *testing.T) {
 		t.Fatalf("score must ascend (bm25 smaller=better): %v > %v", hits[0].Score, hits[1].Score)
 	}
 }
+
+// 回归测试（P0-2）：LoadDocumentSections 正确扫描去重后的非空 section_path，按首现 chunk_index 排序。
+func TestLoadDocumentSections(t *testing.T) {
+	st, _ := openStore(t, "docindex-sections.db")
+	ctx := context.Background()
+	doc, _ := st.UpsertDocument(ctx, "app", "user", "https://x.invalid/sec.pdf", "章节文档")
+	chunks := []*storage.DocumentChunk{
+		{DocumentID: doc.ID, ChunkIndex: 0, SectionPath: "", Content: "封面", SearchText: "封面"},
+		{DocumentID: doc.ID, ChunkIndex: 1, SectionPath: "第 1 章 引言", Content: "引言段 1", SearchText: "引言"},
+		{DocumentID: doc.ID, ChunkIndex: 2, SectionPath: "第 2 章 原理", Content: "原理段 1", SearchText: "原理"},
+		{DocumentID: doc.ID, ChunkIndex: 3, SectionPath: "第 1 章 引言", Content: "引言段 2", SearchText: "引言"},
+		{DocumentID: doc.ID, ChunkIndex: 4, SectionPath: "第 3 章 实践", Content: "实践段 1", SearchText: "实践"},
+	}
+	if err := st.ReplaceDocumentIndex(ctx, "app", "user", doc.ID, chunks, &storage.DocumentIndexState{
+		DocumentID: doc.ID, IndexStatus: storage.IndexStatusReady, ChunkCount: len(chunks),
+	}); err != nil {
+		t.Fatalf("ReplaceDocumentIndex: %v", err)
+	}
+	got, err := st.LoadDocumentSections(ctx, "app", "user", doc.ID)
+	if err != nil {
+		t.Fatalf("LoadDocumentSections failed: %v", err)
+	}
+	want := []string{"第 1 章 引言", "第 2 章 原理", "第 3 章 实践"}
+	if len(got) != len(want) {
+		t.Fatalf("LoadDocumentSections = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("section[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

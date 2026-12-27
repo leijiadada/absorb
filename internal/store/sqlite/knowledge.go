@@ -202,7 +202,7 @@ func (ss *sqliteStore) UpdateKnowledgeText(ctx context.Context, app, user, id, t
 }
 
 // AppendKnowledgeSources 向已有条目追加来源（1:N 合并演进用），单事务写入并刷新条目 updated_at。
-// 同条目内已存在相同 (source_url, quote_text) 时静默跳过，避免多次合并产生重复来源行。
+// 同条目内已存在相同 (source_type, source_url, quote_text) 时静默跳过，避免多次合并产生重复来源行。
 func (ss *sqliteStore) AppendKnowledgeSources(ctx context.Context, app, user, itemID string, sources []*storage.KnowledgeSource) error {
 	if len(sources) == 0 {
 		return nil
@@ -215,29 +215,9 @@ func (ss *sqliteStore) AppendKnowledgeSources(ctx context.Context, app, user, it
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
-	inserted := 0
-	for _, src := range sources {
-		if src == nil {
-			continue
-		}
-		var dup int
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM knowledge_sources
-			 WHERE app_name=? AND user_id=? AND item_id=? AND source_url=? AND quote_text=?`,
-			app, user, itemID, src.SourceURL, src.QuoteText).Scan(&dup); err != nil {
-			return err
-		}
-		if dup > 0 {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO knowledge_sources(`+knowledgeSourceCols+`)
-			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			src.ID, itemID, app, user, src.SourceType, src.SourceTitle, src.SourceURL,
-			src.QuoteText, src.SourceSessionID, src.SourceEventID, src.SourceDocumentID, now); err != nil {
-			return err
-		}
-		inserted++
+	inserted, err := insertKnowledgeSourcesTx(ctx, tx, app, user, itemID, sources, now)
+	if err != nil {
+		return err
 	}
 	if inserted > 0 {
 		if _, err := tx.ExecContext(ctx,
@@ -247,6 +227,49 @@ func (ss *sqliteStore) AppendKnowledgeSources(ctx context.Context, app, user, it
 		}
 	}
 	return tx.Commit()
+}
+
+// MergeKnowledge 在单事务内原子更新条目文本并追加去重后的来源，避免半提交状态。
+func (ss *sqliteStore) MergeKnowledge(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string, sources []*storage.KnowledgeSource) error {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	tx, err := ss.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE knowledge_items SET title=?, ai_summary=?, user_understanding=?, updated_at=?
+		 WHERE app_name=? AND user_id=? AND id=?`,
+		title, aiSummary, userUnderstanding, now, app, user, id); err != nil {
+		return err
+	}
+	if _, err := insertKnowledgeSourcesTx(ctx, tx, app, user, id, sources, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertKnowledgeSourcesTx(ctx context.Context, tx *sql.Tx, app, user, itemID string, sources []*storage.KnowledgeSource, now int64) (int, error) {
+	inserted := 0
+	for _, src := range sources {
+		if src == nil {
+			continue
+		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO knowledge_sources(`+knowledgeSourceCols+`)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			src.ID, itemID, app, user, src.SourceType, src.SourceTitle, src.SourceURL,
+			src.QuoteText, src.SourceSessionID, src.SourceEventID, src.SourceDocumentID, now)
+		if err != nil {
+			return inserted, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted++
+		}
+	}
+	return inserted, nil
 }
 
 // RecordKnowledgeRecall 批量累加召回次数并刷新最近召回时间（不修改 updated_at，不影响列表排序）。

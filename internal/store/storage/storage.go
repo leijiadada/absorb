@@ -134,6 +134,7 @@ type KnowledgeStore interface {
 	ListKnowledge(ctx context.Context, app, user, status string) ([]*KnowledgeItem, error)
 	UpdateKnowledgeText(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string) error
 	AppendKnowledgeSources(ctx context.Context, app, user, itemID string, sources []*KnowledgeSource) error
+	MergeKnowledge(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string, sources []*KnowledgeSource) error
 	SetKnowledgeStatus(ctx context.Context, app, user, id, status string) error
 	DeleteKnowledge(ctx context.Context, app, user, id string) error
 	RecordKnowledgeRecall(ctx context.Context, app, user string, itemIDs []string) error

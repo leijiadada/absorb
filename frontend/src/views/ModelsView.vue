@@ -260,7 +260,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
       还没有可用模型。点击"添加模型"接入第一个模型。
     </div>
     <!-- 模型表格 -->
-    <div v-else class="card overflow-hidden !p-0">
+    <div v-else class="card overflow-hidden p-0">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-brd text-left text-xs text-muted">
@@ -358,7 +358,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
           <div class="flex flex-col gap-4">
             <label class="block">
               <span class="mb-1 block text-sm">服务商</span>
-              <input class="input bg-surface2" :value="preset?.name ?? form.provider" readonly />
+              <input class="input bg-sidebar" :value="preset?.name ?? form.provider" readonly />
             </label>
 
             <label class="block">

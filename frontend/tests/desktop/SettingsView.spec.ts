@@ -20,7 +20,7 @@ beforeEach(() => {
   u.dismissed.value = false
   u.applying.value = false
   u.progress.value = null
-  u.error.value = ''
+  u.error.value = null
   u.checking.value = false
 })
 

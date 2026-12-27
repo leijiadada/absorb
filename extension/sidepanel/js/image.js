@@ -70,14 +70,14 @@ export function runCropLayer(mode) {
     const cleanup = () => { controller.abort(); host.remove(); window.__absorbCropCancel = null; };
     const finish = (rect) => { cleanup(); resolve(rect); };
     window.__absorbCropCancel = () => finish(null); // 注册全局取消钩子，供侧栏/新截图取消本实例
+    let sel = null;
+    let confirm_ = null;
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') finish(null);
-      else if (e.key === 'Enter' && mode === 'region' && sel) confirm_();
+      else if (e.key === 'Enter' && mode === 'region' && sel && confirm_) confirm_();
     }, { signal: controller.signal });
     // 右键取消截图（并抑制页面右键菜单）
     document.addEventListener('contextmenu', (e) => { e.preventDefault(); finish(null); }, { signal: controller.signal });
-
-    let sel = null;
 
     if (mode === 'element') {
       let hl = null;
@@ -110,7 +110,7 @@ export function runCropLayer(mode) {
         sel.style.width = w + 'px'; sel.style.height = h + 'px';
         sel.dataset.size = Math.round(w) + '×' + Math.round(h);
       };
-      const confirm_ = () => {
+      confirm_ = () => {
         if (!sel) return finish(null);
         const r = sel.getBoundingClientRect();
         finish({ x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight });

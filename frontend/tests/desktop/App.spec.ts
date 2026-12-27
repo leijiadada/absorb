@@ -8,17 +8,18 @@ beforeEach(() => {
 })
 
 describe('App 布局与状态', () => {
-  it('渲染三导航且指向正确路由', async () => {
+  it('渲染四导航且指向正确路由', async () => {
     mockBackend()
     const router = testRouter()
     const w = mount(App, { global: { plugins: [router] } })
     await router.isReady()
     await settle()
     const links = w.findAll('a.nav-item')
-    expect(links).toHaveLength(3)
+    expect(links).toHaveLength(4)
     expect(links[0].attributes('href')).toBe('/status')
-    expect(links[1].attributes('href')).toBe('/models')
-    expect(links[2].attributes('href')).toBe('/settings')
+    expect(links[1].attributes('href')).toBe('/knowledge')
+    expect(links[2].attributes('href')).toBe('/models')
+    expect(links[3].attributes('href')).toBe('/settings')
     w.unmount()
   })
 

@@ -22,7 +22,7 @@ import (
 
 // schemaVersion 本版本代码所支持的数据库 schema 版本。
 // 每次增改表结构或数据语义：migrations 追加一条，并把此常量 +1。
-const schemaVersion = 13
+const schemaVersion = 14
 
 // migration 一条前向迁移。Up 在单个事务内执行。
 type migration struct {
@@ -100,6 +100,22 @@ var migrations = []migration{
 		Name:    "auto_absorb_telemetry",
 		Up:      migrateAutoAbsorbTelemetry,
 	},
+	{
+		Version: 14,
+		Name:    "knowledge_source_unique_with_url",
+		Up:      migrateKnowledgeSourceUniqueWithURL,
+	},
+}
+
+// migrateKnowledgeSourceUniqueWithURL 0014：把 knowledge_sources 唯一索引补齐 source_url，
+// 修复跨文章 conversation 来源（quote_text 均为空串）合并时的假唯一键冲突。
+func migrateKnowledgeSourceUniqueWithURL(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS uq_knowledge_source_quote`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uq_knowledge_source_quote ON knowledge_sources(item_id, source_type, source_url, quote_text)`)
+	return err
 }
 
 // migrateDocumentHeadingMarks 0011：为 document_contents 增加可空的 heading_marks 列（章节标题元数据 JSON）。

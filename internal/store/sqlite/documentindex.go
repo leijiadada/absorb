@@ -163,11 +163,11 @@ func (ss *sqliteStore) LoadDocumentSections(ctx context.Context, app, user, docu
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
-		`SELECT section_path, MIN(chunk_index) AS first_idx
+		`SELECT section_path
 		 FROM document_chunks
 		 WHERE app_name=? AND user_id=? AND document_id=? AND section_path <> ''
 		 GROUP BY section_path
-		 ORDER BY first_idx`, app, user, documentID)
+		 ORDER BY MIN(chunk_index)`, app, user, documentID)
 	if err != nil {
 		return nil, err
 	}
