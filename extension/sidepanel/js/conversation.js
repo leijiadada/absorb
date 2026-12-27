@@ -382,8 +382,8 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   updateAskBtn();
 
   // 当前流式气泡的可变状态（phase 事件切换时整体重建）
-  // 过程块（1B+2A+3A）：流式期默认折叠为单行动态状态头（实时切换思考/查阅文案与计时），
-  // 用户可随时点击展开看完整交错时间线；用户未手动展开则全程不占屏。
+  // 过程块（1A+2A+3A）：流式期默认展开（内部限高 ~220px 自动滚底），实时展示多轮思考与
+  // 工具步骤；首个正文 token 到达时自动折叠为单行摘要，之后用户随时可点开回看。
   const createBubble = () => {
     const msg = { role: 'assistant', content: '', reasoning: '', steps: [], processDurationMs: 0, ts: Date.now() };
     s.messages.push(msg);
@@ -395,7 +395,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
 
     const reasoningEl = document.createElement('details');
     reasoningEl.className = 'reasoning is-live';
-    reasoningEl.open = false; // 1B：流式期默认单行动态状态头，点击随时展开
+    reasoningEl.open = true; // 1A：流式期默认展开，出正文时自动折叠
     const reasoningSummary = document.createElement('summary');
     const summaryText = document.createElement('span');
     summaryText.className = 'reasoning-summary-text';
@@ -415,12 +415,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       activeToolLabel: '',
       toolStepEls: new Map(), // tool id -> { step, row, icon, label, dur }
       lastReasoningBody: null,
-      userToggled: false,
+      userClosed: false,
       settled: false,
     };
 
     reasoningEl.addEventListener('toggle', () => {
-      if (!b.settled) b.userToggled = true;
+      if (!b.settled) b.userClosed = !b.reasoningEl.open;
     });
 
     const ensureMounted = () => {
@@ -464,6 +464,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       ensureMounted();
       b.settled = false;
       b.reasoningEl.classList.add('is-live');
+      if (!b.userClosed) b.reasoningEl.open = true;
       startLiveTimer();
       refreshLiveSummary();
     };
@@ -537,17 +538,27 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
 
     b.settleProcess = (interrupted = false) => {
       stopLiveTimer();
-      if (interrupted && b.toolStepEls.size > 0) {
+      if (b.toolStepEls.size > 0) {
         for (const entry of b.toolStepEls.values()) {
-          entry.step.status = 'interrupted';
-          entry.row.className = 'process-step step-tool status-interrupted';
-          entry.icon.textContent = '×';
-          entry.dur.textContent = t('process.stepInterrupted');
+          if (interrupted) {
+            entry.step.status = 'interrupted';
+            entry.row.className = 'process-step step-tool status-interrupted';
+            entry.icon.textContent = '×';
+            entry.dur.textContent = t('process.stepInterrupted');
+          } else {
+            // 正常收尾兜底：若某步未收到 tool_end，不得留下永久加载转圈
+            entry.step.status = 'ok';
+            entry.row.className = 'process-step step-tool status-ok';
+            entry.icon.textContent = '✓';
+            entry.step.label = entry.step.label.replace(/^正在/, '已');
+            entry.label.textContent = entry.step.label;
+          }
         }
         b.toolStepEls.clear();
       }
       b.activeToolLabel = '';
-      if (!b.settled) {
+      const wasSettled = b.settled;
+      if (!wasSettled) {
         b.msg.processDurationMs = Math.max(0, Date.now() - b.startedAt);
         b.settled = true;
       }
@@ -558,8 +569,8 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       }
       syncTimelineClass();
       b.summaryText.textContent = formatProcessSummary(b.msg.steps, b.msg.processDurationMs);
-      if (!b.userToggled) {
-        b.reasoningEl.open = false;
+      if (!wasSettled) {
+        b.reasoningEl.open = false; // 仅在进入正文/收尾瞬间自动折叠，不干扰用户后续手动展开
       }
     };
 

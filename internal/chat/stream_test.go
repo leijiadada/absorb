@@ -484,3 +484,51 @@ func TestStreamRunHiddenSkillSeparatesReasoning(t *testing.T) {
 		t.Errorf("expected paragraph break before second reasoning after hidden skill_load, got:\n%s", sse)
 	}
 }
+
+// 回归测试：并行工具调用在 trpc-agent-go 中会合并成单条 event 的多个 Choices[0..N-1]，
+// 每个可见工具都必须收到配对的 tool_end（不能漏掉 Choices[1:] 导致前端永久加载）。
+func TestStreamRunParallelToolResponsesInSingleEvent(t *testing.T) {
+	_, finishSpan, env, rec := newTestSpan(t, "ask")
+
+	ch := make(chan *event.Event, 8)
+	ch <- makeDeltaEvent("并行读两节", "", nil)
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{{
+			Message: model.Message{
+				Role: model.RoleAssistant,
+				ToolCalls: []model.ToolCall{
+					{ID: "call-sec2", Function: model.FunctionDefinitionParam{Name: "read_page", Arguments: []byte(`{"section":2}`)}},
+					{ID: "call-sec3", Function: model.FunctionDefinitionParam{Name: "read_page", Arguments: []byte(`{"section":3}`)}},
+				},
+			},
+		}},
+	}}
+	// trpc-agent-go 并行工具响应形态：单个 event 携带 2 个 Choices
+	ch <- &event.Event{Response: &model.Response{
+		IsPartial: false,
+		Choices: []model.Choice{
+			{Message: model.Message{Role: model.RoleTool, ToolID: "call-sec2", ToolName: "read_page", Content: `{"success":true,"content":"sec2"}`}},
+			{Message: model.Message{Role: model.RoleTool, ToolID: "call-sec3", ToolName: "read_page", Content: `{"success":true,"content":"sec3"}`}},
+		},
+	}}
+	ch <- makeDeltaEvent("", "总结两节内容", nil)
+	ch <- makeFinalEvent("总结两节内容", nil)
+	close(ch)
+
+	res := streamRun(ch, env, streamConfig{Phase: "ask", SessionID: "s-par", RequestID: "r-par", EmitDone: true})
+	_ = finishSpan()
+	if res.HadError || !res.SentDone {
+		t.Fatalf("unexpected res: %+v", res)
+	}
+	sse := rec.Body.String()
+	for _, want := range []string{
+		`"type":"tool_start"`, `"id":"call-sec2"`, `"label":"正在阅读页面第 2 节"`,
+		`"id":"call-sec3"`, `"label":"正在阅读页面第 3 节"`,
+		`"type":"tool_end"`, `"label":"已阅读页面第 2 节"`, `"label":"已阅读页面第 3 节"`,
+	} {
+		if !strings.Contains(sse, want) {
+			t.Errorf("SSE missing %s\nfull SSE:\n%s", want, sse)
+		}
+	}
+}

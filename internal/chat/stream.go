@@ -59,7 +59,14 @@ func streamRun(eventChan <-chan *event.Event, env *sseEnv, cfg streamConfig) str
 			continue
 		}
 		if evt.Response != nil && len(evt.Response.Choices) > 0 {
-			p.handleChoice(evt.Response.Choices[0], evt.Response.IsPartial)
+			// 并行工具调用返回时，trpc-agent-go 会把多个 RoleTool 响应打包在同一个
+			// event 的 Choices[0..N-1] 中，必须遍历全部 choice，不能只看 Choices[0]。
+			for _, c := range evt.Response.Choices {
+				if p.res.Pending != nil {
+					break
+				}
+				p.handleChoice(c, evt.Response.IsPartial)
+			}
 		}
 		if p.res.Pending == nil && !p.res.SentDone && evt.IsFinalResponse() {
 			p.handleFinal(evt.Response)
@@ -218,6 +225,29 @@ func (p *streamPump) emitToolLifecycle(msg model.Message) {
 	}
 }
 
+// flushRemainingTools 兜底收尾：终帧前若仍有未配对的在途工具（如框架合并响应缺 ToolID），
+// 补发 tool_end，避免前端出现永久转圈。
+func (p *streamPump) flushRemainingTools() {
+	if len(p.activeTools) == 0 {
+		return
+	}
+	for id, at := range p.activeTools {
+		durMs := time.Since(at.startedAt).Milliseconds()
+		if durMs < 0 {
+			durMs = 0
+		}
+		writeSSE(p.env.w, map[string]any{
+			"type":       "tool_end",
+			"id":         id,
+			"status":     "ok",
+			"label":      at.doneLabel,
+			"durationMs": durMs,
+		})
+		delete(p.activeTools, id)
+	}
+	p.flush()
+}
+
 // toolResultFailed 解析工具返回 JSON 中的 {"success": false} 标记；非 JSON 或缺省按成功处理。
 func toolResultFailed(content string) bool {
 	s := strings.TrimSpace(content)
@@ -328,6 +358,7 @@ func (p *streamPump) handleFinal(resp *model.Response) {
 		p.res.SentDone = true
 		return
 	}
+	p.flushRemainingTools()
 	if p.cfg.EmitDone {
 		if p.cfg.BeforeDone != nil {
 			p.cfg.BeforeDone()
