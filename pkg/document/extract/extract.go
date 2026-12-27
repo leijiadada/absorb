@@ -103,6 +103,9 @@ func (p *PDFExtractor) Extract(ctx context.Context, url string) (*Result, error)
 		content = best
 		currentBad = false
 	}
+	if strings.Contains(strings.ToLower(doc.ContentType), "pdf") && sparseWatermarkText(content) {
+		return nil, &Error{Status: StatusNoText, Message: "文字层仅含少量水印或下载地址，需要识别扫描页正文"}
+	}
 	return p.finishPDF(ctx, url, content, data, doc.ContentType, doc.FinalURL, doc.Truncated, currentBad, switched)
 }
 

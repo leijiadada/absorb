@@ -181,7 +181,8 @@ func ExtractTextPagesFile(ctx context.Context, pdfPath string, first, last int) 
 	return res, nil
 }
 
-var pdfTextURL = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s<>]+`)
+// 仅匹配 ASCII URL 字符，避免中文文档中网址后紧邻无空格正文时误吞整段中文。
+var pdfTextURL = regexp.MustCompile(`(?i)(?:https?://|www\.)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+`)
 
 // PageNeedsOCR 排除下载地址等 URL 后判定正文是否不足或乱码。
 func PageNeedsOCR(text string) bool {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -43,12 +44,37 @@ func TestWatermarkTextNeedsOCR(t *testing.T) {
 	if PageNeedsOCR(body + " https://example.com") {
 		t.Fatal("real text containing a URL should use its text layer")
 	}
+	if PageNeedsOCR("参考https://example.com/doc的说明，" + body) {
+		t.Fatal("URL followed directly by CJK prose without space should not swallow body text")
+	}
 	for _, text := range []string{"short native text", "https://example.com", "a\fb\fc", "https://example.com\f" + body + "\f"} {
 		if sparseWatermarkText(text) {
 			t.Fatalf("valid or short native document rejected: %q", text)
 		}
 	}
+
+	// 远程 PDF 路径（Extract）同样拒绝仅含逐页 URL 水印的文字层，返回 no_text 以触发扫描件引导。
+	watermarkPDF := strings.Repeat("PDF电子书下载 https://book.example.com/download-book\f", 5)
+	ext := NewPDFExtractor(stubPrimaryFetch{
+		doc: &PrimaryDoc{
+			Content:     watermarkPDF,
+			ContentType: "application/pdf",
+			FinalURL:    "https://example.com/scan.pdf",
+		},
+	})
+	_, err := ext.Extract(context.Background(), "https://example.com/scan.pdf")
+	var ee *Error
+	if err == nil || !errors.As(err, &ee) || ee.Status != StatusNoText {
+		t.Fatalf("remote watermark PDF Extract err = %v, want StatusNoText", err)
+	}
 }
+
+type stubPrimaryFetch struct {
+	doc *PrimaryDoc
+}
+
+func (s stubPrimaryFetch) Fetch(context.Context, string) (*PrimaryDoc, error) { return s.doc, nil }
+func (s stubPrimaryFetch) FetchBytes(context.Context, string) ([]byte, error) { return nil, nil }
 
 func TestEffectiveDPI(t *testing.T) {
 	// 15.33in 虚大页在 maxSide=2200 下收敛到 143 DPI

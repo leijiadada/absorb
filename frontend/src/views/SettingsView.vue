@@ -88,16 +88,22 @@ function startOcrPoll() {
   }, 500)
 }
 
-async function refreshOcr() {
+function fetchOcrDownloadInfo() {
   // 与状态查询独立，清单网络请求不会阻塞组件状态和离线导入入口。
   void getOCRDownloadInfo().then(info => {
     ocrDownloadBytes.value = info.sizeBytes
   }).catch(() => { ocrDownloadBytes.value = 0 })
+}
+
+async function refreshOcr() {
   try {
     const st = await getOCRStatus()
     ocr.value = st
     if (st.state === 'downloading' || st.state === 'installing') {
       startOcrPoll()
+    }
+    if (!st.installed) {
+      fetchOcrDownloadInfo()
     }
   } catch {
     // 非 Wails 环境或旧版后端静默忽略
@@ -148,6 +154,9 @@ async function onUninstallOcr() {
   ocrErr.value = ''
   try {
     ocr.value = await uninstallOCR()
+    if (!ocr.value.installed) {
+      fetchOcrDownloadInfo()
+    }
   } catch (e) {
     ocrErr.value = sanitizeError(e)
   } finally {

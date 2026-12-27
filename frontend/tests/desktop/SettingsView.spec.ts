@@ -183,7 +183,10 @@ describe('本地离线 OCR 组件卡片', () => {
     w.unmount()
   })
 
-  it('已托管安装时展示版本、体积并可点击卸载', async () => {
+  it('已托管安装时展示版本、体积、不拉取远端清单，卸载后再拉取下载体积', async () => {
+    const downloadInfoMock = vi.fn(() =>
+      Promise.resolve({ version: 'v0.2.0', sizeBytes: 77870900 }),
+    )
     const uninstallMock = vi.fn(() =>
       Promise.resolve({ state: 'not_installed', installed: false }),
     )
@@ -196,16 +199,20 @@ describe('本地离线 OCR 组件卡片', () => {
           version: 'v0.2.0-ppocrv4-1',
           diskBytes: 48 * 1024 * 1024,
         }),
+      GetOCRDownloadInfo: downloadInfoMock,
       UninstallOCR: uninstallMock,
     })
     await settle()
     expect(w.text()).toContain('已安装')
     expect(w.text()).toContain('v0.2.0-ppocrv4-1')
     expect(w.text()).toContain('48.0 MB')
+    expect(downloadInfoMock).not.toHaveBeenCalled()
     await w.findAll('button').find((b) => b.text().includes('卸载组件'))!.trigger('click')
     await settle()
     expect(uninstallMock).toHaveBeenCalledTimes(1)
+    expect(downloadInfoMock).toHaveBeenCalledTimes(1)
     expect(w.text()).toContain('未安装')
+    expect(w.text()).toContain('按需下载 74.26 MB')
     w.unmount()
   })
 })
