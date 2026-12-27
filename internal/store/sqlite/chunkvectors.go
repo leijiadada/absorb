@@ -52,8 +52,8 @@ func (ss *sqliteStore) ReplaceDocumentVectors(ctx context.Context, app, user, do
 
 // LoadDocumentVectors 读取文档级向量（按 model 过滤）。
 func (ss *sqliteStore) LoadDocumentVectors(ctx context.Context, app, user, documentID, model string) ([]storage.ChunkVectorRow, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT chunk_id, document_id, chunk_index, dims, vector, created_at, model
 		 FROM document_chunk_vectors
@@ -98,8 +98,8 @@ func (ss *sqliteStore) LoadVectorHits(ctx context.Context, app, user, model stri
 		}
 	}
 	q += ` ORDER BY v.document_id ASC, c.chunk_index ASC`
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, nil, err

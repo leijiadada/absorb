@@ -58,8 +58,8 @@ func (ss *sqliteStore) UpsertDocument(ctx context.Context, app, user, url, title
 
 // FindDocumentByURL 按 (app,user,url) 只读查询文档锚点；查无返回 (nil, nil)。
 func (ss *sqliteStore) FindDocumentByURL(ctx context.Context, app, user, url string) (*storage.Document, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	row := ss.db.QueryRowContext(ctx,
 		`SELECT `+documentCols+` FROM documents WHERE app_name=? AND user_id=? AND url=?`,
 		app, user, url)
@@ -99,8 +99,8 @@ func (ss *sqliteStore) SaveDocumentContent(ctx context.Context, app, user string
 // LoadDocumentContent 读取文档提取正文；无缓存返回 (nil, nil)（宁缺勿错，
 // 调用方按未准备处理，不回退其他文档）。
 func (ss *sqliteStore) LoadDocumentContent(ctx context.Context, app, user, url string) (*storage.DocumentContent, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var dc storage.DocumentContent
 	var fetched, updated int64
 	err := ss.db.QueryRowContext(ctx,
@@ -122,8 +122,8 @@ func (ss *sqliteStore) LoadDocumentContent(ctx context.Context, app, user, url s
 
 // LoadDocumentContentByID 按 documents.id（UUID）JOIN 读取提取正文；查无返回 (nil, nil)。
 func (ss *sqliteStore) LoadDocumentContentByID(ctx context.Context, app, user, documentID string) (*storage.DocumentContent, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var dc storage.DocumentContent
 	var fetched, updated int64
 	err := ss.db.QueryRowContext(ctx,

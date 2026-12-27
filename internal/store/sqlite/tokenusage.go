@@ -37,8 +37,8 @@ func scanUsageTotals(row *sql.Row) (storage.UsageTotals, error) {
 
 // TokenUsageStats 聚合今日（本地当日 0 点起）、全期、按 kind 分布的 token 用量及今日缓存命中率。
 func (ss *sqliteStore) TokenUsageStats(ctx context.Context) (storage.TokenUsageStatsResult, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 
 	res := storage.TokenUsageStatsResult{ByKind: map[string]storage.UsageTotals{}}
 

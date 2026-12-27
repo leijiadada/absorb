@@ -41,8 +41,8 @@ func (ss *sqliteStore) UpsertExtMirror(ctx context.Context, app, user, sessionID
 
 // ListExtMirrors 返回 (app,user) 范围内全部镜像索引，按 updated_at 倒序。
 func (ss *sqliteStore) ListExtMirrors(ctx context.Context, app, user string) ([]*storage.ExtMirrorIndex, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT session_id, title, msg_count, created_at, updated_at
 		 FROM ext_session_mirror WHERE app_name=? AND user_id=?
@@ -65,8 +65,8 @@ func (ss *sqliteStore) ListExtMirrors(ctx context.Context, app, user string) ([]
 
 // GetExtMirror 读单条镜像完整记录；不存在返回 (nil, nil)。
 func (ss *sqliteStore) GetExtMirror(ctx context.Context, app, user, sessionID string) (*storage.ExtMirrorRecord, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var rec storage.ExtMirrorRecord
 	var created, updated int64
 	err := ss.db.QueryRowContext(ctx,

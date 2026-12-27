@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,5 +209,90 @@ func TestAppendEventAttachesTurnMetaOnlyOnUserEvent(t *testing.T) {
 	}
 	if _, ok := storage.ReadEventTurnMeta(&rows[1].Event); ok {
 		t.Fatalf("assistant event must not receive TurnMeta")
+	}
+}
+
+func TestSQLiteRWMutexConcurrentReadsAndWrites(t *testing.T) {
+	st, _ := openStore(t, "rw_concurrent.db")
+	ctx := context.Background()
+	app, user := "absorb", "u1"
+	key := session.Key{AppName: app, UserID: user, SessionID: "s1"}
+
+	sess, err := st.CreateSession(ctx, key, nil)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	scope := storage.ScopeID("https://example.com/rw")
+	if err := st.UpsertScopeURL(ctx, app, user, "s1", scope, "https://example.com/rw"); err != nil {
+		t.Fatalf("UpsertScopeURL: %v", err)
+	}
+	if err := st.SavePageText(ctx, app, user, "s1", scope, "RW Test", "body text"); err != nil {
+		t.Fatalf("SavePageText: %v", err)
+	}
+	if err := st.AppendEvent(ctx, sess, &event.Event{
+		Version:   event.CurrentVersion,
+		FilterKey: scope,
+		Response:  &model.Response{Choices: []model.Choice{{Message: model.Message{Role: model.RoleUser, Content: "<page_url>\nhttps://example.com/rw\n</page_url>\n<reference_material>\nquote\n</reference_material>\n问题：hi"}}}},
+	}); err != nil {
+		t.Fatalf("seed event: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 64)
+
+	// 8 个并发读者覆盖 RLock 路径（含锁外反序列化路径）
+	for r := 0; r < 8; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				if _, err := st.GetSession(ctx, key); err != nil {
+					errCh <- fmt.Errorf("GetSession: %w", err)
+					return
+				}
+				if u, err := st.RecentPageURL(ctx, app, user, "s1"); err != nil || u != "https://example.com/rw" {
+					errCh <- fmt.Errorf("RecentPageURL: u=%q err=%v", u, err)
+					return
+				}
+				if rm, err := st.ReferenceMaterial(ctx, app, user, "s1", scope); err != nil || rm != "quote" {
+					errCh <- fmt.Errorf("ReferenceMaterial: rm=%q err=%v", rm, err)
+					return
+				}
+				if _, err := st.ListEventIndex(ctx, key, scope); err != nil {
+					errCh <- fmt.Errorf("ListEventIndex: %w", err)
+					return
+				}
+				if _, err := st.ListKnowledge(ctx, app, user, ""); err != nil {
+					errCh <- fmt.Errorf("ListKnowledge: %w", err)
+					return
+				}
+			}
+		}()
+	}
+
+	// 2 个并发写者覆盖 Lock 路径
+	for w := 0; w < 2; w++ {
+		wg.Add(1)
+		go func(wid int) {
+			defer wg.Done()
+			for i := 0; i < 10; i++ {
+				if err := st.InsertTokenUsage(ctx, storage.TokenUsageRecord{
+					TS: time.Now(), Kind: "chat", Model: "m1", TotalTokens: 10,
+				}); err != nil {
+					errCh <- fmt.Errorf("InsertTokenUsage: %w", err)
+					return
+				}
+				if err := st.SavePageText(ctx, app, user, "s1", scope, "RW Test", fmt.Sprintf("body-%d-%d", wid, i)); err != nil {
+					errCh <- fmt.Errorf("SavePageText: %w", err)
+					return
+				}
+			}
+		}(w)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
 	}
 }

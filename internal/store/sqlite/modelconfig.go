@@ -47,8 +47,8 @@ func scanModelConfig(sc scanner) (*storage.ModelConfig, error) {
 
 // ListModelConfigs 全部模型配置（按创建时间升序，先添加的排前）。
 func (ss *sqliteStore) ListModelConfigs(ctx context.Context) ([]storage.ModelConfig, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT id, provider, display_name, model_id, api_format, base_url, full_url, api_key,
 		        temperature, max_tokens, thinking, tool_rounds, image_support, created_at, updated_at
@@ -86,8 +86,8 @@ func (ss *sqliteStore) getModelConfigLocked(ctx context.Context, id string) (*st
 
 // GetModelConfig 按 ID 读取单条；不存在返回 (nil, nil)。
 func (ss *sqliteStore) GetModelConfig(ctx context.Context, id string) (*storage.ModelConfig, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	return ss.getModelConfigLocked(ctx, id)
 }
 
@@ -129,8 +129,8 @@ func (ss *sqliteStore) DeleteModelConfig(ctx context.Context, id string) error {
 // GetDefaultModelConfig 读默认模型配置（app_states KV → model_configs 行）。
 // 无默认或 KV 悬空（行已被删）返回 (nil, nil)。
 func (ss *sqliteStore) GetDefaultModelConfig(ctx context.Context, app string) (*storage.ModelConfig, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var id string
 	err := ss.db.QueryRowContext(ctx,
 		`SELECT value FROM app_states WHERE app_name=? AND key=?`, app, keyDefaultModel).Scan(&id)
@@ -145,8 +145,8 @@ func (ss *sqliteStore) GetDefaultModelConfig(ctx context.Context, app string) (*
 
 // GetDefaultModelID 读默认模型 ID（无默认返回空串）。
 func (ss *sqliteStore) GetDefaultModelID(ctx context.Context, app string) (string, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var id string
 	err := ss.db.QueryRowContext(ctx,
 		`SELECT value FROM app_states WHERE app_name=? AND key=?`, app, keyDefaultModel).Scan(&id)

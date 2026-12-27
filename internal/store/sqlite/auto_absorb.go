@@ -32,8 +32,8 @@ func (ss *sqliteStore) ListAutoAbsorbCandidates(
 	if maxFails <= 0 {
 		maxFails = 3
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 
 	rows, err := ss.db.QueryContext(ctx, `
 		SELECT su.session_id,
@@ -147,14 +147,14 @@ func (ss *sqliteStore) ListScopeRawEventsAfter(
 		raw string
 	}
 
-	ss.mu.Lock()
+	ss.mu.RLock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT seq, event FROM session_events
 		 WHERE app_name=? AND user_id=? AND session_id=? AND seq > ?
 		 ORDER BY seq ASC`,
 		key.AppName, key.UserID, key.SessionID, afterSeq)
 	if err != nil {
-		ss.mu.Unlock()
+		ss.mu.RUnlock()
 		return nil, fmt.Errorf("query scope raw events: %w", err)
 	}
 	var pairs []rawPair
@@ -162,14 +162,14 @@ func (ss *sqliteStore) ListScopeRawEventsAfter(
 		var p rawPair
 		if err := rows.Scan(&p.seq, &p.raw); err != nil {
 			rows.Close()
-			ss.mu.Unlock()
+			ss.mu.RUnlock()
 			return nil, err
 		}
 		pairs = append(pairs, p)
 	}
 	rowsErr := rows.Err()
 	rows.Close()
-	ss.mu.Unlock()
+	ss.mu.RUnlock()
 	if rowsErr != nil {
 		return nil, rowsErr
 	}

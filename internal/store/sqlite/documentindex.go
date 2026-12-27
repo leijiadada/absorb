@@ -106,8 +106,8 @@ func (ss *sqliteStore) ReplaceDocumentIndex(ctx context.Context, app, user, docu
 
 // LoadDocumentIndexState 读取索引状态；查无返回 (nil, nil)（未建过索引）。
 func (ss *sqliteStore) LoadDocumentIndexState(ctx context.Context, app, user, documentID string) (*storage.DocumentIndexState, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var st storage.DocumentIndexState
 	var indexedAt int64
 	err := ss.db.QueryRowContext(ctx,
@@ -131,8 +131,8 @@ func (ss *sqliteStore) LoadDocumentIndexState(ctx context.Context, app, user, do
 // LoadDocumentChunks 读取文档现有 chunks（chunk_index 升序）：词法索引就绪但
 // 向量缺失/换模型时的补建路径用——复用 chunks，不重写词法索引。查无返回空切片。
 func (ss *sqliteStore) LoadDocumentChunks(ctx context.Context, app, user, documentID string) ([]*storage.DocumentChunk, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT id, document_id, chunk_index, section_path, content, search_text,
 			start_offset, end_offset, token_count, content_hash, chunker_version,
@@ -160,8 +160,8 @@ func (ss *sqliteStore) LoadDocumentChunks(ctx context.Context, app, user, docume
 
 // LoadDocumentSections 返回文档去重后的非空 section_path（按首现 chunk_index 排序）；查无返回空切片。
 func (ss *sqliteStore) LoadDocumentSections(ctx context.Context, app, user, documentID string) ([]string, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT section_path, MIN(chunk_index) AS first_idx
 		 FROM document_chunks
@@ -258,8 +258,8 @@ func (ss *sqliteStore) SearchDocumentChunks(ctx context.Context, app, user, quer
 	q += ` ORDER BY rank ASC, c.document_id ASC, c.chunk_index ASC LIMIT ?`
 	args = append(args, limit)
 
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err

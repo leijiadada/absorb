@@ -15,6 +15,8 @@ func (ss *sqliteStore) UpdateAppState(ctx context.Context, appName string, state
 	return ss.updateStates(ctx, "app_states", appName, "", state)
 }
 func (ss *sqliteStore) ListAppStates(ctx context.Context, appName string) (session.StateMap, error) {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	return ss.listStatesLocked(ctx, "app_states", appName, "")
 }
 func (ss *sqliteStore) DeleteAppState(ctx context.Context, appName, key string) error {
@@ -24,6 +26,8 @@ func (ss *sqliteStore) UpdateUserState(ctx context.Context, userKey session.User
 	return ss.updateStates(ctx, "user_states", userKey.AppName, userKey.UserID, state)
 }
 func (ss *sqliteStore) ListUserStates(ctx context.Context, userKey session.UserKey) (session.StateMap, error) {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	return ss.listStatesLocked(ctx, "user_states", userKey.AppName, userKey.UserID)
 }
 func (ss *sqliteStore) DeleteUserState(ctx context.Context, userKey session.UserKey, key string) error {
@@ -105,8 +109,8 @@ func (ss *sqliteStore) SavePageText(ctx context.Context, app, user, sessionID, s
 // LoadPageText 读取某 scope 的页面文本缓存；无缓存返回空串（宁缺勿错：
 // scope 查无即空，不回退到其他页面的缓存）。
 func (ss *sqliteStore) LoadPageText(ctx context.Context, app, user, sessionID, scopeID string) (string, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var pageText string
 	err := ss.db.QueryRowContext(ctx,
 		`SELECT page_text FROM page_texts WHERE app_name=? AND user_id=? AND session_id=? AND scope_id=?`,

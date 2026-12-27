@@ -112,8 +112,8 @@ func (ss *sqliteStore) CreateKnowledge(ctx context.Context, app, user string, it
 
 // GetKnowledge 按 ID 读取条目与全部来源（来源按写入顺序）；不存在返回 (nil, nil, nil)。
 func (ss *sqliteStore) GetKnowledge(ctx context.Context, app, user, id string) (*storage.KnowledgeItem, []*storage.KnowledgeSource, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	item, err := getKnowledgeItemRow(ctx, ss.db,
 		`SELECT `+knowledgeItemCols+` FROM knowledge_items WHERE app_name=? AND user_id=? AND id=?`,
 		app, user, id)
@@ -144,8 +144,8 @@ func (ss *sqliteStore) GetKnowledge(ctx context.Context, app, user, id string) (
 // ListKnowledge 按 status 过滤列出条目（status 空串=全部），按更新时间新→旧。
 // 不带 sources（列表无此需求；详情走 GetKnowledge，避免 N+1）。
 func (ss *sqliteStore) ListKnowledge(ctx context.Context, app, user, status string) ([]*storage.KnowledgeItem, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	query := `SELECT ` + knowledgeItemCols + ` FROM knowledge_items WHERE app_name=? AND user_id=?`
 	args := []any{app, user}
 	if status != "" {
@@ -363,8 +363,8 @@ func (ss *sqliteStore) SearchKnowledgeWithSources(ctx context.Context, app, user
 		ORDER BY updated_at DESC, rowid DESC LIMIT ?`
 	args = append(args, limit)
 
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
