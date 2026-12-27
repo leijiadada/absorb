@@ -105,7 +105,7 @@ func TestParseRapidOCRLine(t *testing.T) {
 }
 
 func TestAssemblePageLayoutDoubleColumn(t *testing.T) {
-	// 构造通栏标题 + 左右双栏各 5 行，故意打乱输入顺序
+	// 构造通栏标题 + 上半双栏 + 中部通栏小节标题 + 下半双栏，故意打乱输入顺序
 	mkBox := func(x1, y1, x2, y2 float64, txt string) OCRBlock {
 		return OCRBlock{
 			Box:   [][2]float64{{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}},
@@ -114,17 +114,19 @@ func TestAssemblePageLayoutDoubleColumn(t *testing.T) {
 		}
 	}
 	blocks := []OCRBlock{
-		mkBox(560, 200, 960, 224, "Right-1"),
-		mkBox(40, 200, 440, 224, "Left-1"),
-		mkBox(200, 80, 800, 110, "Paper Title"),
-		mkBox(560, 240, 960, 264, "Right-2"),
-		mkBox(40, 240, 440, 264, "Left-2"),
-		mkBox(560, 280, 960, 304, "Right-3"),
-		mkBox(40, 280, 440, 304, "Left-3"),
-		mkBox(560, 320, 960, 344, "Right-4"),
-		mkBox(40, 320, 440, 344, "Left-4"),
-		mkBox(560, 360, 960, 384, "Right-5"),
-		mkBox(40, 360, 440, 384, "Left-5"),
+		mkBox(560, 200, 960, 224, "Right column paragraph line one"),
+		mkBox(40, 200, 440, 224, "Left column paragraph line one"),
+		mkBox(200, 80, 800, 110, "Paper Title Across Columns"),
+		mkBox(560, 240, 960, 264, "Right column paragraph line two"),
+		mkBox(40, 240, 440, 264, "Left column paragraph line two"),
+		mkBox(560, 280, 960, 304, "Right column paragraph line three"),
+		mkBox(40, 280, 440, 304, "Left column paragraph line three"),
+		// 中部跨栏标题：必须留在中段，不能被挪到页尾
+		mkBox(180, 340, 820, 368, "Section 2 Mid-Page Spanning Heading"),
+		mkBox(560, 400, 960, 424, "Lower right line one text"),
+		mkBox(40, 400, 440, 424, "Lower left line one text"),
+		mkBox(560, 440, 960, 464, "Lower right line two text"),
+		mkBox(40, 440, 440, 464, "Lower left line two text"),
 		// 低置信度单字噪点应被过滤
 		{Box: [][2]float64{{5, 5}, {15, 5}, {15, 15}, {5, 15}}, Text: ".", Score: 0.2},
 	}
@@ -135,12 +137,63 @@ func TestAssemblePageLayoutDoubleColumn(t *testing.T) {
 	if res.DroppedNoise != 1 {
 		t.Fatalf("DroppedNoise=%d, want 1", res.DroppedNoise)
 	}
-	// 验证阅读序：标题 -> Left-1..5 -> Right-1..5
-	idxTitle := strings.Index(res.Text, "Paper Title")
-	idxL5 := strings.Index(res.Text, "Left-5")
-	idxR1 := strings.Index(res.Text, "Right-1")
-	if !(idxTitle >= 0 && idxTitle < idxL5 && idxL5 < idxR1) {
-		t.Fatalf("wrong double-column reading order:\n%s", res.Text)
+	// 验证阅读序：顶标题 -> 上左 -> 上右 -> 中部跨栏标题 -> 下左 -> 下右
+	order := []string{
+		"Paper Title Across Columns",
+		"Left column paragraph line three",
+		"Right column paragraph line one",
+		"Section 2 Mid-Page Spanning Heading",
+		"Lower left line two text",
+		"Lower right line one text",
+	}
+	prev := -1
+	for _, s := range order {
+		idx := strings.Index(res.Text, s)
+		if idx <= prev {
+			t.Fatalf("wrong double-column reading order at %q (idx=%d prev=%d):\n%s", s, idx, prev, res.Text)
+		}
+		prev = idx
+	}
+}
+
+func TestAssemblePageLayoutTOCNotDoubleColumn(t *testing.T) {
+	// 模拟真实扫描书第 18 页目录：左侧目录条目 + 右侧对齐页码 + 少量超长目录条目跨过中线
+	mkBox := func(x1, y1, x2, y2 float64, txt string) OCRBlock {
+		return OCRBlock{
+			Box:   [][2]float64{{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}},
+			Text:  txt,
+			Score: 0.93,
+		}
+	}
+	blocks := []OCRBlock{
+		mkBox(80, 100, 320, 124, "3.4 索引片段扫描"), mkBox(890, 100, 930, 124, "72"),
+		mkBox(80, 140, 360, 164, "3.5 宽索引与仅索引扫描"), mkBox(890, 140, 930, 164, "76"),
+		mkBox(80, 180, 680, 204, "3.6 一个特别长的跨过页面中线的目录条目示例说明"), mkBox(890, 180, 930, 204, "81"),
+		mkBox(60, 230, 620, 256, "第4章 设计最佳索引的通用方法"), mkBox(890, 230, 930, 256, "85"),
+		mkBox(80, 275, 340, 299, "4.1 三星索引定义"), mkBox(890, 275, 930, 299, "86"),
+		mkBox(80, 315, 350, 339, "4.2 第一颗星：等值谓词"), mkBox(890, 315, 930, 339, "88"),
+		mkBox(80, 355, 370, 379, "4.3 第二颗星：排序避免"), mkBox(890, 355, 930, 379, "92"),
+		mkBox(80, 395, 360, 419, "4.4 第三颗星：覆盖索引"), mkBox(890, 395, 930, 419, "96"),
+		mkBox(80, 435, 330, 459, "4.5 小结与练习"), mkBox(890, 435, 930, 459, "101"),
+	}
+	res := assemblePageLayout(blocks)
+	if res.DoubleColumn {
+		t.Fatalf("TOC page must NOT be detected as DoubleColumn, got true;\n%s", res.Text)
+	}
+	// 1. 标题与页码必须在同一行
+	if !strings.Contains(res.Text, "第4章 设计最佳索引的通用方法 85") {
+		t.Fatalf("chapter 4 title and page number were split:\n%s", res.Text)
+	}
+	if !strings.Contains(res.Text, "4.1 三星索引定义 86") {
+		t.Fatalf("section 4.1 title and page number were split:\n%s", res.Text)
+	}
+	// 2. 长条目和第 4 章标题顺序必须严格保序，不能挪到末尾或子条目之后
+	idx36 := strings.Index(res.Text, "3.6 一个特别长的")
+	idxCh4 := strings.Index(res.Text, "第4章 设计最佳索引的通用方法")
+	idx41 := strings.Index(res.Text, "4.1 三星索引定义")
+	idx45 := strings.Index(res.Text, "4.5 小结与练习")
+	if !(idx36 >= 0 && idx36 < idxCh4 && idxCh4 < idx41 && idx41 < idx45) {
+		t.Fatalf("TOC ordering broken:\n%s", res.Text)
 	}
 }
 

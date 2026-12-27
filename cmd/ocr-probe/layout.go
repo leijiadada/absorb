@@ -18,16 +18,16 @@ type LayoutResult struct {
 
 type boxItem struct {
 	x1, y1, x2, y2 float64
-	cx, cy, h      float64
+	cx, cy, w, h   float64
 	text           string
 	score          float64
 }
 
 // assemblePageLayout 将 RapidOCR 的文本框数组整理为阅读顺序文本：
 // 1. 过滤低置信度单字符噪点；
-// 2. 检测是否为双栏版面，分栏排阅读序；
-// 3. 合并同行文本框（自动处理中英文空格）；
-// 4. 按垂直间距合并段落。
+// 2. 检测是否为真正的双栏正文（排除目录页、右对齐页码/公式号等伪双栏）；
+// 3. 若为双栏，按通栏块纵向分段，段内先左栏后右栏，避免跨栏标题被挪到页尾；
+// 4. 合并同行文本框（严格按 y 聚类再按 x 排序）并按垂直间距合并段落。
 func assemblePageLayout(blocks []OCRBlock) LayoutResult {
 	var items []boxItem
 	var dropped int
@@ -49,7 +49,8 @@ func assemblePageLayout(blocks []OCRBlock) LayoutResult {
 		}
 		items = append(items, boxItem{
 			x1: x1, y1: y1, x2: x2, y2: y2,
-			cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, h: y2 - y1,
+			cx: (x1 + x2) / 2, cy: (y1 + y2) / 2,
+			w: x2 - x1, h: y2 - y1,
 			text: txt, score: b.Score,
 		})
 		scoreSum += b.Score
@@ -63,47 +64,7 @@ func assemblePageLayout(blocks []OCRBlock) LayoutResult {
 
 	var text string
 	if isDouble {
-		var fullTop, leftCol, rightCol, fullBottom []boxItem
-		// 判定顶/底部跨栏区：先找左右栏的垂直边界，再把跨中线的通栏块归到顶或底
-		for _, it := range items {
-			spansMid := it.x1 < splitX-medH && it.x2 > splitX+medH
-			if !spansMid {
-				if it.cx < splitX {
-					leftCol = append(leftCol, it)
-				} else {
-					rightCol = append(rightCol, it)
-				}
-			}
-		}
-		colTopY := math.MaxFloat64
-		for _, it := range leftCol {
-			if it.y1 < colTopY {
-				colTopY = it.y1
-			}
-		}
-		for _, it := range rightCol {
-			if it.y1 < colTopY {
-				colTopY = it.y1
-			}
-		}
-		for _, it := range items {
-			spansMid := it.x1 < splitX-medH && it.x2 > splitX+medH
-			if !spansMid {
-				continue
-			}
-			if it.cy <= colTopY {
-				fullTop = append(fullTop, it)
-			} else {
-				fullBottom = append(fullBottom, it)
-			}
-		}
-		var parts []string
-		for _, group := range [][]boxItem{fullTop, leftCol, rightCol, fullBottom} {
-			if s := layoutSingleColumn(group, medH); s != "" {
-				parts = append(parts, s)
-			}
-		}
-		text = strings.Join(parts, "\n\n")
+		text = layoutDoubleColumnBands(items, splitX, medH)
 	} else {
 		text = layoutSingleColumn(items, medH)
 	}
@@ -115,6 +76,65 @@ func assemblePageLayout(blocks []OCRBlock) LayoutResult {
 		DroppedNoise: dropped,
 		AvgScore:     scoreSum / float64(len(items)),
 	}
+}
+
+// layoutDoubleColumnBands 将双栏页按「跨中线通栏块」切分为纵向区段（bands）：
+// 每段双栏区独立先排左栏再排右栏，跨栏标题/图表说明保留在原垂直位置，不再被挤到页尾。
+func layoutDoubleColumnBands(items []boxItem, splitX, medH float64) string {
+	sorted := make([]boxItem, len(items))
+	copy(sorted, items)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].cy != sorted[j].cy {
+			return sorted[i].cy < sorted[j].cy
+		}
+		return sorted[i].x1 < sorted[j].x1
+	})
+
+	isSpanning := func(it boxItem) bool {
+		return it.x1 < splitX-medH && it.x2 > splitX+medH
+	}
+
+	var parts []string
+	var leftCol, rightCol []boxItem
+	flushColumns := func() {
+		if s := layoutSingleColumn(leftCol, medH); s != "" {
+			parts = append(parts, s)
+		}
+		if s := layoutSingleColumn(rightCol, medH); s != "" {
+			parts = append(parts, s)
+		}
+		leftCol = leftCol[:0]
+		rightCol = rightCol[:0]
+	}
+
+	var spanBuf []boxItem
+	flushSpan := func() {
+		if len(spanBuf) == 0 {
+			return
+		}
+		if s := layoutSingleColumn(spanBuf, medH); s != "" {
+			parts = append(parts, s)
+		}
+		spanBuf = spanBuf[:0]
+	}
+
+	for _, it := range sorted {
+		if isSpanning(it) {
+			flushColumns()
+			spanBuf = append(spanBuf, it)
+			continue
+		}
+		flushSpan()
+		if it.cx < splitX {
+			leftCol = append(leftCol, it)
+		} else {
+			rightCol = append(rightCol, it)
+		}
+	}
+	flushSpan()
+	flushColumns()
+
+	return strings.Join(parts, "\n\n")
 }
 
 func boundingRect(pts [][2]float64) (x1, y1, x2, y2 float64) {
@@ -153,8 +173,46 @@ func medianHeight(items []boxItem) float64 {
 	return h
 }
 
-// detectDoubleColumn 轻量双栏判定：在页面水平范围的 42%~58% 内寻找贯通中缝，
-// 满足左右两侧各有 ≥4 个非跨栏块且跨中线块占比 < 20%。
+func medianFloat(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	cp := make([]float64, len(vals))
+	copy(cp, vals)
+	sort.Float64s(cp)
+	return cp[len(cp)/2]
+}
+
+// isShortNumericToken 判断块文本是否为纯页码/编号/点线（如 "18"、"124"、"(4.1)"、"......"、"iv"）。
+// 目录页右侧几乎全是此类短编号块，用于区分真双栏正文与目录/编号页。
+func isShortNumericToken(s string) bool {
+	s = strings.TrimSpace(s)
+	rs := []rune(s)
+	if len(rs) == 0 || len(rs) > 10 {
+		return false
+	}
+	hasDigitOrRoman := false
+	for _, r := range rs {
+		switch {
+		case unicode.IsDigit(r):
+			hasDigitOrRoman = true
+		case strings.ContainsRune("ivxlcdmIVXLCDM", r):
+			hasDigitOrRoman = true
+		case strings.ContainsRune(".-·…()[]（）【】—– ", r):
+			// 允许页码/公式号标点与引导点线
+		default:
+			return false
+		}
+	}
+	return hasDigitOrRoman
+}
+
+// detectDoubleColumn 严格双栏判定，防止目录页（左标题 + 右页码）或右对齐公式号误判为双栏：
+// 1. 页面主体水平范围 44%~56% 存在低跨线中缝（跨中线块占比 < 20%）；
+// 2. 左右两侧各有 ≥ 5 个非跨栏块；
+// 3. 左右两栏均具备真实正文栏宽（各自跨度 ≥ 页宽 25%，且中位块宽 ≥ 页宽 15%）；
+// 4. 左右两栏均具备均衡的实质文字量（任一侧字符数 ≥ 另一侧 25% 且 ≥ 30 字）；
+// 5. 右栏中页码/纯编号块占比 < 35%（一票否决目录页与公式编号页）。
 func detectDoubleColumn(items []boxItem) (bool, float64) {
 	if len(items) < 10 {
 		return false, 0
@@ -168,72 +226,141 @@ func detectDoubleColumn(items []boxItem) (bool, float64) {
 			maxX = it.x2
 		}
 	}
-	width := maxX - minX
-	if width <= 200 {
+	pageW := maxX - minX
+	if pageW <= 200 {
 		return false, 0
 	}
 
-	bestSplit := minX + width*0.5
+	bestSplit := 0.0
 	bestCross := len(items) + 1
-	bestLeft, bestRight := 0, 0
+	found := false
+
 	for pct := 0.44; pct <= 0.56; pct += 0.02 {
-		sx := minX + width*pct
-		var left, right, cross int
+		sx := minX + pageW*pct
+		var left, right []boxItem
+		var cross int
 		for _, it := range items {
 			switch {
 			case it.x2 <= sx:
-				left++
+				left = append(left, it)
 			case it.x1 >= sx:
-				right++
+				right = append(right, it)
 			default:
 				cross++
 			}
 		}
-		if left >= 4 && right >= 4 && cross < bestCross {
+		if len(left) < 5 || len(right) < 5 {
+			continue
+		}
+		if float64(cross)/float64(len(items)) >= 0.20 {
+			continue
+		}
+		if !isRealBodyColumn(left, pageW) || !isRealBodyColumn(right, pageW) {
+			continue
+		}
+		leftChars := columnRuneCount(left)
+		rightChars := columnRuneCount(right)
+		if leftChars < 30 || rightChars < 30 {
+			continue
+		}
+		minChars, maxChars := leftChars, rightChars
+		if minChars > maxChars {
+			minChars, maxChars = maxChars, minChars
+		}
+		if float64(minChars)/float64(maxChars) < 0.25 {
+			continue
+		}
+		if cross < bestCross {
 			bestCross = cross
 			bestSplit = sx
-			bestLeft = left
-			bestRight = right
+			found = true
 		}
 	}
-	if bestLeft >= 4 && bestRight >= 4 && float64(bestCross)/float64(len(items)) < 0.20 {
-		return true, bestSplit
+	return found, bestSplit
+}
+
+func isRealBodyColumn(col []boxItem, pageW float64) bool {
+	if len(col) == 0 {
+		return false
 	}
-	return false, 0
+	minX, maxX := col[0].x1, col[0].x2
+	widths := make([]float64, len(col))
+	numericCount := 0
+	for i, it := range col {
+		if it.x1 < minX {
+			minX = it.x1
+		}
+		if it.x2 > maxX {
+			maxX = it.x2
+		}
+		widths[i] = it.w
+		if isShortNumericToken(it.text) {
+			numericCount++
+		}
+	}
+	// 栏整体跨度至少占页宽 25%，且块宽中位数至少占页宽 15%
+	if (maxX-minX) < pageW*0.25 {
+		return false
+	}
+	if medianFloat(widths) < pageW*0.15 {
+		return false
+	}
+	// 超过 35% 是纯数字/页码块 → 视为目录页码列或表格数字列，非双栏正文
+	if float64(numericCount)/float64(len(col)) >= 0.35 {
+		return false
+	}
+	return true
+}
+
+func columnRuneCount(col []boxItem) int {
+	n := 0
+	for _, it := range col {
+		for _, r := range it.text {
+			if !unicode.IsSpace(r) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 type textLine struct {
-	y1, y2, cy float64
-	items      []boxItem
+	y1, y2, cySum float64
+	items         []boxItem
+}
+
+func (l *textLine) cy() float64 {
+	return l.cySum / float64(len(l.items))
 }
 
 func layoutSingleColumn(items []boxItem, medH float64) string {
 	if len(items) == 0 {
 		return ""
 	}
+	// 严格按 cy 升序（保证排序 comparator 传递性，不发生跨行跳位）
 	sorted := make([]boxItem, len(items))
 	copy(sorted, items)
 	sort.Slice(sorted, func(i, j int) bool {
-		if math.Abs(sorted[i].cy-sorted[j].cy) <= medH*0.45 {
-			return sorted[i].x1 < sorted[j].x1
+		if sorted[i].cy != sorted[j].cy {
+			return sorted[i].cy < sorted[j].cy
 		}
-		return sorted[i].cy < sorted[j].cy
+		return sorted[i].x1 < sorted[j].x1
 	})
 
 	var lines []textLine
 	for _, it := range sorted {
-		if len(lines) > 0 && math.Abs(it.cy-lines[len(lines)-1].cy) <= medH*0.5 {
+		if len(lines) > 0 && math.Abs(it.cy-lines[len(lines)-1].cy()) <= medH*0.5 {
 			ln := &lines[len(lines)-1]
 			ln.items = append(ln.items, it)
+			ln.cySum += it.cy
 			if it.y1 < ln.y1 {
 				ln.y1 = it.y1
 			}
 			if it.y2 > ln.y2 {
 				ln.y2 = it.y2
 			}
-			ln.cy = (ln.y1 + ln.y2) / 2
 		} else {
-			lines = append(lines, textLine{y1: it.y1, y2: it.y2, cy: it.cy, items: []boxItem{it}})
+			lines = append(lines, textLine{y1: it.y1, y2: it.y2, cySum: it.cy, items: []boxItem{it}})
 		}
 	}
 
@@ -279,7 +406,7 @@ func needsSpaceBetween(prev, next string) bool {
 	}
 	last := pr[len(pr)-1]
 	first := nr[0]
-	// 两边都是汉字时不加空格；英文/数字相邻时补空格
+	// 两边都是汉字时不加空格；汉字与页码/英文/数字相邻时保留空格
 	if unicode.Is(unicode.Han, last) && unicode.Is(unicode.Han, first) {
 		return false
 	}

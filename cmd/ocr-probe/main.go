@@ -44,6 +44,7 @@ type probeReport struct {
 	Threads          int          `json:"threads"`
 	ForceOCR         bool         `json:"forceOcr"`
 	WorkerInitMs     int64        `json:"workerInitMs"`
+	WorkerPeakMemMB  float64      `json:"workerPeakMemMb,omitempty"`
 	TotalRenderMs    int64        `json:"totalRenderMs"`
 	TotalOCRMs       int64        `json:"totalOcrMs"`
 	TotalWallMs      int64        `json:"totalWallMs"`
@@ -234,6 +235,7 @@ func main() {
 	}
 	if worker != nil {
 		report.WorkerInitMs = worker.InitDuration().Milliseconds()
+		report.WorkerPeakMemMB = processPeakMemoryMB(worker.PID())
 	}
 
 	var pageTexts []string
@@ -272,8 +274,8 @@ func main() {
 	fmt.Println("----------------------------------------")
 	fmt.Printf("[summary] pages=%d (ocr=%d, text=%d) totalChars=%d chunks=%d\n",
 		len(pages), report.OCRPagesCount, len(textLayer), report.TotalChars, report.DownstreamChunks)
-	fmt.Printf("[timing]  wall=%dms init=%dms render=%dms ocr=%dms avgOcrPerPage=%.1fms\n",
-		report.TotalWallMs, report.WorkerInitMs, report.TotalRenderMs, report.TotalOCRMs, report.AvgOCRMsPerPage)
+	fmt.Printf("[timing]  wall=%dms init=%dms render=%dms ocr=%dms avgOcrPerPage=%.1fms peakMem=%.1fMB\n",
+		report.TotalWallMs, report.WorkerInitMs, report.TotalRenderMs, report.TotalOCRMs, report.AvgOCRMsPerPage, report.WorkerPeakMemMB)
 
 	if *outPath != "" {
 		if err := os.MkdirAll(filepath.Dir(*outPath), 0o755); err == nil {
