@@ -71,9 +71,14 @@ func (s *SessionService) BackupNow(ctx context.Context) (string, error) {
 	return s.store.BackupNow(ctx)
 }
 
-// Storage 暴露底层存储句柄，供其他域模块（如 knowledge）共用同一 SQLite 实例。
-// 仅限装配时注入业务服务；会话数据的读写仍应走本门面方法。
+// Storage 暴露底层完整存储句柄（仅限装配根与测试注入）；业务域应优先使用窄领域视图或消费侧子接口。
 func (s *SessionService) Storage() storage.Storage { return s.store }
+
+// DocumentStore 返回文档域存储窄视图（供 document 服务与 search_document 工具使用）。
+func (s *SessionService) DocumentStore() storage.DocumentStore { return s.store }
+
+// ExtMirrorStore 返回扩展会话镜像域存储窄视图（供 extsync 使用）。
+func (s *SessionService) ExtMirrorStore() storage.ExtMirrorStore { return s.store }
 
 // SchemaInfo 数据层自描述：已应用 schema 版本 + 备份列表（升级模块 status 用）。
 func (s *SessionService) SchemaInfo(ctx context.Context) (storage.SchemaInfo, error) {

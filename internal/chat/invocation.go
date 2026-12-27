@@ -442,8 +442,9 @@ func loadWorkingSetMessages(
 //     （降级安全）。
 func injectToolState(ctx context.Context, sessionSvc *store.SessionService, app, user, sessionID, filterKey, pageText string, docScope []string) context.Context {
 	runCtx := readpage.WithPageSectionState(ctx, pageText)
-	runCtx = searchdoc.WithDocumentQueryState(runCtx, sessionSvc.Storage(),
-		retrieval.SharedEmbedder(), sessionSvc.Storage(), sessionSvc.Storage(), app, user, docScope)
+	docStore := sessionSvc.DocumentStore()
+	runCtx = searchdoc.WithDocumentQueryState(runCtx, docStore,
+		retrieval.SharedEmbedder(), docStore, docStore, app, user, docScope)
 	recallKey := session.Key{AppName: app, UserID: user, SessionID: sessionID}
 	return recall.WithRecallState(runCtx, sessionSvc, recallKey, filterKey,
 		sessionSvc.SummaryCutoffs(ctx, recallKey))

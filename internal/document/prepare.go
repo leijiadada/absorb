@@ -20,17 +20,30 @@ import (
 	"absorb-agent/pkg/document/fetchhttp"
 )
 
+// Store 文档准备与索引管线所需的最小存储契约（仅文档/索引/向量 9 个方法）。
+type Store interface {
+	UpsertDocument(ctx context.Context, app, user, url, title string) (*storage.Document, error)
+	SaveDocumentContent(ctx context.Context, app, user string, dc *storage.DocumentContent) error
+	ReplaceDocumentIndex(ctx context.Context, app, user, documentID string, chunks []*storage.DocumentChunk, state *storage.DocumentIndexState) error
+	LoadDocumentIndexState(ctx context.Context, app, user, documentID string) (*storage.DocumentIndexState, error)
+	LoadDocumentChunks(ctx context.Context, app, user, documentID string) ([]*storage.DocumentChunk, error)
+	LoadDocumentSections(ctx context.Context, app, user, documentID string) ([]string, error)
+	UpdateSectionPaths(ctx context.Context, app, user, documentID string, paths map[string]string) error
+	UpdateDocumentVectorState(ctx context.Context, app, user, documentID string, vs storage.DocumentVectorState) error
+	ReplaceDocumentVectors(ctx context.Context, app, user, documentID, model string, vectors []*storage.ChunkVectorRow) error
+}
+
 // Service 文档准备服务，负责校验、提取编排、状态分类、落库与索引构建。
 type Service struct {
 	app, user string
-	st        storage.Storage
+	st        Store
 	extractor extract.Extractor
 	embedder  retrieval.Embedder // nil 时仅构建词法索引
 	pipe      *pkgdoc.Pipeline   // 摄入管线（提取编排 + 公网策略终审）
 }
 
 // NewService 构建文档准备服务。extractor 为 PDF 提取器（未来格式经同一接缝注入）。
-func NewService(st storage.Storage, ex extract.Extractor, app, user string) *Service {
+func NewService(st Store, ex extract.Extractor, app, user string) *Service {
 	return &Service{
 		app: app, user: user, st: st, extractor: ex,
 		pipe: pkgdoc.New(

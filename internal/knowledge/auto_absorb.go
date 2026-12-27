@@ -114,12 +114,19 @@ type llmCallMeta struct {
 	CachedTokens int
 }
 
+// AutoAbsorbStore 自动知识沉淀器所需的最小存储契约：游标/增量/决策账本 + 仅用于冷启动水位线的 app_states。
+type AutoAbsorbStore interface {
+	storage.AutoAbsorbStore
+	ListAppStates(ctx context.Context, appName string) (session.StateMap, error)
+	UpdateAppState(ctx context.Context, appName string, state session.StateMap) error
+}
+
 // AutoAbsorber 后台静默自动知识沉淀器：
 // 持久化双游标（evaluated_seq / absorbed_seq）+ 周期长静默巡检 + 启动补扫，
 // 通用对话（kind.ScopeGeneral）不参与，前端零提示。
 type AutoAbsorber struct {
 	svc    *Service
-	st     storage.Storage
+	st     AutoAbsorbStore
 	m      model.Model // 传入主 DynamicModel（保留思考开关，实测 100% 拦噪音 + 100% 准合并）
 	app    string
 	user   string
@@ -198,7 +205,7 @@ func WithActiveAfter(t time.Time) AutoAbsorbOption {
 }
 
 // NewAutoAbsorber 创建后台自动沉淀器。
-func NewAutoAbsorber(svc *Service, st storage.Storage, m model.Model, app, user string, opts ...AutoAbsorbOption) *AutoAbsorber {
+func NewAutoAbsorber(svc *Service, st AutoAbsorbStore, m model.Model, app, user string, opts ...AutoAbsorbOption) *AutoAbsorber {
 	a := &AutoAbsorber{
 		svc:            svc,
 		st:             st,

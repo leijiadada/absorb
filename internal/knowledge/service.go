@@ -9,14 +9,23 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"trpc.group/trpc-go/trpc-agent-go/session"
 
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/store/storage"
 )
 
+// Store 知识持久化业务所需的最小存储契约：OKF 知识域方法 + 显式跨领域依赖
+// （来源文档锚定 UpsertDocument、来源会话存在性校验 GetSession）。
+type Store interface {
+	storage.KnowledgeStore
+	UpsertDocument(ctx context.Context, app, user, url, title string) (*storage.Document, error)
+	GetSession(ctx context.Context, key session.Key, opts ...session.Option) (*session.Session, error)
+}
+
 // Service 知识持久化业务服务，提供幂等创建、入参校验、状态流转与变更事件通知。
 type Service struct {
-	st storage.Storage
+	st Store
 	// ks 关键词生成源；nil 时 SearchRelevant 惰性使用规则源。
 	ks       KeywordSource
 	picker   IndexPicker          // OKF 精炼目录选择器（非 nil 时优先走目录检索，失败自动降级词法）
@@ -29,7 +38,7 @@ func (s *Service) SetIndexPicker(p IndexPicker) *Service {
 	return s
 }
 
-func NewService(st storage.Storage) *Service {
+func NewService(st Store) *Service {
 	return &Service{st: st}
 }
 

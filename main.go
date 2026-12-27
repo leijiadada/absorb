@@ -256,7 +256,7 @@ func buildBridge(
 			kapi.Register(mux)
 			docAPI.Register(mux)
 			// 扩展端会话镜像同步端点
-			extsync.NewHTTP(sessionSvc.Storage(), chat.AppName, chat.UserID).Register(mux)
+			extsync.NewHTTP(sessionSvc.ExtMirrorStore(), chat.AppName, chat.UserID).Register(mux)
 			// ask_user 提问的用户回答端点（官方 HITL 续答；OPTIONS 由 bridge.Protect 统一处理）
 			mux.HandleFunc("POST /api/ask/answer", chat.AnswerHandler(r, sessionSvc, chat.AppName, chat.UserID, reg))
 			// 面板可视化解析告警上报（降级率/错误类型分布观测；telemetry 关闭时仅结构化日志）
@@ -331,7 +331,7 @@ func runCLI() {
 // newDocumentAPI 装配文档准备端点；SharedEmbedder 为 nil 时仅使用词法检索。
 func newDocumentAPI(sessionSvc *store.SessionService, proxyFn func() string, maxBytesFn func() int64) *document.API {
 	return document.NewAPI(document.NewService(
-		sessionSvc.Storage(),
+		sessionSvc.DocumentStore(),
 		docextract.NewPDFExtractor(docadapter.NewPDFFetch(fetch_page.NewFetchPageService(proxyFn, maxBytesFn), proxyFn, maxBytesFn)),
 		chat.AppName, chat.UserID,
 	).WithEmbedder(retrieval.SharedEmbedder()))

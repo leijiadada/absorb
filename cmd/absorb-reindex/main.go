@@ -132,7 +132,7 @@ func rebuildAll(ctx context.Context, dbPath string, embedder retrieval.Embedder,
 }
 
 // newReindexService 生产同款文档服务（无提取器——重建只消费已落库正文）。
-func newReindexService(st storage.Storage, app, user string) *document.Service {
+func newReindexService(st storage.DocumentStore, app, user string) *document.Service {
 	return document.NewService(st, nil, app, user)
 }
 
@@ -199,7 +199,7 @@ func setupEmbedder(cfg conf.Config) retrieval.Embedder {
 }
 
 // loadState 读索引状态（查无 = nil）；失败仅告警不中断（报告缺 before 不影响重建）。
-func loadState(ctx context.Context, st storage.Storage, app, user, docID string) *storage.DocumentIndexState {
+func loadState(ctx context.Context, st storage.DocumentStore, app, user, docID string) *storage.DocumentIndexState {
 	s, err := st.LoadDocumentIndexState(ctx, app, user, docID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "reindex: 读索引状态失败 (doc=%s): %v\n", docID, err)

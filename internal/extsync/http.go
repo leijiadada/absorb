@@ -10,16 +10,21 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
+// Store 扩展会话镜像所需的最小存储契约（仅 3 个镜像方法，禁止触达其他业务域）。
+type Store interface {
+	storage.ExtMirrorStore
+}
+
 // HTTP 扩展端会话镜像同步端点：提供扩展原生会话 JSON 的全量幂等镜像落库（PUT）与索引/详情读取。
 // 路由经 Register 挂载到宿主 mux。
 type HTTP struct {
-	st   storage.Storage
+	st   Store
 	app  string // 会话归属维度
 	user string
 }
 
 // NewHTTP 构造端点集。
-func NewHTTP(st storage.Storage, app, user string) *HTTP {
+func NewHTTP(st Store, app, user string) *HTTP {
 	return &HTTP{st: st, app: app, user: user}
 }
 

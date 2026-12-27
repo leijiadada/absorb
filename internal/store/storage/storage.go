@@ -13,9 +13,8 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/session"
 )
 
-// Storage 是持久化层的统一契约。不同后端（SQLite / Postgres / 内存…）实现该接口，
-// 上层 SessionService 仅依赖该接口，从而与具体存储后端解耦，可按配置快速切换。
-type Storage interface {
+// SessionStore 会话、状态、事件流、参考材料、页面缓存、摘要、scope 映射与召回/工作集存储契约。
+type SessionStore interface {
 	// 会话（对齐 session.Service 契约）
 	CreateSession(ctx context.Context, key session.Key, state session.StateMap, opts ...session.Option) (*session.Session, error)
 	GetSession(ctx context.Context, key session.Key, opts ...session.Option) (*session.Session, error)
@@ -77,8 +76,10 @@ type Storage interface {
 	// 去重由调用方按分支判定）。maxRounds <= 0 返回空；坏 JSON 行跳过；
 	// 结尾无最终回答的悬挂 user 轮（取消轮）不计入。
 	RecentGlobalRounds(ctx context.Context, key session.Key, maxRounds int) ([]RecentRound, error)
+}
 
-	// 模型配置
+// ModelConfigStore 模型配置与默认模型存储契约。
+type ModelConfigStore interface {
 	ListModelConfigs(ctx context.Context) ([]ModelConfig, error)
 	GetModelConfig(ctx context.Context, id string) (*ModelConfig, error)
 	CreateModelConfig(ctx context.Context, mc *ModelConfig) error
@@ -88,7 +89,10 @@ type Storage interface {
 	GetDefaultModelID(ctx context.Context, app string) (string, error)
 	SetDefaultModelID(ctx context.Context, app, id string) error
 	ClearDefaultModelID(ctx context.Context, app string) error
+}
 
+// DocumentStore 文档聚合、正文缓存、FTS5 检索索引与 chunk 向量存储契约。
+type DocumentStore interface {
 	// 文档聚合：UpsertDocument 按 (app,user,url) 锚定原始资料；FindDocumentByURL 只读查询，查无返回 (nil, nil)。
 	UpsertDocument(ctx context.Context, app, user, url, title string) (*Document, error)
 	FindDocumentByURL(ctx context.Context, app, user, url string) (*Document, error)
@@ -119,7 +123,10 @@ type Storage interface {
 	ReplaceDocumentVectors(ctx context.Context, app, user, documentID, model string, vectors []*ChunkVectorRow) error
 	LoadDocumentVectors(ctx context.Context, app, user, documentID, model string) ([]ChunkVectorRow, error)
 	LoadVectorHits(ctx context.Context, app, user, model string, documentIDs []string) ([]DocumentChunkHit, []ChunkVectorRow, error)
+}
 
+// KnowledgeStore 个人知识库（OKF）条目、来源证据、检索与消费频次存储契约。
+type KnowledgeStore interface {
 	// 知识持久化：CreateKnowledge 按 (app,user,dedup_key) 幂等写入 item 与不可变 sources；
 	// GetKnowledge 不存在返回 (nil, nil, nil)；ListKnowledge status 为空查全部。
 	CreateKnowledge(ctx context.Context, app, user string, item *KnowledgeItem, sources []*KnowledgeSource) (*KnowledgeItem, bool, error)
@@ -129,33 +136,42 @@ type Storage interface {
 	AppendKnowledgeSources(ctx context.Context, app, user, itemID string, sources []*KnowledgeSource) error
 	SetKnowledgeStatus(ctx context.Context, app, user, id, status string) error
 	DeleteKnowledge(ctx context.Context, app, user, id string) error
-
-	// 自动知识沉淀游标、决策账本与原始事件读取：按 (session_id, scope_id) 持久追踪评估/沉淀水位线，
-	// 记录门控决策与召回/比较消费信号，为后续数据驱动优化提供闭环依据。
-	ListAutoAbsorbCandidates(ctx context.Context, app, user string, activeAfter, idleBefore time.Time, excludeScopeID string, maxFails, limit int) ([]AutoAbsorbScope, error)
-	UpsertAutoAbsorbCursor(ctx context.Context, app, user, sessionID, scopeID string, evaluatedSeq, absorbedSeq int64, failCount int) error
-	ListScopeRawEventsAfter(ctx context.Context, key session.Key, filterKey string, afterSeq int64) ([]RawEventRow, error)
-	InsertAutoAbsorbLog(ctx context.Context, rec *AutoAbsorbLog) error
 	RecordKnowledgeRecall(ctx context.Context, app, user string, itemIDs []string) error
 	RecordKnowledgeCompare(ctx context.Context, app, user, itemID string) error
 
 	// SearchKnowledgeWithSources 按关键词 LIKE 预筛 active 知识条目（匹配条目文本或来源字段），
 	// 返回条目及其全部来源；limit ≤ 0 取实现默认，keywords 为空返回空切片。
 	SearchKnowledgeWithSources(ctx context.Context, app, user string, keywords []string, limit int) ([]*KnowledgeHit, error)
+}
 
+// AutoAbsorbStore 自动知识沉淀游标、决策账本与原始事件增量读取契约。
+type AutoAbsorbStore interface {
+	ListAutoAbsorbCandidates(ctx context.Context, app, user string, activeAfter, idleBefore time.Time, excludeScopeID string, maxFails, limit int) ([]AutoAbsorbScope, error)
+	UpsertAutoAbsorbCursor(ctx context.Context, app, user, sessionID, scopeID string, evaluatedSeq, absorbedSeq int64, failCount int) error
+	ListScopeRawEventsAfter(ctx context.Context, key session.Key, filterKey string, afterSeq int64) ([]RawEventRow, error)
+	InsertAutoAbsorbLog(ctx context.Context, rec *AutoAbsorbLog) error
+}
+
+// ExtMirrorStore 扩展端会话镜像存储契约。
+type ExtMirrorStore interface {
 	// 扩展端会话镜像：按 (app,user,session_id) 幂等 upsert，冲突时保留 created_at。
 	// ListExtMirrors 按 updated_at 倒序；GetExtMirror 不存在返回 (nil, nil)。
 	UpsertExtMirror(ctx context.Context, app, user, sessionID, title string, msgCount int, data string, createdAt, updatedAt time.Time) error
 	ListExtMirrors(ctx context.Context, app, user string) ([]*ExtMirrorIndex, error)
 	GetExtMirror(ctx context.Context, app, user, sessionID string) (*ExtMirrorRecord, error)
+}
 
+// TokenUsageStore token 用量流水与聚合统计存储契约。
+type TokenUsageStore interface {
 	// InsertTokenUsage 追加一条 token 用量流水（只增不改）。
 	InsertTokenUsage(ctx context.Context, rec TokenUsageRecord) error
 
 	// TokenUsageStats 聚合今日/全期/按 kind 的 token 用量与今日缓存命中率。
 	TokenUsageStats(ctx context.Context) (TokenUsageStatsResult, error)
+}
 
-	// 生命周期
+// LifecycleStore 存储层初始化、关闭、备份与 schema 自描述契约。
+type LifecycleStore interface {
 	InitSchema(ctx context.Context) error
 	Close() error
 
@@ -166,6 +182,19 @@ type Storage interface {
 	// SchemaInfo 数据层自描述：已应用 schema 版本与备份列表（新→旧）。
 	// 升级模块的 status 子命令与保全决策用；后端不支持时返回零值。
 	SchemaInfo(ctx context.Context) (SchemaInfo, error)
+}
+
+// Storage 是持久化后端的组合根契约（由各领域子接口组合而成）。
+// 具体后端实现 Storage；各业务域消费方应只依赖自身所需的最小子接口，而非直接持有完整 Storage。
+type Storage interface {
+	SessionStore
+	ModelConfigStore
+	DocumentStore
+	KnowledgeStore
+	AutoAbsorbStore
+	ExtMirrorStore
+	TokenUsageStore
+	LifecycleStore
 }
 
 // SchemaInfo 数据层自描述（升级模块 status / 保全用）。
