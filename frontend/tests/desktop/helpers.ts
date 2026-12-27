@@ -122,6 +122,11 @@ export function mockBackend(h: Handlers = {}) {
     SetKnowledgeStatus: () => Promise.resolve(),
     DeleteKnowledge: () => Promise.resolve(),
     OpenExternalURL: () => Promise.resolve(),
+    GetOCRStatus: () => Promise.resolve({ state: 'not_installed', installed: false }),
+    InstallOCR: () => Promise.resolve({ state: 'downloading', installed: false, percent: 0 }),
+    ImportOCRZip: () => Promise.resolve({ state: 'not_installed', installed: false }),
+    CancelOCRInstall: () => Promise.resolve({ state: 'not_installed', installed: false }),
+    UninstallOCR: () => Promise.resolve({ state: 'not_installed', installed: false }),
   }
   ;(window as any).go = { main: { App: { ...base, ...h } } }
   return { status, models }

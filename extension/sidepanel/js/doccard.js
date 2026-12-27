@@ -2,7 +2,15 @@
 // 职责：识别活动标签页的文档类型并渲染输入框上方工具栏，调用 /api/page/prepare 提取正文并透传 documentId。
 // 状态：idle / reading（内存态）/ ready / error（终态持久化于 DOCCARDS_KEY）。
 import { DOCCARDS_KEY } from './config.js';
-import { prepareDocument } from './extension-api.js';
+import {
+  prepareDocument,
+  getOCRStatus,
+  startOCRInstall,
+  cancelOCRInstall,
+  submitDocumentOCR,
+  cancelDocumentOCR,
+  streamDocumentOCR,
+} from './extension-api.js';
 import { t } from './i18n.js';
 
 // 文档类型注册表：浏览器内置查看器非普通 DOM 无法注入脚本，故仅按 URL 路径后缀识别，
@@ -81,9 +89,12 @@ export async function readyDocumentId(url) {
   return '';
 }
 
-// ---------- 读取中（内存态） ----------
+// ---------- 读取中 / OCR 进行中（内存态） ----------
 let _reading = null; // { url, step: 1|2|3 } 同时只允许一份文档在读取
+let _ocr = null;     // { url, mode: 'downloading'|'installing'|'ocr', jobId, phase, currentPage, donePages, totalTargetPages, percent, etaSec, canceled, abortCtrl }
 let _stepTimers = [];
+let _ocrDraftRange = {}; // url → 用户正在输入的页范围草稿（不持久化）
+let _showMoreOcr = {};   // url → 已就绪态是否展开「识别更多页」行内控件
 
 function clearReadingTimers() {
   _stepTimers.forEach(clearTimeout);
@@ -133,11 +144,11 @@ function badge(text, tone) {
   return el('span', `db-badge db-badge-${tone}`, text);
 }
 
-// 失败态 badge 文案与配色：needs_auth 橙（可自助解决），其余灰
+// 失败态 badge 文案与配色：needs_auth 与 no_text（扫描件可触发 OCR）橙，其余灰
 const ERROR_BADGES = {
   needs_auth: ['badgeNeedAuth', 'orange'],
   too_large: ['badgeTooLarge', 'gray'],
-  no_text: ['badgeNoText', 'gray'],
+  no_text: ['badgeNoText', 'orange'],
   encrypted: ['badgeEncrypted', 'gray'],
   invalid_url: ['badgeInvalidUrl', 'gray'],
   network_error: ['badgeError', 'gray']
@@ -154,8 +165,9 @@ function barBtn(cls, label, svgPath) {
   return b;
 }
 
-// 由持久化/读取态推导四态：reading（内存优先）> ready > error > idle
+// 由持久化/读取态推导五态：ocr / reading（内存优先）> ready > error > idle
 function docState(url) {
+  if (_ocr && _ocr.url === url) return 'ocr';
   if (_reading && _reading.url === url) return 'reading';
   const rec = _cards[url];
   if (rec && rec.state === 'ready') return 'ready';
@@ -176,7 +188,11 @@ function renderBar(type, name, state) {
 
   let tone = 'orange';
   let text = t('doccard.badgeIdle');
-  if (state === 'reading') { tone = 'blue'; text = t('doccard.badgeReading'); }
+  if (state === 'ocr') {
+    tone = 'blue';
+    const pct = _ocr && _ocr.percent > 0 ? ` ${_ocr.percent}%` : '';
+    text = (_ocr && _ocr.mode !== 'ocr' ? t('doccard.badgeOcrDownloading') : t('doccard.badgeOcrRunning')) + pct;
+  } else if (state === 'reading') { tone = 'blue'; text = t('doccard.badgeReading'); }
   else if (state === 'ready') { tone = 'green'; text = t('doccard.badgeReady'); }
   else if (state === 'error') {
     const [key, tn] = ERROR_BADGES[rec.serverStatus] || ERROR_BADGES.network_error;
@@ -214,10 +230,91 @@ function renderBar(type, name, state) {
 }
 
 // 展开面板：按状态分发（信息行/建议问题/读取进度/错误重试）
+// 默认建议页范围：小文档直接 1-N，大文档建议先扫 1-20 快速开始
+function defaultPageRange(rec) {
+  const total = rec && rec.totalPages > 0 ? rec.totalPages : 0;
+  if (total > 0 && total <= 20) return `1-${total}`;
+  return '1-20';
+}
+
+// 渲染扫描件页范围选择与触发按钮（no_text 引导态与 ready 补扫态共用）
+function buildOcrControls(url, rec) {
+  const box = el('div', 'db-ocr-box');
+  const row = el('div', 'db-ocr-range-row');
+  const label = el('label', 'db-ocr-label', t('doccard.ocrRangeLabel'));
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'db-ocr-input';
+  input.placeholder = t('doccard.ocrRangePlaceholder');
+  input.value = _ocrDraftRange[url] !== undefined ? _ocrDraftRange[url] : defaultPageRange(rec);
+  input.addEventListener('input', () => { _ocrDraftRange[url] = input.value; });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      startOCR(input.value.trim() || defaultPageRange(rec));
+    }
+  });
+  row.append(label, input);
+  box.append(row);
+
+  const actions = el('div', 'db-actions');
+  const runRange = el('button', 'db-cta', t('doccard.ocrRunRange'));
+  runRange.type = 'button';
+  runRange.addEventListener('click', () => startOCR(input.value.trim() || defaultPageRange(rec)));
+  const runAll = el('button', 'db-act-btn', t('doccard.ocrRunAll'));
+  runAll.type = 'button';
+  runAll.addEventListener('click', () => startOCR('all'));
+  actions.append(runRange, runAll);
+  box.append(actions);
+
+  if (rec && rec.ocrInstalled === false) {
+    box.append(el('div', 'db-hint', t('doccard.ocrNeedDownloadHint')));
+  }
+  return box;
+}
+
 function renderPanel(type, name, state) {
   const url = _current.url;
   const rec = _cards[url];
   const panel = el('div', 'db-panel');
+
+  // ---------- OCR 识别 / 下载组件进行中 ----------
+  if (state === 'ocr' && _ocr) {
+    const pct = Math.max(0, Math.min(100, Number(_ocr.percent) || 0));
+    let phaseText = t('doccard.ocrPhaseProbing');
+    if (_ocr.mode === 'downloading') {
+      phaseText = t('doccard.ocrDownloading', { pct });
+    } else if (_ocr.mode === 'installing') {
+      phaseText = t('doccard.ocrInstalling');
+    } else if (_ocr.phase === 'rendering') {
+      phaseText = t('doccard.ocrPhaseRendering', { page: _ocr.currentPage || 1 });
+    } else if (_ocr.phase === 'ocr') {
+      phaseText = t('doccard.ocrPhaseRunning', {
+        done: _ocr.donePages || 0,
+        total: _ocr.totalTargetPages || 1,
+      });
+    } else if (_ocr.phase === 'indexing') {
+      phaseText = t('doccard.ocrPhaseIndexing');
+    }
+
+    panel.append(el('div', 'db-desc', phaseText));
+    const track = el('div', 'db-progress');
+    const bar = el('div', 'db-progress-bar');
+    bar.style.transform = `scaleX(${pct / 100})`;
+    track.append(bar);
+    panel.append(track);
+
+    if (_ocr.etaSec > 0 && _ocr.mode === 'ocr') {
+      panel.append(el('div', 'db-hint', t('doccard.ocrEta', { sec: _ocr.etaSec })));
+    }
+    const actions = el('div', 'db-actions');
+    const cancel = el('button', 'db-act-btn', t('doccard.ocrCancel'));
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => cancelActiveOCR());
+    actions.append(cancel);
+    panel.append(actions);
+    return panel;
+  }
 
   // ---------- 读取中 ----------
   if (state === 'reading') {
@@ -239,10 +336,20 @@ function renderPanel(type, name, state) {
     const info = el('div', 'db-info');
     info.append(
       infoRow(t('docbar.rowName'), name),
-      infoRow(t('docbar.rowChars'), t('docbar.chars', { chars: (rec.charCount || 0).toLocaleString() })),
-      infoRow(t('docbar.rowStatus'), partial ? t('docbar.statusPartial') : t('docbar.statusReady'))
+      infoRow(t('docbar.rowChars'), t('docbar.chars', { chars: (rec.charCount || 0).toLocaleString() }))
     );
+    if (rec.ocrUsed && rec.recognizedPages) {
+      info.append(infoRow(t('docbar.rowPages'), t('docbar.pagesCoverage', {
+        pages: rec.recognizedPages,
+        total: rec.totalPages || '?',
+      })));
+    }
+    info.append(infoRow(t('docbar.rowStatus'), partial ? t('docbar.statusPartial') : t('docbar.statusReady')));
     panel.append(info);
+
+    if (rec.ocrUsed) {
+      panel.append(el('div', 'db-hint', t('doccard.ocrDiagramHint')));
+    }
 
     // 服务端返回的动态建议问题；不足 2 条时不渲染
     const suggestions = Array.isArray(rec.suggestions) ? rec.suggestions : [];
@@ -259,12 +366,38 @@ function renderPanel(type, name, state) {
       panel.append(list);
     }
 
+    if (_showMoreOcr[url]) {
+      panel.append(buildOcrControls(url, rec));
+    }
+
     const actions = el('div', 'db-actions');
+    if (rec.ocrUsed && partial) {
+      const more = el('button', 'db-cta', t('doccard.ocrMorePages'));
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        _showMoreOcr[url] = !_showMoreOcr[url];
+        render();
+      });
+      actions.append(more);
+    }
     const reread = el('button', 'db-act-btn', t('doccard.reread'));
     reread.type = 'button';
     reread.addEventListener('click', () => startRead());
     actions.append(reread);
     panel.append(actions);
+    return panel;
+  }
+
+  // ---------- 扫描件引导态（no_text）：选页范围 + 本地离线 OCR ----------
+  if (state === 'error' && rec.serverStatus === 'no_text') {
+    const descText = rec.totalPages > 0
+      ? t('doccard.scanDescPages', { total: rec.totalPages })
+      : t('doccard.scanDesc');
+    panel.append(el('div', 'db-desc', descText));
+    if (rec.ocrNotice) {
+      panel.append(el('div', 'db-ocr-notice', rec.ocrNotice));
+    }
+    panel.append(buildOcrControls(url, rec));
     return panel;
   }
 
@@ -344,7 +477,7 @@ function render() {
 
 // ---------- 读取流程 ----------
 async function startRead() {
-  if (!_current || _reading) return;
+  if (!_current || _reading || _ocr) return;
   const { url, title } = _current;
   startReading(url);
   render();
@@ -360,6 +493,9 @@ async function startRead() {
         serverStatus: status,
         charCount: res.charCount || 0,
         truncated: !!res.truncated,
+        totalPages: res.totalPages || 0,
+        recognizedPages: res.recognizedPages || '',
+        ocrUsed: !!res.ocrUsed,
         suggestions: Array.isArray(res.suggestions) ? res.suggestions : [],
         updatedAt: Date.now()
       };
@@ -369,6 +505,9 @@ async function startRead() {
         state: 'error',
         serverStatus: status || 'network_error',
         message: (res && res.message) || '',
+        totalPages: (res && res.totalPages) || 0,
+        recognizedPages: (res && res.recognizedPages) || '',
+        ocrInstalled: res && typeof res.ocrInstalled === 'boolean' ? res.ocrInstalled : undefined,
         updatedAt: Date.now()
       };
     }
@@ -385,11 +524,177 @@ async function startRead() {
     clearReadingTimers();
     _reading = null;
     await saveCards();
-    // 读取期间用户可能已切走标签页：仅仍在同一文档时刷新并自动展开一次
+    // 读取期间用户可能已切走标签页：仅仍在同一文档时刷新；就绪或扫描件引导态自动展开
     if (_current && _current.url === url) {
-      if (_cards[url] && _cards[url].state === 'ready') _expanded = true;
+      const rec = _cards[url];
+      if (rec && (rec.state === 'ready' || rec.serverStatus === 'no_text')) _expanded = true;
       render();
     }
+  }
+}
+
+// ---------- 扫描件按需安装组件 + 异步 OCR 流程 ----------
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function ensureOCRInstalled(url) {
+  let st = await getOCRStatus();
+  if (st && st.installed) return true;
+
+  _ocr = { url, mode: 'downloading', percent: (st && st.percent) || 0, canceled: false };
+  render();
+  st = await startOCRInstall();
+  while (_ocr && _ocr.url === url && !_ocr.canceled) {
+    if (st && st.installed) return true;
+    if (st && st.state === 'error') {
+      throw new Error(st.error || t('doccard.ocrInstallError'));
+    }
+    _ocr.mode = st && st.state === 'installing' ? 'installing' : 'downloading';
+    _ocr.percent = (st && st.percent) || 0;
+    render();
+    await sleep(500);
+    if (!_ocr || _ocr.canceled) return false;
+    st = await getOCRStatus();
+  }
+  return false;
+}
+
+async function startOCR(pageRange) {
+  if (!_current || _reading || _ocr) return;
+  const { url, title } = _current;
+  const prevCard = _cards[url] ? { ..._cards[url] } : null;
+  _expanded = true;
+  _showMoreOcr[url] = false;
+
+  const abortCtrl = new AbortController();
+  _ocr = {
+    url,
+    mode: 'ocr',
+    jobId: '',
+    phase: 'probing',
+    currentPage: 0,
+    donePages: 0,
+    totalTargetPages: 0,
+    percent: 0,
+    etaSec: 0,
+    canceled: false,
+    abortCtrl,
+  };
+  render();
+
+  try {
+    const installed = await ensureOCRInstalled(url);
+    if (!installed || !_ocr || _ocr.canceled) {
+      if (prevCard && prevCard.state === 'error' && prevCard.serverStatus === 'no_text') {
+        _cards[url] = { ...prevCard, ocrNotice: t('doccard.ocrCanceled'), updatedAt: Date.now() };
+      }
+      return;
+    }
+
+    _ocr = {
+      url,
+      mode: 'ocr',
+      jobId: '',
+      phase: 'probing',
+      currentPage: 0,
+      donePages: 0,
+      totalTargetPages: 0,
+      percent: 0,
+      etaSec: 0,
+      canceled: false,
+      abortCtrl,
+    };
+    render();
+
+    const job = await submitDocumentOCR(url, title, pageRange);
+    if (!_ocr || _ocr.canceled) {
+      if (job && job.jobId) await cancelDocumentOCR(job.jobId);
+      return;
+    }
+    _ocr.jobId = job.jobId;
+    render();
+
+    const finalSnap = await streamDocumentOCR(
+      job.jobId,
+      (snap) => {
+        if (!_ocr || _ocr.url !== url) return;
+        _ocr.phase = snap.phase || 'ocr';
+        _ocr.currentPage = snap.currentPage || 0;
+        _ocr.donePages = snap.donePages || 0;
+        _ocr.totalTargetPages = snap.totalTargetPages || 0;
+        _ocr.percent = snap.percent || 0;
+        _ocr.etaSec = snap.etaSec || 0;
+        render();
+      },
+      abortCtrl.signal
+    );
+
+    if (finalSnap && finalSnap.phase === 'done' && finalSnap.result) {
+      const res = finalSnap.result;
+      _cards[url] = {
+        url,
+        documentId: res.documentId || '',
+        title: (res.title || title || filenameFromUrl(url)),
+        state: 'ready',
+        serverStatus: res.status || 'partial',
+        charCount: res.charCount || 0,
+        truncated: !!res.truncated,
+        totalPages: res.totalPages || (prevCard && prevCard.totalPages) || 0,
+        recognizedPages: res.recognizedPages || '',
+        ocrUsed: true,
+        ocrInstalled: true,
+        suggestions: Array.isArray(res.suggestions) ? res.suggestions : [],
+        updatedAt: Date.now()
+      };
+    } else if (finalSnap && finalSnap.phase === 'canceled') {
+      if (prevCard && prevCard.state === 'error' && prevCard.serverStatus === 'no_text') {
+        _cards[url] = { ...prevCard, ocrInstalled: true, ocrNotice: t('doccard.ocrCanceled'), updatedAt: Date.now() };
+      }
+    } else {
+      const errMsg = (finalSnap && finalSnap.error) || t('doccard.errorGeneric');
+      if (prevCard && prevCard.state === 'ready') {
+        _cards[url] = prevCard;
+      } else {
+        _cards[url] = {
+          ...(prevCard || { url, title, state: 'error', serverStatus: 'no_text' }),
+          ocrNotice: errMsg,
+          updatedAt: Date.now()
+        };
+      }
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      if (prevCard && prevCard.state === 'error' && prevCard.serverStatus === 'no_text') {
+        _cards[url] = { ...prevCard, ocrNotice: t('doccard.ocrCanceled'), updatedAt: Date.now() };
+      }
+    } else if (prevCard && prevCard.state === 'ready') {
+      _cards[url] = prevCard;
+    } else {
+      _cards[url] = {
+        ...(prevCard || { url, title, state: 'error', serverStatus: 'no_text' }),
+        ocrNotice: (e && e.message) || t('doccard.errorGeneric'),
+        updatedAt: Date.now()
+      };
+    }
+  } finally {
+    _ocr = null;
+    await saveCards();
+    if (_current && _current.url === url) render();
+  }
+}
+
+async function cancelActiveOCR() {
+  if (!_ocr) return;
+  const active = _ocr;
+  active.canceled = true;
+  if (active.mode === 'downloading' || active.mode === 'installing') {
+    await cancelOCRInstall();
+  } else if (active.jobId) {
+    await cancelDocumentOCR(active.jobId);
+  }
+  if (active.abortCtrl) {
+    try { active.abortCtrl.abort(); } catch { /* ignore */ }
   }
 }
 

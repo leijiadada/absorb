@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { ChevronDown, Download, ExternalLink, RefreshCw } from 'lucide-vue-next'
-import { getSettings, saveSettings, type Settings } from '../lib/api'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { ChevronDown, Download, ExternalLink, FolderArchive, RefreshCw, Trash2 } from 'lucide-vue-next'
+import {
+  getSettings,
+  saveSettings,
+  getOCRStatus,
+  installOCR,
+  importOCRZip,
+  cancelOCRInstall,
+  uninstallOCR,
+  type Settings,
+  type OCRStatus,
+} from '../lib/api'
 import { sanitizeError } from '../lib/messages'
 import { useUpdate } from '../lib/update'
 
@@ -29,6 +39,110 @@ const savedProxyUrl = ref('')
 const { view, checking, applying, progress, error, statusMessage, check, apply, initUpdate, openExternal } =
   useUpdate()
 
+// 本地离线 OCR 组件状态（按需下载/导入离线包/卸载）
+const ocr = ref<OCRStatus>({ state: 'not_installed', installed: false })
+const ocrBusy = ref(false)
+const ocrErr = ref('')
+let ocrPollTimer: number | null = null
+
+const ocrDiskText = computed(() => {
+  const bytes = ocr.value.diskBytes || 0
+  if (bytes <= 0) return ''
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+})
+
+const ocrActive = computed(
+  () => ocr.value.state === 'downloading' || ocr.value.state === 'installing',
+)
+
+function stopOcrPoll() {
+  if (ocrPollTimer !== null) {
+    window.clearInterval(ocrPollTimer)
+    ocrPollTimer = null
+  }
+}
+
+function startOcrPoll() {
+  if (ocrPollTimer !== null) return
+  ocrPollTimer = window.setInterval(async () => {
+    try {
+      const st = await getOCRStatus()
+      ocr.value = st
+      if (st.state !== 'downloading' && st.state !== 'installing') {
+        stopOcrPoll()
+        if (st.state === 'error' && st.error) {
+          ocrErr.value = st.error
+        }
+      }
+    } catch {
+      stopOcrPoll()
+    }
+  }, 500)
+}
+
+async function refreshOcr() {
+  try {
+    const st = await getOCRStatus()
+    ocr.value = st
+    if (st.state === 'downloading' || st.state === 'installing') {
+      startOcrPoll()
+    }
+  } catch {
+    // 非 Wails 环境或旧版后端静默忽略
+  }
+}
+
+async function onInstallOcr() {
+  if (ocrBusy.value || ocrActive.value) return
+  ocrBusy.value = true
+  ocrErr.value = ''
+  try {
+    ocr.value = await installOCR()
+    if (ocr.value.state === 'downloading' || ocr.value.state === 'installing') {
+      startOcrPoll()
+    }
+  } catch (e) {
+    ocrErr.value = sanitizeError(e)
+  } finally {
+    ocrBusy.value = false
+  }
+}
+
+async function onImportOcrZip() {
+  if (ocrBusy.value || ocrActive.value) return
+  ocrBusy.value = true
+  ocrErr.value = ''
+  try {
+    ocr.value = await importOCRZip()
+  } catch (e) {
+    ocrErr.value = sanitizeError(e)
+  } finally {
+    ocrBusy.value = false
+  }
+}
+
+async function onCancelOcr() {
+  stopOcrPoll()
+  try {
+    ocr.value = await cancelOCRInstall()
+  } catch (e) {
+    ocrErr.value = sanitizeError(e)
+  }
+}
+
+async function onUninstallOcr() {
+  if (ocrBusy.value || ocrActive.value) return
+  ocrBusy.value = true
+  ocrErr.value = ''
+  try {
+    ocr.value = await uninstallOCR()
+  } catch (e) {
+    ocrErr.value = sanitizeError(e)
+  } finally {
+    ocrBusy.value = false
+  }
+}
+
 // 例外地址以分号分隔：摘要行只显示项数，点击展开完整列表
 const overrideList = computed(
   () => form.value.proxyOverride.split(';').map((s) => s.trim()).filter(Boolean),
@@ -49,6 +163,11 @@ onMounted(async () => {
     loading.value = false
   }
   initUpdate() // 订阅事件 + 拉取最近检查结论（幂等）
+  refreshOcr()
+})
+
+onUnmounted(() => {
+  stopOcrPoll()
 })
 
 async function save() {
@@ -180,6 +299,97 @@ async function toggleMemory() {
             <span v-if="saved" class="text-xs text-success">已保存，改动即时生效。</span>
             <button class="btn btn-primary" :disabled="saving" @click="save">
               {{ saving ? '保存中…' : '保存' }}
+            </button>
+          </span>
+        </div>
+      </div>
+
+      <!-- 本地离线 OCR：扫描件 PDF 按需组件（不打进主安装包，支持离线导入与卸载） -->
+      <div class="card">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <div class="text-sm font-medium">本地离线 OCR（扫描件 PDF）</div>
+            <p class="mt-0.5 text-xs text-muted">
+              用于离线识别图片型 / 扫描件 PDF 正文，不消耗模型 Token；复杂图表与公式仍建议用侧栏截图提问。
+            </p>
+          </div>
+          <span
+            class="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium"
+            :class="
+              ocr.installed
+                ? 'bg-success/15 text-success'
+                : ocrActive
+                  ? 'bg-primary-soft text-primary'
+                  : 'bg-brd/70 text-txt2'
+            "
+          >
+            {{
+              ocr.installed
+                ? '已安装'
+                : ocr.state === 'installing'
+                  ? '安装中'
+                  : ocr.state === 'downloading'
+                    ? `下载中 ${ocr.percent ?? 0}%`
+                    : '未安装'
+            }}
+          </span>
+        </div>
+
+        <div v-if="ocrErr || (ocr.state === 'error' && ocr.error)" class="mt-2 text-xs text-danger">
+          {{ ocrErr || ocr.error }}
+        </div>
+
+        <div v-if="ocrActive" class="mt-3">
+          <div class="h-1.5 w-full overflow-hidden rounded bg-brd">
+            <div
+              class="progress-bar h-full bg-primary"
+              :style="{ transform: `scaleX(${(ocr.percent || 0) / 100})` }"
+            />
+          </div>
+          <div class="mt-2 flex items-center justify-between text-xs text-muted">
+            <span>
+              {{
+                ocr.state === 'installing'
+                  ? '正在校验 SHA-256 并解压安装…'
+                  : `正在下载 RapidOCR 组件 ${ocr.percent ?? 0}%`
+              }}
+            </span>
+            <button type="button" class="btn btn-ghost" @click="onCancelOcr">取消下载</button>
+          </div>
+        </div>
+
+        <div
+          v-else-if="ocr.installed"
+          class="mt-4 flex items-center justify-between gap-3 border-t border-brd pt-3 text-xs"
+        >
+          <span class="text-muted">
+            版本 {{ ocr.version || 'local' }}
+            <template v-if="ocrDiskText"> · 占用 {{ ocrDiskText }}</template>
+            <template v-if="ocr.source === 'env'">（环境变量覆盖）</template>
+            <template v-else-if="ocr.source === 'bundled'">（随包内置）</template>
+          </span>
+          <button
+            v-if="ocr.source === 'managed'"
+            type="button"
+            class="btn btn-ghost shrink-0 text-danger"
+            :disabled="ocrBusy"
+            @click="onUninstallOcr"
+          >
+            <Trash2 :size="13" class="mr-1" />
+            卸载组件
+          </button>
+        </div>
+
+        <div v-else class="mt-4 flex items-center justify-between gap-3 border-t border-brd pt-3">
+          <span class="text-xs text-muted">按需下载约 20 MB，支持走上方网络代理</span>
+          <span class="flex items-center gap-2">
+            <button type="button" class="btn btn-ghost" :disabled="ocrBusy" @click="onImportOcrZip">
+              <FolderArchive :size="13" class="mr-1" />
+              导入离线包
+            </button>
+            <button type="button" class="btn btn-primary" :disabled="ocrBusy" @click="onInstallOcr">
+              <Download :size="13" class="mr-1" />
+              下载组件
             </button>
           </span>
         </div>

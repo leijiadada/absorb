@@ -132,3 +132,49 @@ describe('记忆与代理', () => {
     w.unmount()
   })
 })
+
+describe('本地离线 OCR 组件卡片', () => {
+  it('未安装时展示下载组件与导入离线包入口，点击下载触发 InstallOCR', async () => {
+    const installMock = vi.fn(() =>
+      Promise.resolve({ state: 'downloading', installed: false, percent: 15 }),
+    )
+    const w = mountSettings({
+      GetOCRStatus: () => Promise.resolve({ state: 'not_installed', installed: false }),
+      InstallOCR: installMock,
+    })
+    await settle()
+    expect(w.text()).toContain('本地离线 OCR')
+    expect(w.text()).toContain('未安装')
+    await w.findAll('button').find((b) => b.text().includes('下载组件'))!.trigger('click')
+    await settle()
+    expect(installMock).toHaveBeenCalledTimes(1)
+    expect(w.text()).toContain('下载中 15%')
+    w.unmount()
+  })
+
+  it('已托管安装时展示版本、体积并可点击卸载', async () => {
+    const uninstallMock = vi.fn(() =>
+      Promise.resolve({ state: 'not_installed', installed: false }),
+    )
+    const w = mountSettings({
+      GetOCRStatus: () =>
+        Promise.resolve({
+          state: 'installed',
+          installed: true,
+          source: 'managed',
+          version: 'v0.2.0-ppocrv4-1',
+          diskBytes: 48 * 1024 * 1024,
+        }),
+      UninstallOCR: uninstallMock,
+    })
+    await settle()
+    expect(w.text()).toContain('已安装')
+    expect(w.text()).toContain('v0.2.0-ppocrv4-1')
+    expect(w.text()).toContain('48.0 MB')
+    await w.findAll('button').find((b) => b.text().includes('卸载组件'))!.trigger('click')
+    await settle()
+    expect(uninstallMock).toHaveBeenCalledTimes(1)
+    expect(w.text()).toContain('未安装')
+    w.unmount()
+  })
+})

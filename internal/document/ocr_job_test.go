@@ -67,7 +67,8 @@ func makeFakeLocalPDF(t *testing.T) (string, string) {
 	if err := os.WriteFile(p, []byte("%PDF-1.4\n%fake\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return p, "file://" + filepath.ToSlash(p)
+	// Windows 路径为 "C:/..."，file URL 须三斜杠 "file:///C:/..."；Linux 为 "/tmp/..."，去前导斜杠同样得 "file:///tmp/..."
+	return p, "file:///" + strings.TrimPrefix(filepath.ToSlash(p), "/")
 }
 
 func TestOCRRunnerIncrementalMergeAndSSE(t *testing.T) {

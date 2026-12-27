@@ -27,6 +27,7 @@ import (
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/obs"
+	"absorb-agent/internal/ocr"
 	"absorb-agent/internal/store"
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/upgrade"
@@ -49,6 +50,7 @@ type App struct {
 	ksvc      *knowledge.Service // 个人知识服务（与扩展侧共享同一实例）
 	wpsAddon  *wpsaddon.Server   // 桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
 	upg       *upgrade.Service   // 升级服务（配置关闭时为 nil；由 wiring 层装配）
+	ocrMgr    *ocr.Manager       // 本地离线 OCR 组件管理器（与 HTTP 桥共享同一实例）
 	startedAt time.Time
 	quitting  atomic.Bool // 托盘「退出」置位：OnBeforeClose 据此放行真实退出（否则转隐藏到托盘）
 }
@@ -700,4 +702,63 @@ func (a *App) OpenExternalURL(rawURL string) error {
 	}
 	runtime.BrowserOpenURL(a.ctx, u.String())
 	return nil
+}
+
+// ---------- 本地离线 OCR 组件管理（桌面端设置页绑定） ----------
+
+// GetOCRStatus 返回本地 RapidOCR 组件状态（未安装/下载中/已安装/错误）。
+func (a *App) GetOCRStatus() ocr.Status {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}
+	}
+	return a.ocrMgr.Status()
+}
+
+// InstallOCR 启动本地 RapidOCR 组件异步按需下载安装。
+func (a *App) InstallOCR() (ocr.Status, error) {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}, errors.New("OCR 组件管理器未就绪")
+	}
+	return a.ocrMgr.StartInstall()
+}
+
+// ImportOCRZip 打开原生文件选择器导入离线 RapidOCR .zip 包（兜底无网/防火墙环境）。
+func (a *App) ImportOCRZip() (ocr.Status, error) {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}, errors.New("OCR 组件管理器未就绪")
+	}
+	if a.ctx == nil {
+		return a.ocrMgr.Status(), errors.New("桌面窗口未就绪")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择本地 RapidOCR 离线压缩包（.zip）",
+		Filters: []runtime.FileFilter{{
+			DisplayName: "ZIP 压缩包 (*.zip)",
+			Pattern:     "*.zip",
+		}},
+	})
+	if err != nil {
+		return a.ocrMgr.Status(), err
+	}
+	if strings.TrimSpace(path) == "" {
+		// 用户取消选择文件
+		return a.ocrMgr.Status(), nil
+	}
+	return a.ocrMgr.InstallFromZip(a.opCtx(), path, "")
+}
+
+// CancelOCRInstall 取消正在进行的 OCR 组件下载/安装。
+func (a *App) CancelOCRInstall() ocr.Status {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}
+	}
+	return a.ocrMgr.CancelInstall()
+}
+
+// UninstallOCR 卸载托管安装的本地 OCR 组件释放磁盘空间。
+func (a *App) UninstallOCR() (ocr.Status, error) {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}, nil
+	}
+	return a.ocrMgr.Uninstall()
 }

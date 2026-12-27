@@ -173,3 +173,24 @@ export const setKnowledgeStatus = (id: string, status: 'active' | 'archived'): P
   app().SetKnowledgeStatus(id, status)
 export const deleteKnowledge = (id: string): Promise<void> => app().DeleteKnowledge(id)
 export const openExternalURL = (rawUrl: string): Promise<void> => app().OpenExternalURL(rawUrl)
+
+// ---------- 本地离线 OCR 组件管理 ----------
+
+export interface OCRStatus {
+  state: 'not_installed' | 'downloading' | 'installing' | 'installed' | 'error'
+  installed: boolean
+  source?: 'env' | 'bundled' | 'managed'
+  version?: string
+  binPath?: string
+  diskBytes?: number
+  doneBytes?: number
+  totalBytes?: number
+  percent?: number
+  error?: string
+}
+
+export const getOCRStatus = (): Promise<OCRStatus> => app().GetOCRStatus()
+export const installOCR = (): Promise<OCRStatus> => app().InstallOCR()
+export const importOCRZip = (): Promise<OCRStatus> => app().ImportOCRZip()
+export const cancelOCRInstall = (): Promise<OCRStatus> => app().CancelOCRInstall()
+export const uninstallOCR = (): Promise<OCRStatus> => app().UninstallOCR()
