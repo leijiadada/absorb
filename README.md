@@ -151,7 +151,7 @@ make test       # Go unit tests + frontend / extension tests
 make installer  # Generate the installer
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) (中文：[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)) for the extraction pipeline, repo layout, evaluation corpora, and CI setup.
+See [CONTRIBUTING.md](CONTRIBUTING.md) (中文：[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)) for the layered component dependency diagram, development setup, and code conventions.
 
 ## License
 

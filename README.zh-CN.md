@@ -151,7 +151,7 @@ make test       # Go 单元测试 + 前端 / 扩展测试
 make installer  # 生成安装程序
 ```
 
-内容提取链路、目录结构、评测语料与 CI 说明见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)（English: [CONTRIBUTING.md](CONTRIBUTING.md)）。
+组件分层依赖图、开发环境与代码规范见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)（English: [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ## License
 
