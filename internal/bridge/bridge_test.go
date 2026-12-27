@@ -161,3 +161,21 @@ func TestHandlerAndCancelPreflight(t *testing.T) {
 		t.Errorf("CORS Allow-Origin = %q, want loopback", got)
 	}
 }
+
+func TestStartErrIdempotentAndPIDCap(t *testing.T) {
+	b := newTestBridge(t, Deps{})
+	b.Fail(http.ErrAbortHandler)
+	if err := b.StartErr(); err != http.ErrAbortHandler {
+		t.Fatalf("first StartErr() = %v, want ErrAbortHandler", err)
+	}
+	if err := b.StartErr(); err != http.ErrAbortHandler {
+		t.Fatalf("second StartErr() = %v, want ErrAbortHandler (idempotent)", err)
+	}
+
+	for pid := int64(1); pid <= maxActivePIDs+20; pid++ {
+		b.NativeConnect(pid)
+	}
+	if _, conns, _ := b.ExtLink(); conns != maxActivePIDs {
+		t.Fatalf("nativeConns = %d, want capped at %d", conns, maxActivePIDs)
+	}
+}

@@ -47,7 +47,10 @@ func (ss *sqliteStore) ListAutoAbsorbCandidates(
 		        WHERE se.app_name = su.app_name
 		          AND se.user_id = su.user_id
 		          AND se.session_id = su.session_id) AS max_seq,
-		       COALESCE(c.fail_count, 0)
+		       CASE
+		         WHEN COALESCE(c.fail_count, 0) >= ? AND su.last_seen > COALESCE(c.updated_at, 0) THEN 0
+		         ELSE COALESCE(c.fail_count, 0)
+		       END
 		FROM scope_urls su
 		LEFT JOIN auto_absorb_cursors c
 		  ON c.app_name = su.app_name
@@ -65,7 +68,7 @@ func (ss *sqliteStore) ListAutoAbsorbCandidates(
 		  AND su.scope_id != ?
 		  AND su.last_seen >= ?
 		  AND su.last_seen <= ?
-		  AND COALESCE(c.fail_count, 0) < ?
+		  AND (COALESCE(c.fail_count, 0) < ? OR su.last_seen > COALESCE(c.updated_at, 0))
 		  AND EXISTS (
 		    SELECT 1 FROM session_events se
 		    WHERE se.app_name = su.app_name
@@ -75,7 +78,7 @@ func (ss *sqliteStore) ListAutoAbsorbCandidates(
 		  )
 		ORDER BY su.last_seen ASC
 		LIMIT ?`,
-		app, user, excludeScopeID, activeAfter.Unix(), idleBefore.Unix(), maxFails, limit)
+		maxFails, app, user, excludeScopeID, activeAfter.Unix(), idleBefore.Unix(), maxFails, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list auto absorb candidates: %w", err)
 	}

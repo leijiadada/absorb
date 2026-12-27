@@ -132,11 +132,19 @@ export function sanitizeDiagramSvg(svgText) {
     USE_PROFILES: { svg: true, svgFilters: true },
     ADD_TAGS: ['use'],
     FORBID_TAGS: ['foreignObject', 'script', 'style', 'image', 'iframe', 'embed', 'object', 'audio', 'video'],
+    // 禁止内联 style 属性（图形色板统一走 class 契约），消除 CSS url()/@import 注入面
+    FORBID_ATTR: ['style'],
   });
   return clean
-    .replace(/ (?:xlink:)?href="([^"]*)"/gi, (m, v) => (v.startsWith('#') ? m : ''))
-    .replace(/ (style|fill|stroke|clip-path|mask|filter|marker-end|marker-mid|marker-start)="([^"]*)"/gi, (m, name, val) => {
-      const fixed = val.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (u, q, target) => (target.trim().startsWith('#') ? u : 'none'));
+    // 后置兜底：即使在测试桩环境下也确保移除 style 与外链 href/url()
+    .replace(/\s+style=(?:"[^"]*"|'[^']*')/gi, '')
+    .replace(/\s+(?:xlink:)?href=(?:"([^"]*)"|'([^']*)')/gi, (m, v1, v2) => {
+      const v = (v1 != null ? v1 : v2 || '').trim();
+      return /^#[A-Za-z0-9_-]+$/.test(v) ? m : '';
+    })
+    .replace(/\s+(fill|stroke|clip-path|mask|filter|marker-end|marker-mid|marker-start)=(?:"([^"]*)"|'([^']*)')/gi, (m, name, v1, v2) => {
+      const val = v1 != null ? v1 : (v2 || '');
+      const fixed = val.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (u, q, target) => (/^#[A-Za-z0-9_-]+$/.test(target.trim()) ? u : 'none'));
       return fixed === val ? m : ` ${name}="${fixed}"`;
     });
 }

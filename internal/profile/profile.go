@@ -80,17 +80,40 @@ func shouldDistillProfile(count, lastCount int, hasProfile bool, minNew int) boo
 	return count-lastCount >= minNew
 }
 
-// writeProfileAtomic 原子写画像：tmp → remove 旧文件 → rename（Windows rename 不能覆盖）。
+// writeProfileAtomic 原子写画像：优先直接 Rename（POSIX 原子覆盖 / 目标不存在）；
+// Windows 目标已存在时改用 .bak 备份切换并在失败时回滚，避免先删后移导致旧画像丢失。
 func writeProfileAtomic(path, content string) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("创建画像目录: %w", err)
+		}
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("写临时文件: %w", err)
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("移除旧画像: %w", err)
+	if err := os.Rename(tmp, path); err == nil {
+		return nil
+	}
+	// 目标已存在且平台不允许直接 Rename 覆盖（如 Windows）：先备份旧文件再替换，失败回滚。
+	bak := path + ".bak"
+	_ = os.Remove(bak)
+	backedUp := false
+	if err := os.Rename(path, bak); err == nil {
+		backedUp = true
+	} else if !os.IsNotExist(err) {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("备份旧画像: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		if backedUp {
+			_ = os.Rename(bak, path)
+		}
+		_ = os.Remove(tmp)
 		return fmt.Errorf("替换画像: %w", err)
+	}
+	if backedUp {
+		_ = os.Remove(bak)
 	}
 	return nil
 }
@@ -228,6 +251,9 @@ func generateText(ctx context.Context, m model.Model, system, user string) (stri
 		if resp == nil {
 			continue
 		}
+		if resp.Error != nil {
+			return "", fmt.Errorf("profile model error: %s", resp.Error.Message)
+		}
 		for _, ch := range resp.Choices {
 			sb.WriteString(ch.Message.Content)
 		}
@@ -236,28 +262,42 @@ func generateText(ctx context.Context, m model.Model, system, user string) (stri
 }
 
 // StartProfileDistiller 启动画像蒸馏后台 goroutine：启动即补跑一次水位检查
-// （上次退出时水位已达标无需等首个 tick），此后每 interval 检查一次；进程退出即停。
+// （上次退出时水位已达标无需等首个 tick），此后每 interval 检查一次。
+// 返回 stop 函数用于优雅停机（取消在途蒸馏并退出 goroutine，可幂等多次调用）。
 // uk 为记忆归属维度（app + user），与记忆库读写保持同一 UserKey。
 // enabledFn 为记忆运行时开关（nil=始终启用）：关闭态跳过蒸馏，下轮再查（热切换）。
-func StartProfileDistiller(memSvc memory.Service, cfg conf.Config, m model.Model, uk memory.UserKey, enabledFn func() bool) {
+func StartProfileDistiller(memSvc memory.Service, cfg conf.Config, m model.Model, uk memory.UserKey, enabledFn func() bool) func() {
 	pc := cfg.Memory.Profile
 	interval := time.Duration(pc.IntervalMinutes) * time.Minute
+	if interval <= 0 {
+		interval = time.Hour
+	}
+	parentCtx, stop := context.WithCancel(context.Background())
 	go func() {
 		runOnce := func() {
+			if parentCtx.Err() != nil {
+				return
+			}
 			if enabledFn != nil && !enabledFn() {
 				return // 记忆总开关关闭：跳过本轮，进程常驻
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 			defer cancel()
-			if err := distillProfile(ctx, memSvc, uk, pc, m); err != nil {
+			if err := distillProfile(ctx, memSvc, uk, pc, m); err != nil && parentCtx.Err() == nil {
 				log.Warnf("[Absorb] profile distillation failed: %v", err)
 			}
 		}
 		runOnce() // 启动补跑
 		t := time.NewTicker(interval)
 		defer t.Stop()
-		for range t.C {
-			runOnce()
+		for {
+			select {
+			case <-parentCtx.Done():
+				return
+			case <-t.C:
+				runOnce()
+			}
 		}
 	}()
+	return stop
 }

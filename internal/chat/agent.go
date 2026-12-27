@@ -19,7 +19,9 @@
 package chat
 
 import (
+	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"trpc.group/trpc-go/trpc-agent-go/agent/llmagent"
@@ -125,10 +127,11 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *Prompt
 	opts = append(opts, skillsOpts...)
 	agt := llmagent.New(agentName, opts...)
 
+	var stopProfile func()
 	if memSvc != nil && cfg.Memory.Profile.Enabled {
 		// L3 用户画像蒸馏：后台 ticker 按水位把 L1 原子记忆蒸馏为 profile.md；
-		// 记忆总开关关闭时跳过（热切换由门控控制，ticker 常驻）
-		profile.StartProfileDistiller(memSvc, cfg, bgModel, memory.UserKey{AppName: AppName, UserID: UserID}, gate.Enabled)
+		// 记忆总开关关闭时跳过（热切换由门控控制，ticker 随 Runner.Close 优雅退出）
+		stopProfile = profile.StartProfileDistiller(memSvc, cfg, bgModel, memory.UserKey{AppName: AppName, UserID: UserID}, gate.Enabled)
 		log.Infof("[Absorb] profile distiller started (interval %d min, watermark %d)",
 			cfg.Memory.Profile.IntervalMinutes, cfg.Memory.Profile.MinNewEntries)
 	}
@@ -143,5 +146,41 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *Prompt
 		// 注册后 runner 会在每次响应结束后自动触发记忆提取（EnqueueAutoMemoryJob）
 		runnerOpts = append(runnerOpts, runner.WithMemoryService(memSvc))
 	}
-	return runner.NewRunner(AppName, agt, runnerOpts...), nil
+	r := runner.NewRunner(AppName, agt, runnerOpts...)
+	return &closingRunner{
+		Runner:      r,
+		stopProfile: stopProfile,
+		memSvc:      memSvc,
+	}, nil
+}
+
+// closingRunner 包装底层 runner.Runner，在 Close 时依次停止画像蒸馏 goroutine、
+// 关闭底层 runner 并释放记忆库 SQLite 连接，防止退出或重载时资源与 goroutine 泄漏。
+type closingRunner struct {
+	runner.Runner
+	closeOnce   sync.Once
+	closeErr    error
+	stopProfile func()
+	memSvc      memory.Service
+}
+
+func (c *closingRunner) Close() error {
+	c.closeOnce.Do(func() {
+		if c.stopProfile != nil {
+			c.stopProfile()
+		}
+		var errs []error
+		if c.Runner != nil {
+			if err := c.Runner.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if c.memSvc != nil {
+			if err := c.memSvc.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		c.closeErr = errors.Join(errs...)
+	})
+	return c.closeErr
 }

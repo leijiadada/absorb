@@ -239,8 +239,15 @@ func renderPipeTable(table *html.Node, b *strings.Builder) bool {
 		return false
 	}
 
-	// 网格填充：colspan 横向占位，rowspan 纵向复制填充
+	// 网格填充：colspan 横向占位，rowspan 纵向复制填充。
+	// 对单格跨度、列宽与总单元格数设上限，防止恶意 HTML（如 colspan="999999"）触发 OOM。
+	const (
+		maxTableSpan  = 64
+		maxTableCols  = 128
+		maxTableCells = 10000
+	)
 	var grid [][]string
+	totalCells := 0
 	for ri, tr := range trs {
 		col := 0
 		for c := tr.FirstChild; c != nil; c = c.NextSibling {
@@ -260,6 +267,13 @@ func renderPipeTable(table *html.Node, b *strings.Builder) bool {
 			}
 			if rs < 1 {
 				rs = 1
+			}
+			if cs > maxTableSpan || rs > maxTableSpan || col+cs > maxTableCols {
+				return false
+			}
+			totalCells += cs * rs
+			if totalCells > maxTableCells {
+				return false
 			}
 			text := cellText(c)
 			for dr := 0; dr < rs; dr++ {
@@ -282,7 +296,7 @@ func renderPipeTable(table *html.Node, b *strings.Builder) bool {
 			width = len(row)
 		}
 	}
-	if width == 0 {
+	if width == 0 || len(grid)*width > maxTableCells {
 		return false
 	}
 

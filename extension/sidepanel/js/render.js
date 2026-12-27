@@ -79,6 +79,30 @@ export function renderMarkdown(content, sessionId, opts = {}) {
     const html = DOMPurify.sanitize(marked.parse(String(content || '')));
     const tmp = document.createElement('div');
     tmp.innerHTML = html;
+    // 链接协议白名单 + 新窗口隔离（防 reverse tabnabbing 及危险协议跳转）
+    tmp.querySelectorAll('a[href]').forEach((a) => {
+      const raw = (a.getAttribute('href') || '').trim();
+      if (raw.startsWith('#')) return;
+      try {
+        const parsed = new URL(raw, 'https://absorb.invalid');
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+          a.setAttribute('target', '_blank');
+          a.setAttribute('rel', 'noopener noreferrer');
+          return;
+        }
+      } catch { /* 非法 URL 下方剥除 */ }
+      a.removeAttribute('href');
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+    });
+    // 剥除 Markdown 中的外链 <img>（防止 LLM 输出或提示词注入携带外链跟踪像素/数据外泄请求）
+    tmp.querySelectorAll('img').forEach((img) => {
+      const src = (img.getAttribute('src') || '').trim();
+      if (/^(?:https?:|\/\/)/i.test(src)) {
+        const alt = (img.getAttribute('alt') || '').trim();
+        img.replaceWith(document.createTextNode(alt ? `[图片: ${alt}]` : ''));
+      }
+    });
     return tmp.innerHTML;
   } finally {
     _highlightCode = true;

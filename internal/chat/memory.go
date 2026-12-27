@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -119,6 +121,11 @@ const personaExtractorPrompt = `你是阅读助手的「用户画像特征提取
 // 仅作为 profile.md 蒸馏的底层原料池，不直接注入问答 Prompt。
 // 外层由门控控制运行时启停（支持热切换）。初始化失败返回 (nil, warn)。
 func newMemoryService(cfg conf.Config, m model.Model, gate *MemoryGate) (memory.Service, string) {
+	if dir := filepath.Dir(cfg.Memory.DBPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, "创建记忆库目录失败，记忆功能停用: " + err.Error()
+		}
+	}
 	db, err := sql.Open("sqlite",
 		cfg.Memory.DBPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {

@@ -395,18 +395,21 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 		return false, err
 	}
 
-	// 检查该 scope 是否有 seq > evaluated_seq 的新事件；若无（仅同会话其他页面有新消息），
-	// 直接推进 evaluated_seq 到 SessionMaxSeq，避免后续巡检重复空扫。
+	// 检查该 scope 是否有 seq > evaluated_seq 的新事件；同时记录本次实际读到的最大 seq
+	// （快照 SessionMaxSeq 可能落后于实时新增事件，后续推进 evaluated_seq 取二者最大值）。
 	hasNewScopeEvent := false
+	maxSeenSeq := cand.SessionMaxSeq
 	for _, r := range rows {
+		if r.Seq > maxSeenSeq {
+			maxSeenSeq = r.Seq
+		}
 		if r.Seq > cand.EvaluatedSeq {
 			hasNewScopeEvent = true
-			break
 		}
 	}
 	if !hasNewScopeEvent {
 		return false, a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
-			cand.SessionMaxSeq, cand.AbsorbedSeq, 0)
+			maxSeenSeq, cand.AbsorbedSeq, 0)
 	}
 
 	rounds := extractCleanRounds(rows)
@@ -414,7 +417,7 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 	if len(cluster) == 0 {
 		// 仅有报错帧或 ask_user 挂起帧，推进 evaluated_seq，不推进 absorbed_seq
 		return false, a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
-			cand.SessionMaxSeq, cand.AbsorbedSeq, 0)
+			maxSeenSeq, cand.AbsorbedSeq, 0)
 	}
 
 	activeItems, err := a.svc.List(ctx, a.app, a.user, storage.KnowledgeStatusActive)
@@ -486,13 +489,15 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 			CreatedAt:    a.now(),
 		})
 		// skip：推进 evaluated_seq，保留 absorbed_seq（用户后续追问可打包前轮一起再评）
+		nextEvaluated := max(maxSeenSeq, lastRound.FinalSeq)
 		return true, a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
-			cand.SessionMaxSeq, cand.AbsorbedSeq, 0)
+			nextEvaluated, cand.AbsorbedSeq, 0)
 	}
 
 	sources := buildAutoAbsorbSources(cand.SessionID, lastRound.InvocationID, pageTitle, cand.URL, quotes)
 
 	applied := 0
+	var actionErrs []error
 	metaAttributed := false
 	actions := gateRes.Actions
 	if len(actions) > autoAbsorbMaxActionsPerWindow {
@@ -520,6 +525,7 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 			})
 			if cerr != nil {
 				log.Warnf("[Absorb] auto_absorb create failed (title=%q): %v", title, cerr)
+				actionErrs = append(actionErrs, cerr)
 				continue
 			}
 			applied++
@@ -569,6 +575,7 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 			if merr := a.svc.Merge(ctx, a.app, a.user, targetID,
 				merged.Title, merged.AISummary, merged.UserUnderstanding, sources); merr != nil {
 				log.Warnf("[Absorb] auto_absorb merge failed (id=%s): %v", targetID, merr)
+				actionErrs = append(actionErrs, merr)
 				continue
 			}
 			applied++
@@ -598,12 +605,39 @@ func (a *AutoAbsorber) processCandidate(ctx context.Context, cand storage.AutoAb
 		}
 	}
 
+	// 若动作全部因存储/写入失败未能落库：不推进游标，累加 fail_count 并记错误日志，留待下次重试。
+	if applied == 0 && len(actionErrs) > 0 {
+		joined := errors.Join(actionErrs...)
+		a.logDecision(ctx, &storage.AutoAbsorbLog{
+			AppName:      a.app,
+			UserID:       a.user,
+			SessionID:    cand.SessionID,
+			ScopeID:      cand.ScopeID,
+			PageURL:      cand.URL,
+			PageTitle:    pageTitle,
+			SeqFrom:      firstRound.UserSeq,
+			SeqTo:        lastRound.FinalSeq,
+			RoundCount:   len(cluster),
+			Decision:     "error",
+			ErrorMsg:     clipRunes(joined.Error(), 300),
+			Model:        gateMeta.Model,
+			LatencyMs:    gateMeta.LatencyMs,
+			PromptTokens: gateMeta.PromptTokens,
+			CachedTokens: gateMeta.CachedTokens,
+			CreatedAt:    a.now(),
+		})
+		_ = a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
+			cand.EvaluatedSeq, cand.AbsorbedSeq, cand.FailCount+1)
+		return false, joined
+	}
+
 	nextAbsorbed := cand.AbsorbedSeq
 	if applied > 0 {
 		nextAbsorbed = lastRound.FinalSeq
 	}
+	nextEvaluated := max(maxSeenSeq, lastRound.FinalSeq, nextAbsorbed)
 	return true, a.st.UpsertAutoAbsorbCursor(ctx, a.app, a.user, cand.SessionID, cand.ScopeID,
-		cand.SessionMaxSeq, nextAbsorbed, 0)
+		nextEvaluated, nextAbsorbed, 0)
 }
 
 func buildAutoAbsorbSources(sessionID, eventID, pageTitle, pageURL string, quotes []string) []SourceInput {

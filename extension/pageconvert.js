@@ -162,7 +162,14 @@
 
     // 网格填充：colspan 横向占位，rowspan 纵向复制填充
     var grid = [];
-    trs.forEach(function (tr, ri) {
+    // 对单格跨度、列宽与总单元格数设上限，防止恶意 HTML（如 colspan="999999"）触发内存暴涨
+    var MAX_TABLE_SPAN = 64;
+    var MAX_TABLE_COLS = 128;
+    var MAX_TABLE_CELLS = 10000;
+    var totalCells = 0;
+    var overflow = false;
+    for (var ri = 0; ri < trs.length; ri++) {
+      var tr = trs[ri];
       var col = 0;
       for (var c = tr.firstChild; c; c = c.nextSibling) {
         if (c.nodeType !== 1) continue;
@@ -172,6 +179,12 @@
         var cs = attrNum(c, 'colspan', 1), rs = attrNum(c, 'rowspan', 1);
         if (cs < 1) cs = 1;
         if (rs < 1) rs = 1;
+        if (cs > MAX_TABLE_SPAN || rs > MAX_TABLE_SPAN || col + cs > MAX_TABLE_COLS) {
+          overflow = true;
+          break;
+        }
+        totalCells += cs * rs;
+        if (totalCells > MAX_TABLE_CELLS) { overflow = true; break; }
         var text = cellText(c);
         for (var dr = 0; dr < rs; dr++) {
           while (grid.length <= ri + dr) grid.push([]);
@@ -182,10 +195,11 @@
         }
         col += cs;
       }
-    });
+      if (overflow) return false;
+    }
     var width = 0;
     grid.forEach(function (row) { if (row.length > width) width = row.length; });
-    if (width === 0) return false;
+    if (width === 0 || grid.length * width > MAX_TABLE_CELLS) return false;
 
     // caption 置于表格前独立行
     for (var cc = tableNode.firstChild; cc; cc = cc.nextSibling) {

@@ -2,7 +2,9 @@ package upgrade
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -482,5 +484,38 @@ func TestIsHTTPSEdges(t *testing.T) {
 		if got := isHTTPS(c.in); got != c.want {
 			t.Errorf("isHTTPS(%q) = %v, want %v", c.in, got, c.want)
 		}
+	}
+}
+
+func TestWithHTTPClientPreservesHTTPSRedirectGuard(t *testing.T) {
+	// 模拟 HTTPS feed 302 降级到 HTTP：即便外部经 WithHTTPClient 注入自定义客户端，
+	// 仍必须拒绝非 HTTPS 重定向，且限制重定向深度。
+	httpVictim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"version":"9.9.9"}`))
+	}))
+	defer httpVictim.Close()
+
+	httpsRedirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, httpVictim.URL+"/evil.json", http.StatusFound)
+	}))
+	defer httpsRedirector.Close()
+
+	customClient := httpsRedirector.Client()
+	svc := New(fakeHost{version: "0.1.0"}, WithFeedURL(httpsRedirector.URL+"/latest.json"), WithHTTPClient(customClient))
+	_, err := svc.Check(context.Background())
+	if !errors.Is(err, ErrInsecureURL) {
+		t.Fatalf("WithHTTPClient should reject HTTPS->HTTP redirect with ErrInsecureURL, got: %v", err)
+	}
+	// 验证原客户端未被原地篡改
+	if customClient.CheckRedirect != nil {
+		t.Fatalf("WithHTTPClient should clone client rather than mutating caller's CheckRedirect")
+	}
+
+	// 验证重定向深度上限（>=10 拒绝）
+	via := make([]*http.Request, 10)
+	req, _ := http.NewRequest(http.MethodGet, "https://example.com/11", nil)
+	if err := httpsRedirects(req, via); err == nil {
+		t.Fatalf("httpsRedirects should reject >= 10 redirects")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,11 @@ import (
 const (
 	// HeaderToken 浏览器 / WPS / 扩展共用的桥鉴权头（亦可 Authorization: Bearer）。
 	HeaderToken = "X-Absorb-Bridge-Token"
-	// MaxBodyBytes POST JSON 上限（约 4MiB），防本机滥用撑爆内存。
+	// MaxBodyBytes 普通写请求 JSON 上限（4MiB），防本机滥用撑爆内存。
 	MaxBodyBytes int64 = 4 << 20
+	// MaxAskBodyBytes POST /api/ask 请求体上限（48MiB）：覆盖多模态 32MiB 解码图预算
+	// 经 base64 编码后的 ~43MiB 体积与页面文本字段。
+	MaxAskBodyBytes int64 = 48 << 20
 	// TokenFileName 与 bridge.port / cli.port 同目录旁路文件。
 	TokenFileName = "bridge.token"
 )
@@ -55,23 +59,30 @@ func ReadTokenFile(dir string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// OriginAllowed 允许扩展任意 chrome-extension://，以及本机 loopback http(s)。
-// 拒绝 http://evil.local 等外站（防恶意页读 SSE）。
+// OriginAllowed 允许扩展 chrome-extension://，以及严格匹配本机 loopback 的 http(s)。
+// 使用 url.Parse 精确校验 Hostname，拒绝 https://localhost.evil.com、
+// http://127.0.0.1.attacker.com、http://localhost@evil.com 等前缀绕过。
 func OriginAllowed(origin string) bool {
 	o := strings.TrimSpace(origin)
 	if o == "" {
 		return true // 非浏览器 / 同源工具（curl、nativehost）
 	}
-	if strings.HasPrefix(o, "chrome-extension://") {
-		return true
+	u, err := url.Parse(o)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
 	}
-	if strings.HasPrefix(o, "http://127.0.0.1") || strings.HasPrefix(o, "https://127.0.0.1") {
-		return true
+	if u.Path != "" && u.Path != "/" {
+		return false
 	}
-	if strings.HasPrefix(o, "http://localhost") || strings.HasPrefix(o, "https://localhost") {
-		return true
+	switch strings.ToLower(u.Scheme) {
+	case "chrome-extension":
+		return u.Hostname() != ""
+	case "http", "https":
+		h := strings.ToLower(u.Hostname())
+		return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	default:
+		return false
 	}
-	return false
 }
 
 func pathNeedsAuth(path string) bool {
@@ -116,7 +127,7 @@ func applyCORS(w http.ResponseWriter, origin string) bool {
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Vary", "Origin")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, "+HeaderToken)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 	return true
 }
 
@@ -149,8 +160,13 @@ func Protect(next http.Handler, token string, maxBody int64) http.Handler {
 			return
 		}
 
-		if r.Method == http.MethodPost && r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
+			limit := maxBody
+			// /api/ask 承载多模态图片 base64，在默认 4MiB 档位下放宽至 MaxAskBodyBytes
+			if r.Method == http.MethodPost && r.URL.Path == "/api/ask" && maxBody == MaxBodyBytes {
+				limit = MaxAskBodyBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})

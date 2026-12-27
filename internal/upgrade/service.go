@@ -139,14 +139,17 @@ func WithPreApply(h PreApplyHook) Option { return func(s *Service) { s.preApply 
 func WithDownloadDir(dir string) Option { return func(s *Service) { s.dl.Dir = dir } }
 
 // WithHTTPClient 注入 HTTP 客户端（feed 与下载共用；wiring 层用于接系统代理）。
+// 浅拷贝客户端并叠加 httpsRedirects 守卫，确保注入代理客户端不会关闭 HTTPS 重定向防护。
 func WithHTTPClient(c *http.Client) Option {
 	return func(s *Service) {
-		if f, ok := s.fetcher.(*HTTPFetcher); ok && c != nil {
-			f.Client = c
+		if c == nil {
+			return
 		}
-		if c != nil {
-			s.dl.Client = c
+		wrapped := wrapHTTPSClient(c)
+		if f, ok := s.fetcher.(*HTTPFetcher); ok {
+			f.Client = wrapped
 		}
+		s.dl.Client = wrapped
 	}
 }
 

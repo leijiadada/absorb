@@ -296,3 +296,73 @@ func TestSQLiteRWMutexConcurrentReadsAndWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestListAutoAbsorbCandidatesRetriesFailedScopeOnNewActivity(t *testing.T) {
+	st, _ := openStore(t, "auto_absorb_retry.db")
+	ctx := context.Background()
+	app, user := "app", "u1"
+	key := session.Key{AppName: app, UserID: user, SessionID: "s1"}
+
+	sess, err := st.CreateSession(ctx, key, nil)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	evt := event.New("inv1", "user", event.WithResponse(&model.Response{
+		Choices: []model.Choice{{Message: model.Message{Role: model.RoleUser, Content: "hello"}}},
+	}))
+	evt.FilterKey = "scope-a"
+	if err := st.AppendEvent(ctx, sess, evt); err != nil {
+		t.Fatalf("AppendEvent: %v", err)
+	}
+	if err := st.UpsertScopeURL(ctx, app, user, "s1", "scope-a", "https://example.com/a"); err != nil {
+		t.Fatalf("UpsertScopeURL: %v", err)
+	}
+
+	now := time.Now()
+	// 初始活动在 20 分钟前，已连续失败 3 次（达到 maxFails=3）
+	oldSeen := now.Add(-20 * time.Minute).Unix()
+	st.mu.Lock()
+	_, err = st.db.ExecContext(ctx,
+		`UPDATE scope_urls SET last_seen = ? WHERE app_name=? AND user_id=? AND session_id=? AND scope_id=?`,
+		oldSeen, app, user, "s1", "scope-a")
+	st.mu.Unlock()
+	if err != nil {
+		t.Fatalf("backdate last_seen: %v", err)
+	}
+	if err := st.UpsertAutoAbsorbCursor(ctx, app, user, "s1", "scope-a", 0, 0, 3); err != nil {
+		t.Fatalf("UpsertAutoAbsorbCursor: %v", err)
+	}
+
+	activeAfter := now.Add(-24 * time.Hour)
+	idleBefore := now.Add(time.Hour)
+
+	// 无新活动时，fail_count=3 应被排除
+	cands, err := st.ListAutoAbsorbCandidates(ctx, app, user, activeAfter, idleBefore, "general", 3, 10)
+	if err != nil {
+		t.Fatalf("ListAutoAbsorbCandidates (before): %v", err)
+	}
+	if len(cands) != 0 {
+		t.Fatalf("expected 0 candidates when fail_count >= maxFails without new activity, got %d", len(cands))
+	}
+
+	// 新活动发生（last_seen > cursor.updated_at）：应重新进入候选并重置 FailCount 为 0
+	newSeen := now.Add(5 * time.Second).Unix()
+	st.mu.Lock()
+	_, err = st.db.ExecContext(ctx,
+		`UPDATE scope_urls SET last_seen = ? WHERE app_name=? AND user_id=? AND session_id=? AND scope_id=?`,
+		newSeen, app, user, "s1", "scope-a")
+	st.mu.Unlock()
+	if err != nil {
+		t.Fatalf("advance last_seen: %v", err)
+	}
+	cands, err = st.ListAutoAbsorbCandidates(ctx, app, user, activeAfter, idleBefore, "general", 3, 10)
+	if err != nil {
+		t.Fatalf("ListAutoAbsorbCandidates (after): %v", err)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("expected 1 candidate after new activity, got %d", len(cands))
+	}
+	if cands[0].FailCount != 0 {
+		t.Fatalf("expected FailCount reset to 0 on new activity, got %d", cands[0].FailCount)
+	}
+}

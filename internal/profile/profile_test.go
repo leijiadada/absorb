@@ -206,3 +206,13 @@ func TestProfileDistillWithStubModel(t *testing.T) {
 		t.Fatalf("应截断到段落边界(完整行), tail=%q", content[max(0, len(content)-30):])
 	}
 }
+
+func TestStartProfileDistillerZeroIntervalAndStop(t *testing.T) {
+	cfg := conf.Config{}
+	cfg.Memory.Profile.IntervalMinutes = 0 // 必须兜底，不能 panic
+	cfg.Memory.Profile.FilePath = filepath.Join(t.TempDir(), "nested", "profile.md")
+	// enabledFn=false 避免后台访问 nil memSvc
+	stop := StartProfileDistiller(nil, cfg, nil, memory.UserKey{}, func() bool { return false })
+	stop()
+	stop() // 幂等
+}

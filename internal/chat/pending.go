@@ -42,6 +42,7 @@ func emitAskCard(w http.ResponseWriter, flusher http.Flusher, p *askuser.Pending
 }
 
 // findPendingByTicket 倒序查找 ticket_id 匹配的 pending 工具结果事件。
+// 遍历事件中全部 Choices（兼容单事件多工具并发结果），仅匹配 role=tool 的 pending 输出。
 // 若其后已存在该 ticket 的 answered/skipped 更新消息，answered 返回 true（防重放）。
 func findPendingByTicket(sess *session.Session, ticketID string) (*askuser.PendingOutput, bool) {
 	if sess == nil || ticketID == "" {
@@ -54,16 +55,23 @@ func findPendingByTicket(sess *session.Session, ticketID string) (*askuser.Pendi
 		if evt.Response == nil || len(evt.Response.Choices) == 0 {
 			continue
 		}
-		p := askuser.ParsePending(evt.Response.Choices[0].Message.Content)
-		if p == nil || p.TicketID != ticketID {
+		var matched *askuser.PendingOutput
+		for _, c := range evt.Response.Choices {
+			p := detectPendingAsk(c)
+			if p != nil && p.TicketID == ticketID {
+				matched = p
+				break
+			}
+		}
+		if matched == nil {
 			continue
 		}
 		for j := i + 1; j < len(sess.Events); j++ {
 			if isTicketUpdate(sess.Events[j], ticketID) {
-				return p, true
+				return matched, true
 			}
 		}
-		return p, false
+		return matched, false
 	}
 	return nil, false
 }
@@ -74,17 +82,22 @@ func isTicketUpdate(evt event.Event, ticketID string) bool {
 	if evt.Response == nil || len(evt.Response.Choices) == 0 {
 		return false
 	}
-	msg := evt.Response.Choices[0].Message
-	if msg.Role != model.RoleUser {
-		return false
+	for _, c := range evt.Response.Choices {
+		msg := c.Message
+		if msg.Role != model.RoleUser {
+			continue
+		}
+		var upd struct {
+			Status   string `json:"status"`
+			TicketID string `json:"ticket_id"`
+		}
+		if err := json.Unmarshal([]byte(msg.Content), &upd); err != nil {
+			continue
+		}
+		if upd.TicketID == ticketID &&
+			(upd.Status == askuser.StatusAnswered || upd.Status == askuser.StatusSkipped) {
+			return true
+		}
 	}
-	var upd struct {
-		Status   string `json:"status"`
-		TicketID string `json:"ticket_id"`
-	}
-	if err := json.Unmarshal([]byte(msg.Content), &upd); err != nil {
-		return false
-	}
-	return upd.TicketID == ticketID &&
-		(upd.Status == askuser.StatusAnswered || upd.Status == askuser.StatusSkipped)
+	return false
 }

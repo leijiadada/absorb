@@ -257,7 +257,7 @@ export async function submitQuestion() {
       : [];
     if (Array.isArray(autoAssets) && autoAssets.length) {
       sendImages = images.concat(autoAssets);
-      showToast(t('ui.pageImagesAttached', { n: autoAssets.length }));
+      showToast({ text: t('ui.pageImagesAttached', { n: autoAssets.length }) });
     }
   }
   await runConversationOn(s, displayQ, sendQ, refQuotes, page, sendImages, { compareItemId });
@@ -381,6 +381,9 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   setStreaming(true);
   updateAskBtn();
 
+  let cur = null;
+  let renderTimer = null;
+  try {
   // 当前流式气泡的可变状态（phase 事件切换时整体重建）
   // 过程块（1A+2A+3A）：流式期默认展开（内部限高 ~220px 自动滚底），实时展示多轮思考与
   // 工具步骤；首个正文 token 到达时自动折叠为单行摘要，之后用户随时可点开回看。
@@ -576,13 +579,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
 
     return b;
   };
-  let cur = createBubble();
+  cur = createBubble();
   scrollToBottom();
 
   // 节流渲染：token 只累积进 content，80ms 合帧刷一次 DOM。流式帧跳过 hljs 高亮
   // （opts.highlight=false，最重开销），流结束终帧 renderStream(true) 补上。
   // 三条结束路径（成功/停止/错误）都清掉挂起帧或各自渲染，旧内容帧不会回写覆盖
-  let renderTimer = null;
   const renderStream = (final = false) => {
     if (req.invalidated) return;
     // 粘底判定必须在 DOM 变更前采样：本帧渲染会让消息区长高，事后再测会把
@@ -878,6 +880,23 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   // 软提示：达到 50 轮后非阻塞提醒用户新建会话
   maybeWarnRounds(s);
   return { invalidated: false };
+  } finally {
+    clearTimeout(renderTimer);
+    renderTimer = null;
+    if (cur) {
+      if (!cur.settled) cur.settleProcess(true);
+      if (cur.node) {
+        cur.node.classList.remove('streaming');
+        const c = cur.node.querySelector('.stream-caret');
+        if (c) c.remove();
+      }
+    }
+    if (_activeRequest === req) {
+      _activeRequest = null;
+      setStreaming(false);
+      updateAskBtn();
+    }
+  }
 }
 
 // 用户主动停止:
@@ -938,7 +957,11 @@ function navChevron(dir) {
 // 非必答题留空时以"（未回答）"占位以满足服务端全覆盖校验；abortSignal 中断时返回 null。
 function waitAskAnswers(cur, askUser, abortSignal) {
   return new Promise((resolve) => {
-    const questions = Array.isArray(askUser.questions) ? askUser.questions : [];
+    const questions = Array.isArray(askUser && askUser.questions) ? askUser.questions : [];
+    if (questions.length === 0 || (abortSignal && abortSignal.aborted)) {
+      resolve(null);
+      return;
+    }
     // 每题答案容器：单选/文本存字符串，多选存选项集合；回退重渲染据此回填
     const values = new Map();    // questionId -> 文本或单选值
     const multiSets = new Map(); // questionId -> Set(已选选项)

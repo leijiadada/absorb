@@ -194,6 +194,11 @@ func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps Invoca
 	assocSeen := newAssocTracker()
 	return func(w http.ResponseWriter, req *http.Request) {
 		// CORS 响应头（OPTIONS 预检与方法校验由路由层承担，见 bridge.CorsPreflight 与 "POST /api/ask" 模式）
+		// 在 Decode 前即声明 SSE 响应头，避免请求体解析失败或超限时以 text/plain 返回导致扩展端解析异常。
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		flusher, _ := w.(http.Flusher)
 
 		var body InvocationInput
 		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -215,11 +220,6 @@ func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps Invoca
 		if body.Page != nil {
 			span.SetAttributes(attribute.String("scope_url", body.Page.URL))
 		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		flusher, _ := w.(http.Flusher)
 
 		// 多模态前置校验（仅携带图片时）：数量 / 格式 / 大小 / 模型视觉能力。
 		// 不在此预检 GLM——GLM 端点会返回 1210，由下方模型调用错误统一提示。
