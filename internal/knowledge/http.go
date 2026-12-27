@@ -21,7 +21,7 @@ type HTTP struct {
 // NewHTTP 构造端点集，并把 Service 变更事件接到内部广播器（进程内 fan-out，非阻塞）。
 func NewHTTP(svc *Service, app, user string) *HTTP {
 	h := &HTTP{svc: svc, app: app, user: user, hub: newHub()}
-	svc.SetOnChange(h.hub.publish)
+	svc.AddOnChange(h.hub.publish)
 	return h
 }
 

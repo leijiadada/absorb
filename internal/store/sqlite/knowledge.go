@@ -104,7 +104,8 @@ func (ss *sqliteStore) CreateKnowledge(ctx context.Context, app, user string, it
 	if err := tx.Commit(); err != nil {
 		return nil, false, err
 	}
-	// 回填本层填充的时间戳：调用方拿到的快照须与库内一致（否则前端看到零值时间）
+	// 回填本层填充的时间戳与来源计数：调用方拿到的快照须与库内一致（否则前端看到零值）
+	item.SourceCount = len(sources)
 	item.CreatedAt = time.Unix(now, 0)
 	item.UpdatedAt = item.CreatedAt
 	return item, true, nil
@@ -138,21 +139,32 @@ func (ss *sqliteStore) GetKnowledge(ctx context.Context, app, user, id string) (
 		}
 		sources = append(sources, src)
 	}
-	return item, sources, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	item.SourceCount = len(sources)
+	return item, sources, nil
 }
 
 // ListKnowledge 按 status 过滤列出条目（status 空串=全部），按更新时间新→旧。
-// 不带 sources（列表无此需求；详情走 GetKnowledge，避免 N+1）。
+// 通过聚合子查询一次带出 source_count（零 N+1 查询）；完整来源正文由 GetKnowledge 按需读取。
 func (ss *sqliteStore) ListKnowledge(ctx context.Context, app, user, status string) ([]*storage.KnowledgeItem, error) {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
-	query := `SELECT ` + knowledgeItemCols + ` FROM knowledge_items WHERE app_name=? AND user_id=?`
-	args := []any{app, user}
+	query := `SELECT ki.id, ki.app_name, ki.user_id, ki.title, ki.ai_summary, ki.user_understanding, ki.status,
+		ki.origin_session_id, ki.origin_event_id, ki.dedup_key, ki.recall_count, ki.compare_count,
+		ki.last_recalled_at, ki.created_at, ki.updated_at, COALESCE(sc.cnt, 0)
+		FROM knowledge_items ki
+		LEFT JOIN (
+			SELECT item_id, COUNT(*) AS cnt FROM knowledge_sources WHERE app_name=? AND user_id=? GROUP BY item_id
+		) sc ON sc.item_id = ki.id
+		WHERE ki.app_name=? AND ki.user_id=?`
+	args := []any{app, user, app, user}
 	if status != "" {
-		query += ` AND status=?`
+		query += ` AND ki.status=?`
 		args = append(args, status)
 	}
-	query += ` ORDER BY updated_at DESC, rowid DESC`
+	query += ` ORDER BY ki.updated_at DESC, ki.rowid DESC`
 	rows, err := ss.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -160,11 +172,19 @@ func (ss *sqliteStore) ListKnowledge(ctx context.Context, app, user, status stri
 	defer rows.Close()
 	var out []*storage.KnowledgeItem
 	for rows.Next() {
-		it, err := scanKnowledgeItem(rows)
-		if err != nil {
+		var it storage.KnowledgeItem
+		var lastRecalled, created, updated int64
+		if err := rows.Scan(&it.ID, &it.AppName, &it.UserID, &it.Title, &it.AISummary, &it.UserUnderstanding,
+			&it.Status, &it.OriginSessionID, &it.OriginEventID, &it.DedupKey,
+			&it.RecallCount, &it.CompareCount, &lastRecalled, &created, &updated, &it.SourceCount); err != nil {
 			return nil, err
 		}
-		out = append(out, it)
+		if lastRecalled > 0 {
+			it.LastRecalledAt = time.Unix(lastRecalled, 0)
+		}
+		it.CreatedAt = time.Unix(created, 0)
+		it.UpdatedAt = time.Unix(updated, 0)
+		out = append(out, &it)
 	}
 	return out, rows.Err()
 }

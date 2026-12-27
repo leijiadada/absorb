@@ -36,7 +36,7 @@ func newTestBridgeRuntime(t *testing.T) *coreRuntime {
 	prompt := chat.NewPromptBuilder("glm")
 	dm := chat.NewDynamicModel(sessionSvc, nil)
 
-	br, token, reg, absorber, err := buildBridge(cfgH, nil, prompt, sessionSvc, dm, nil)
+	br, token, reg, ksvc, absorber, err := buildBridge(cfgH, nil, prompt, sessionSvc, dm, nil)
 	if err != nil {
 		t.Fatalf("buildBridge failed: %v", err)
 	}
@@ -48,6 +48,7 @@ func newTestBridgeRuntime(t *testing.T) *coreRuntime {
 		dm:         dm,
 		reg:        reg,
 		bridge:     br,
+		ksvc:       ksvc,
 		autoAbsorb: absorber,
 		token:      token,
 	}

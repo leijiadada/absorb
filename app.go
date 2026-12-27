@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/desktop"
 	"absorb-agent/internal/extension"
+	"absorb-agent/internal/knowledge"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/obs"
@@ -43,25 +45,34 @@ type App struct {
 	sess      *store.SessionService
 	reg       *chat.RunRegistry
 	bridge    *bridge.Bridge
-	wpsAddon  *wpsaddon.Server // 桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
-	upg       *upgrade.Service // 升级服务（配置关闭时为 nil；由 wiring 层装配）
+	ksvc      *knowledge.Service // 个人知识服务（与扩展侧共享同一实例）
+	wpsAddon  *wpsaddon.Server   // 桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
+	upg       *upgrade.Service   // 升级服务（配置关闭时为 nil；由 wiring 层装配）
 	startedAt time.Time
 	quitting  atomic.Bool // 托盘「退出」置位：OnBeforeClose 据此放行真实退出（否则转隐藏到托盘）
 }
 
 // NewApp 组装桌面端绑定层。upg 为升级服务（nil = 升级功能关闭）。
 func NewApp(cfgH *conf.Handle, cfgPath, dataRoot string, r runner.Runner,
-	sess *store.SessionService, reg *chat.RunRegistry, br *bridge.Bridge, memGate *chat.MemoryGate,
-	upg *upgrade.Service) *App {
+	sess *store.SessionService, reg *chat.RunRegistry, br *bridge.Bridge, ksvc *knowledge.Service,
+	memGate *chat.MemoryGate, upg *upgrade.Service) *App {
 	return &App{
 		cfgH: cfgH, cfgPath: cfgPath, dataRoot: dataRoot, memGate: memGate,
-		r: r, sess: sess, reg: reg, bridge: br, upg: upg,
+		r: r, sess: sess, reg: reg, bridge: br, ksvc: ksvc, upg: upg,
 		startedAt: time.Now(),
 	}
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	if a.ksvc != nil {
+		// 后台沉淀或扩展侧变更时即时通知桌面端知识库视图刷新（非阻塞）
+		a.ksvc.AddOnChange(func(ev knowledge.KnowledgeEvent) {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "knowledge:changed", ev)
+			}
+		})
+	}
 	go desktop.RunTray(appIconPNG, desktop.ShowMainWindow, a.QuitApp)
 	a.startUpdateCheck(ctx)
 }
@@ -551,4 +562,100 @@ func (a *App) ExportExtension() extension.ExportResult {
 // OpenExtensionsPage 打开本机浏览器的扩展管理页。
 func (a *App) OpenExtensionsPage() extension.ExportResult {
 	return extension.OpenExtensionsPage()
+}
+
+// ---------- 个人知识库（桌面端速查与轻量纠偏） ----------
+
+// KnowledgeDetail 知识条目详情（含不可变来源证据列表）。
+type KnowledgeDetail struct {
+	Item    *storage.KnowledgeItem     `json:"item"`
+	Sources []*storage.KnowledgeSource `json:"sources"`
+}
+
+// KnowledgeUpdateInput 桌面端知识编辑载荷：仅允许修改标题与个人理解，
+// 不接收 aiSummary，接口层锁死「AI 提炼严格只读」。
+type KnowledgeUpdateInput struct {
+	ID                string `json:"id"`
+	Title             string `json:"title"`
+	UserUnderstanding string `json:"userUnderstanding"`
+}
+
+// ListKnowledge 按状态列出个人知识条目（""=全部，"active"=在册，"archived"=已归档）。
+func (a *App) ListKnowledge(status string) ([]*storage.KnowledgeItem, error) {
+	if a.ksvc == nil {
+		return []*storage.KnowledgeItem{}, nil
+	}
+	items, err := a.ksvc.List(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(status))
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []*storage.KnowledgeItem{}, nil
+	}
+	return items, nil
+}
+
+// GetKnowledge 读取单条知识详情及全部只读来源证据。
+func (a *App) GetKnowledge(id string) (*KnowledgeDetail, error) {
+	if a.ksvc == nil {
+		return nil, fmt.Errorf("知识库服务未就绪")
+	}
+	item, sources, err := a.ksvc.Get(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(id))
+	if err != nil {
+		return nil, err
+	}
+	if sources == nil {
+		sources = []*storage.KnowledgeSource{}
+	}
+	return &KnowledgeDetail{Item: item, Sources: sources}, nil
+}
+
+// UpdateKnowledge 更新标题与个人理解；服务端保留既有 aiSummary 不变。
+func (a *App) UpdateKnowledge(in KnowledgeUpdateInput) (*storage.KnowledgeItem, error) {
+	if a.ksvc == nil {
+		return nil, fmt.Errorf("知识库服务未就绪")
+	}
+	id := strings.TrimSpace(in.ID)
+	cur, _, err := a.ksvc.Get(a.opCtx(), chat.AppName, chat.UserID, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.ksvc.Update(a.opCtx(), chat.AppName, chat.UserID, id,
+		strings.TrimSpace(in.Title), cur.AISummary, strings.TrimSpace(in.UserUnderstanding)); err != nil {
+		return nil, err
+	}
+	updated, _, err := a.ksvc.Get(a.opCtx(), chat.AppName, chat.UserID, id)
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// SetKnowledgeStatus 归档或恢复知识条目（"active" | "archived"）。
+func (a *App) SetKnowledgeStatus(id, status string) error {
+	if a.ksvc == nil {
+		return fmt.Errorf("知识库服务未就绪")
+	}
+	return a.ksvc.SetStatus(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(id), strings.TrimSpace(status))
+}
+
+// DeleteKnowledge 永久删除知识条目及关联来源（幂等）。
+func (a *App) DeleteKnowledge(id string) error {
+	if a.ksvc == nil {
+		return fmt.Errorf("知识库服务未就绪")
+	}
+	return a.ksvc.Delete(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(id))
+}
+
+// OpenExternalURL 在系统默认浏览器打开外部网页链接（仅放行 http/https）。
+func (a *App) OpenExternalURL(rawURL string) error {
+	u, err := neturl.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("仅支持打开 http/https 链接")
+	}
+	if a.ctx == nil {
+		return nil
+	}
+	runtime.BrowserOpenURL(a.ctx, u.String())
+	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"trpc.group/trpc-go/trpc-agent-go/session"
@@ -27,9 +28,10 @@ type Store interface {
 type Service struct {
 	st Store
 	// ks 关键词生成源；nil 时 SearchRelevant 惰性使用规则源。
-	ks       KeywordSource
-	picker   IndexPicker          // OKF 精炼目录选择器（非 nil 时优先走目录检索，失败自动降级词法）
-	onChange func(KnowledgeEvent) // 变更事件出口（SetOnChange 注册；nil=关闭）
+	ks         KeywordSource
+	picker     IndexPicker // OKF 精炼目录选择器（非 nil 时优先走目录检索，失败自动降级词法）
+	onChangeMu sync.RWMutex
+	onChanges  []func(KnowledgeEvent) // 变更事件出口列表（支持 HTTP SSE + 桌面 Wails 并发订阅）
 }
 
 // SetIndexPicker 注入 OKF 目录选择器（nil 表示仅使用规则词法检索）。

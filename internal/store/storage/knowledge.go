@@ -38,6 +38,7 @@ type KnowledgeItem struct {
 	DedupKey          string    `json:"-"`               // 幂等锚点：sha256(origin_session_id ‖ origin_event_id)
 	RecallCount       int       `json:"recallCount,omitempty"`
 	CompareCount      int       `json:"compareCount,omitempty"`
+	SourceCount       int       `json:"sourceCount,omitempty"` // 关联来源条数（ListKnowledge 聚合带出 / GetKnowledge 同步填充）
 	LastRecalledAt    time.Time `json:"lastRecalledAt,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`

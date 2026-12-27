@@ -121,3 +121,55 @@ export const getUpdateStatus = (): Promise<UpdateView> => app().GetUpdateStatus(
 export const checkUpdate = (): Promise<UpdateView> => app().CheckUpdate()
 // 下载并安装当前已发现的更新（需先 checkUpdate 或启动检查已发现新版本）。
 export const applyUpdate = (): Promise<void> => app().ApplyUpdate()
+
+// ---------- 个人知识库 ----------
+
+export interface KnowledgeItem {
+  id: string
+  title: string
+  aiSummary: string
+  userUnderstanding: string
+  status: 'active' | 'archived'
+  originSessionId?: string
+  originEventId?: string
+  recallCount?: number
+  compareCount?: number
+  sourceCount?: number
+  lastRecalledAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface KnowledgeSource {
+  id: string
+  itemId: string
+  sourceType: 'quote' | 'conversation'
+  sourceTitle: string
+  sourceUrl: string
+  quoteText: string
+  sourceSessionId?: string
+  sourceEventId?: string
+  sourceDocumentId?: string
+  createdAt: string
+}
+
+export interface KnowledgeDetail {
+  item: KnowledgeItem
+  sources: KnowledgeSource[]
+}
+
+export interface KnowledgeUpdateInput {
+  id: string
+  title: string
+  userUnderstanding: string
+}
+
+export const listKnowledge = (status: '' | 'active' | 'archived' = ''): Promise<KnowledgeItem[]> =>
+  app().ListKnowledge(status)
+export const getKnowledge = (id: string): Promise<KnowledgeDetail> => app().GetKnowledge(id)
+export const updateKnowledge = (input: KnowledgeUpdateInput): Promise<KnowledgeItem> =>
+  app().UpdateKnowledge(input)
+export const setKnowledgeStatus = (id: string, status: 'active' | 'archived'): Promise<void> =>
+  app().SetKnowledgeStatus(id, status)
+export const deleteKnowledge = (id: string): Promise<void> => app().DeleteKnowledge(id)
+export const openExternalURL = (rawUrl: string): Promise<void> => app().OpenExternalURL(rawUrl)

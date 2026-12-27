@@ -272,3 +272,46 @@ func TestServiceCreateRejectsUnknownSession(t *testing.T) {
 		t.Fatalf("empty session: %v, want ErrOriginSession", err)
 	}
 }
+
+func TestService_SourceCountAndMultiOnChange(t *testing.T) {
+	st := newTestStore(t)
+	seedSession(t, st, "app", "user", "s1")
+	svc := NewService(st)
+	ctx := context.Background()
+
+	var sub1, sub2 []string
+	svc.AddOnChange(func(ev KnowledgeEvent) { sub1 = append(sub1, ev.Kind) })
+	svc.AddOnChange(func(ev KnowledgeEvent) { sub2 = append(sub2, ev.Kind) })
+
+	item, created, err := svc.Create(ctx, "app", "user", createInput())
+	if err != nil || !created {
+		t.Fatalf("create: %v, created=%v", err, created)
+	}
+	if item.SourceCount != 1 {
+		t.Fatalf("created SourceCount = %d, want 1", item.SourceCount)
+	}
+
+	// 合并追加第 2 条来源后，List 与 Get 均返回 SourceCount=2
+	if err := svc.Merge(ctx, "app", "user", item.ID, item.Title, item.AISummary+"；补充", "", []SourceInput{{
+		SourceType:      storage.KnowledgeSourceConversation,
+		SourceTitle:     "第二篇文章",
+		SourceURL:       "https://example.com/2",
+		SourceSessionID: "s1",
+		SourceEventID:   "inv-2",
+	}}); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	list, err := svc.List(ctx, "app", "user", storage.KnowledgeStatusActive)
+	if err != nil || len(list) != 1 || list[0].SourceCount != 2 {
+		t.Fatalf("List after merge: len=%d sourceCount=%d err=%v", len(list), list[0].SourceCount, err)
+	}
+	got, srcs, err := svc.Get(ctx, "app", "user", item.ID)
+	if err != nil || len(srcs) != 2 || got.SourceCount != 2 {
+		t.Fatalf("Get after merge: srcs=%d sourceCount=%d err=%v", len(srcs), got.SourceCount, err)
+	}
+
+	if len(sub1) != 2 || len(sub2) != 2 || sub1[0] != EventCreated || sub1[1] != EventUpdated || sub2[1] != EventUpdated {
+		t.Fatalf("multi onChange mismatch: sub1=%v sub2=%v", sub1, sub2)
+	}
+}

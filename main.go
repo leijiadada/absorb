@@ -135,6 +135,7 @@ type coreRuntime struct {
 	dm         *chat.DynamicModel
 	reg        *chat.RunRegistry
 	bridge     *bridge.Bridge
+	ksvc       *knowledge.Service
 	autoAbsorb *knowledge.AutoAbsorber
 	token      string
 }
@@ -181,7 +182,7 @@ func initRuntime(cfgPath string) *coreRuntime {
 
 	r, sessionSvc, prompt, memGate, dm := startCore(cfg, cfgPath, proxyFn)
 
-	br, token, reg, absorber, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memGate)
+	br, token, reg, ksvc, absorber, err := buildBridge(cfgH, r, prompt, sessionSvc, dm, memGate)
 	if err != nil {
 		_ = r.Close()
 		_ = sessionSvc.Close()
@@ -200,6 +201,7 @@ func initRuntime(cfgPath string) *coreRuntime {
 		dm:         dm,
 		reg:        reg,
 		bridge:     br,
+		ksvc:       ksvc,
 		autoAbsorb: absorber,
 		token:      token,
 	}
@@ -214,10 +216,10 @@ func buildBridge(
 	sessionSvc *store.SessionService,
 	dm *chat.DynamicModel,
 	memGate *chat.MemoryGate,
-) (*bridge.Bridge, string, *chat.RunRegistry, *knowledge.AutoAbsorber, error) {
+) (*bridge.Bridge, string, *chat.RunRegistry, *knowledge.Service, *knowledge.AutoAbsorber, error) {
 	token, err := bridge.GenerateToken()
 	if err != nil {
-		return nil, "", nil, nil, fmt.Errorf("generate bridge token: %w", err)
+		return nil, "", nil, nil, nil, fmt.Errorf("generate bridge token: %w", err)
 	}
 	reg := chat.NewRunRegistry()
 	// 知识持久化与 OKF 目录召回：复用后台模型视图（不继承主问答思考配置，失败自动降级规则词法）
@@ -266,7 +268,7 @@ func buildBridge(
 			}
 		},
 	})
-	return br, token, reg, absorber, nil
+	return br, token, reg, ksvc, absorber, nil
 }
 
 // resolveCLIPortDir 计算 CLI 模式的端口与 token 文件目录（优先数据库目录，兜底日志目录）。
@@ -381,7 +383,7 @@ func runDesktop() {
 		}
 	}
 
-	app := NewApp(rt.cfgH, cfgPath, dataRoot, rt.runner, rt.sessionSvc, rt.reg, rt.bridge, rt.memGate, nil)
+	app := NewApp(rt.cfgH, cfgPath, dataRoot, rt.runner, rt.sessionSvc, rt.reg, rt.bridge, rt.ksvc, rt.memGate, nil)
 
 	// 桌面内嵌 WPS 加载项静态资源；无 ribbon.xml 时跳过，可用 ABSORB_WPS_ADDON_DIR 指定根目录。
 	if addon, aerr := wpsaddon.Start(dataRoot); aerr != nil {
