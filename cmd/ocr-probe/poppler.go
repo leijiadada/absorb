@@ -169,27 +169,40 @@ type renderedPage struct {
 	Path string
 }
 
-// renderPageRange 调用 pdftoppm 将 [first, last] 页渲染为 PNG 到 tmpDir。
-// 每次调用使用独立前缀，避免不同批次文件名冲突。
-func renderPageRange(ctx context.Context, bin, pdfPath string, dpi, first, last int, tmpDir string) ([]renderedPage, error) {
+// renderPageRange 调用 pdftoppm 将 [first, last] 页渲染为图片到 tmpDir。
+// format 支持 "png"（默认）与 "jpeg-gray"（灰度 JPEG，渲染更快且临时文件更小）。
+func renderPageRange(ctx context.Context, bin, pdfPath string, dpi int, format string, first, last int, tmpDir string) ([]renderedPage, error) {
 	if bin == "" {
 		return nil, errors.New("未找到 pdftoppm（请确认 runtime/poppler 或 PATH 可用）")
 	}
 	prefix := filepath.Join(tmpDir, fmt.Sprintf("p_%d_%d", first, last))
-	cmd := exec.CommandContext(ctx, bin,
-		"-png",
+	var args []string
+	ext := ".png"
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "jpeg-gray", "jpg-gray":
+		args = []string{"-jpeg", "-gray"}
+		ext = ".jpg"
+	case "jpeg", "jpg":
+		args = []string{"-jpeg"}
+		ext = ".jpg"
+	default:
+		args = []string{"-png"}
+		ext = ".png"
+	}
+	args = append(args,
 		"-r", strconv.Itoa(dpi),
 		"-f", strconv.Itoa(first),
 		"-l", strconv.Itoa(last),
 		pdfPath,
 		prefix,
 	)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	hideConsole(cmd)
 	attachPopplerEnv(cmd, bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("pdftoppm 渲染第 %d-%d 页失败: %w (%s)", first, last, err, strings.TrimSpace(string(out)))
 	}
-	matches, err := filepath.Glob(prefix + "-*.png")
+	matches, err := filepath.Glob(prefix + "-*" + ext)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +213,7 @@ func renderPageRange(ctx context.Context, bin, pdfPath string, dpi, first, last 
 		if idx < 0 {
 			continue
 		}
-		numStr := strings.TrimSuffix(base[idx+1:], ".png")
+		numStr := strings.TrimSuffix(base[idx+1:], ext)
 		n, err := strconv.Atoi(numStr)
 		if err != nil {
 			continue
@@ -209,7 +222,7 @@ func renderPageRange(ctx context.Context, bin, pdfPath string, dpi, first, last 
 	}
 	sort.Slice(pages, func(i, j int) bool { return pages[i].Page < pages[j].Page })
 	if len(pages) == 0 {
-		return nil, fmt.Errorf("pdftoppm 未产出第 %d-%d 页 PNG", first, last)
+		return nil, fmt.Errorf("pdftoppm 未产出第 %d-%d 页 %s", first, last, ext)
 	}
 	return pages, nil
 }

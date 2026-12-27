@@ -41,6 +41,8 @@ type probeReport struct {
 	Encrypted        bool         `json:"encrypted"`
 	SelectedPages    []int        `json:"selectedPages"`
 	DPI              int          `json:"dpi"`
+	Format           string       `json:"format"`
+	DisableAngle     bool         `json:"disableAngle,omitempty"`
 	Threads          int          `json:"threads"`
 	ForceOCR         bool         `json:"forceOcr"`
 	WorkerInitMs     int64        `json:"workerInitMs"`
@@ -60,6 +62,8 @@ func main() {
 		pdfPath         = flag.String("pdf", "", "目标 PDF 文件路径（必填）")
 		pagesSpec       = flag.String("pages", "1-5", "页范围，如 1-5、1,3,17-19 或 all")
 		dpi             = flag.Int("dpi", 180, "pdftoppm 渲染 DPI（建议实测 150 / 180 / 200）")
+		format          = flag.String("format", "png", "渲染格式：png（默认）或 jpeg-gray（灰度 JPEG，渲染更快）")
+		noAngle         = flag.Bool("no-angle", false, "关闭 RapidOCR 方向分类（--doAngle=0 --mostAngle=0），正向书籍可提速")
 		ocrBinFlag      = flag.String("ocr-bin", "", "RapidOCR-json.exe 路径（默认查 ABSORB_RAPIDOCR_BIN / runtime/rapidocr）")
 		modelsDir       = flag.String("models", "", "模型目录路径（默认使用二进制旁 models 目录）")
 		threads         = flag.Int("threads", defaultOCRThreads(), "RapidOCR 推理线程数")
@@ -107,8 +111,8 @@ func main() {
 	if err != nil {
 		exitErr(err)
 	}
-	fmt.Printf("[probe] selected=%d pages %v dpi=%d threads=%d force=%t\n",
-		len(pages), pages, *dpi, *threads, *forceOCR)
+	fmt.Printf("[probe] selected=%d pages %v dpi=%d format=%s threads=%d noAngle=%t force=%t\n",
+		len(pages), pages, *dpi, *format, *threads, *noAngle, *forceOCR)
 
 	// 1. 混合页分流：非 force 模式下先按连续段抽文本层
 	textLayer := make(map[int]string, len(pages))
@@ -149,9 +153,10 @@ func main() {
 	if len(ocrTargets) > 0 {
 		ocrBin := findRapidOCRBin(*ocrBinFlag)
 		worker, err = StartRapidOCRWorker(ctx, WorkerConfig{
-			BinPath:    ocrBin,
-			ModelsDir:  *modelsDir,
-			NumThreads: *threads,
+			BinPath:      ocrBin,
+			ModelsDir:    *modelsDir,
+			NumThreads:   *threads,
+			DisableAngle: *noAngle,
 		})
 		if err != nil {
 			exitErr(err)
@@ -178,7 +183,7 @@ func main() {
 				exitErr(ctx.Err())
 			}
 			rStart := time.Now()
-			rendered, err := renderPageRange(ctx, pdftoppmBin, *pdfPath, *dpi, span[0], span[1], tmpDir)
+			rendered, err := renderPageRange(ctx, pdftoppmBin, *pdfPath, *dpi, *format, span[0], span[1], tmpDir)
 			rDur := time.Since(rStart)
 			if err != nil {
 				exitErr(err)
@@ -227,6 +232,8 @@ func main() {
 		Encrypted:     info.Encrypted,
 		SelectedPages: pages,
 		DPI:           *dpi,
+		Format:        *format,
+		DisableAngle:  *noAngle,
 		Threads:       *threads,
 		ForceOCR:      *forceOCR,
 		TotalRenderMs: totalRenderMs,

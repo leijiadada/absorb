@@ -367,7 +367,7 @@ func layoutSingleColumn(items []boxItem, medH float64) string {
 	var b strings.Builder
 	for i, ln := range lines {
 		sort.Slice(ln.items, func(a, c int) bool { return ln.items[a].x1 < ln.items[c].x1 })
-		lineText := joinLineItems(ln.items)
+		lineText := joinLineItems(ln.items, medH)
 		if lineText == "" {
 			continue
 		}
@@ -384,14 +384,17 @@ func layoutSingleColumn(items []boxItem, medH float64) string {
 	return strings.TrimSpace(b.String())
 }
 
-func joinLineItems(items []boxItem) string {
+func joinLineItems(items []boxItem, medH float64) string {
 	if len(items) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	for i, it := range items {
-		if i > 0 && needsSpaceBetween(items[i-1].text, it.text) {
-			b.WriteByte(' ')
+		if i > 0 {
+			hGap := it.x1 - items[i-1].x2
+			if hGap > medH*2.2 || needsSpaceBetween(items[i-1].text, it.text) {
+				b.WriteByte(' ')
+			}
 		}
 		b.WriteString(it.text)
 	}

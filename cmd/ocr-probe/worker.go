@@ -39,6 +39,7 @@ type WorkerConfig struct {
 	BinPath        string
 	ModelsDir      string
 	NumThreads     int
+	DisableAngle   bool // 关闭方向分类（--doAngle=0 --mostAngle=0），正向扫描书可提速
 	StartupTimeout time.Duration
 	PageTimeout    time.Duration
 	customArgs     []string // 仅单测注入子进程参数
@@ -111,6 +112,9 @@ func StartRapidOCRWorker(ctx context.Context, cfg WorkerConfig) (*RapidOCRWorker
 		args = []string{
 			"--ensureAscii=1",
 			"--numThread=" + strconv.Itoa(cfg.NumThreads),
+		}
+		if cfg.DisableAngle {
+			args = append(args, "--doAngle=0", "--mostAngle=0")
 		}
 		modelsDir := strings.TrimSpace(cfg.ModelsDir)
 		if modelsDir == "" {
