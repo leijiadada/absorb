@@ -52,7 +52,7 @@ func TestSplitBatches(t *testing.T) {
 }
 
 func TestParsePDFInfoOutput(t *testing.T) {
-	raw := "Title:          现代操作系统\r\nPages:          420\r\nEncrypted:      no\r\n"
+	raw := "Title:          现代操作系统\r\nPages:          420\r\nEncrypted:      no\r\nPage size:      743.8 x 1103.7 pts\r\n"
 	info, err := parsePDFInfoOutput(raw)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -60,11 +60,16 @@ func TestParsePDFInfoOutput(t *testing.T) {
 	if info.Pages != 420 || info.Encrypted || info.Title != "现代操作系统" {
 		t.Fatalf("got %+v", info)
 	}
-
-	encRaw := "Pages: 12\nEncrypted: yes (print:yes copy:no)\n"
-	encInfo, err := parsePDFInfoOutput(encRaw)
-	if err != nil || !encInfo.Encrypted || encInfo.Pages != 12 {
-		t.Fatalf("encrypted parse failed: %+v, err=%v", encInfo, err)
+	if info.WidthPt != 743.8 || info.HeightPt != 1103.7 {
+		t.Fatalf("page size parse failed: %+v", info)
+	}
+	// 15.33in 页面在 maxSide=2200 下应自动从 180 收敛到 143 DPI
+	if eff := effectiveDPI(180, info.WidthPt, info.HeightPt, 2200); eff != 143 {
+		t.Fatalf("effectiveDPI = %d, want 143", eff)
+	}
+	// 常规 A4（11.69in）在 maxSide=2200 下保持 180 DPI
+	if eff := effectiveDPI(180, 595.3, 841.9, 2200); eff != 180 {
+		t.Fatalf("effectiveDPI A4 = %d, want 180", eff)
 	}
 }
 
@@ -194,6 +199,81 @@ func TestAssemblePageLayoutTOCNotDoubleColumn(t *testing.T) {
 	idx45 := strings.Index(res.Text, "4.5 小结与练习")
 	if !(idx36 >= 0 && idx36 < idxCh4 && idxCh4 < idx41 && idx41 < idx45) {
 		t.Fatalf("TOC ordering broken:\n%s", res.Text)
+	}
+}
+
+func TestAssemblePageLayoutLeftSidebar(t *testing.T) {
+	// 模拟《图解TCP/IP》第 42 页：左侧 20% 图题与注释栏 + 右侧 70% 正文栏
+	mkBox := func(x1, y1, x2, y2 float64, txt string) OCRBlock {
+		return OCRBlock{
+			Box:   [][2]float64{{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}},
+			Text:  txt,
+			Score: 0.94,
+		}
+	}
+	blocks := []OCRBlock{
+		// 左侧注释/图题栏（x: 80..240）
+		mkBox(80, 120, 210, 142, "图 1.24"),
+		mkBox(80, 148, 220, 170, "会话层工作"),
+		mkBox(80, 420, 210, 442, "▼指通信连接。"),
+		mkBox(80, 740, 235, 762, "▼此处请注意，会话层负责决"),
+		mkBox(80, 768, 235, 790, "定建立连接和断开连接的时"),
+		// 右侧主正文栏（x: 310..920）
+		mkBox(310, 380, 910, 404, "下面，我们来分析在两端主机的会话层之间是如何高效地进行数据交互的。"),
+		mkBox(310, 420, 910, 444, "假定用户A新建了5封电子邮件准备发给用户B，这5封邮件的发送顺序可以多种。"),
+		mkBox(310, 460, 910, 484, "例如，可以每发一封邮件时建立一次连接，随后断开连接，也可以一经建立好。"),
+		mkBox(310, 500, 910, 524, "会话层也像应用层或表示层那样，在其收到的数据前端附加首部或标签信息。"),
+		mkBox(310, 560, 620, 588, "1.6.3 传输层以下的处理"),
+		mkBox(310, 620, 910, 644, "到此为止，我们通过例子说明了在应用层写入的数据经由表示层格式化编码。"),
+		mkBox(310, 660, 910, 684, "主机A确保与主机B之间的通信并准备发送数据，这一过程叫做建立连接。"),
+		mkBox(310, 740, 910, 764, "如上，进行建立连接或断开连接的处理，在两个主机之间创建逻辑上的通信。"),
+		mkBox(310, 768, 910, 792, "信连接即是传输层的主要作用，此外当通信结束后将连接断开并释放资源。"),
+	}
+	res := assemblePageLayout(blocks)
+	if res.LayoutMode != "left_sidebar" {
+		t.Fatalf("LayoutMode = %q, want left_sidebar;\n%s", res.LayoutMode, res.Text)
+	}
+	// 侧栏注释绝不能横向插进右侧正文行中
+	if strings.Contains(res.Text, "▼指通信连接。 假定用户A") || strings.Contains(res.Text, "负责决 如上") {
+		t.Fatalf("sidebar leaked into body lines:\n%s", res.Text)
+	}
+	// 正文应在前，侧栏注释完整保留在后
+	idxBody := strings.Index(res.Text, "信连接即是传输层的主要作用")
+	idxSide := strings.Index(res.Text, "▼此处请注意")
+	if !(idxBody >= 0 && idxSide > idxBody) {
+		t.Fatalf("expected main body before sidebar block:\n%s", res.Text)
+	}
+}
+
+func TestStripMarginCalloutNumbers(t *testing.T) {
+	// 模拟《数据库索引设计与优化》第 45 页：左侧页边 [22> 紧邻正文左边距外
+	mkBox := func(x1, y1, x2, y2 float64, txt string) OCRBlock {
+		return OCRBlock{
+			Box:   [][2]float64{{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}},
+			Text:  txt,
+			Score: 0.95,
+		}
+	}
+	blocks := []OCRBlock{
+		mkBox(220, 100, 900, 124, "表页的大小限定了表行的最大长度。通常，一个表行必须能够存入一"),
+		mkBox(110, 140, 180, 164, "22"),
+		mkBox(220, 140, 900, 164, "个表页中，一个索引行也必须能够存入一个叶子页中。如果一张表的平均"),
+		mkBox(220, 180, 900, 204, "行长大于表页大小的三分之一，那么空间利用率将很糟。例如，一个4KB"),
+		mkBox(220, 220, 900, 244, "大小的页只能存储一个长度为2100字节的行。无法利用的空间问题对于"),
+		mkBox(220, 260, 900, 284, "索引更为严重。由于新的索引行必须根据索引键的值放在相应的某个叶子"),
+		mkBox(220, 300, 900, 324, "页中，因此在加载和重组后，许多索引的叶子页都应该有能够容纳多个索"),
+		mkBox(940, 300, 980, 324, "21"),
+	}
+	res := assemblePageLayout(blocks)
+	if res.DroppedMarginNum != 2 {
+		t.Fatalf("DroppedMarginNum = %d, want 2; text=%q", res.DroppedMarginNum, res.Text)
+	}
+	if strings.Contains(res.Text, "22 个表页中") || strings.Contains(res.Text, "22个表页中") {
+		t.Fatalf("margin number 22 leaked into body:\n%s", res.Text)
+	}
+	// 正文内部的数字（4KB、2100）必须完整保留
+	if !strings.Contains(res.Text, "2100字节") {
+		t.Fatalf("body number accidentally removed:\n%s", res.Text)
 	}
 }
 

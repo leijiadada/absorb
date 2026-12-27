@@ -22,25 +22,31 @@ import (
 )
 
 type pageReport struct {
-	Page         int     `json:"page"`
-	Source       string  `json:"source"` // text_layer / rapidocr / error
-	Reason       string  `json:"reason,omitempty"`
-	RenderMs     int64   `json:"renderMs,omitempty"`
-	OCRMs        int64   `json:"ocrMs,omitempty"`
-	Chars        int     `json:"chars"`
-	Blocks       int     `json:"blocks,omitempty"`
-	DroppedNoise int     `json:"droppedNoise,omitempty"`
-	AvgScore     float64 `json:"avgScore,omitempty"`
-	DoubleColumn bool    `json:"doubleColumn,omitempty"`
-	Error        string  `json:"error,omitempty"`
+	Page             int     `json:"page"`
+	Source           string  `json:"source"` // text_layer / rapidocr / error
+	Reason           string  `json:"reason,omitempty"`
+	RenderMs         int64   `json:"renderMs,omitempty"`
+	OCRMs            int64   `json:"ocrMs,omitempty"`
+	Chars            int     `json:"chars"`
+	Blocks           int     `json:"blocks,omitempty"`
+	DroppedNoise     int     `json:"droppedNoise,omitempty"`
+	DroppedMarginNum int     `json:"droppedMarginNum,omitempty"`
+	AvgScore         float64 `json:"avgScore,omitempty"`
+	LayoutMode       string  `json:"layoutMode,omitempty"`
+	DoubleColumn     bool    `json:"doubleColumn,omitempty"`
+	Error            string  `json:"error,omitempty"`
 }
 
 type probeReport struct {
 	PDF              string       `json:"pdf"`
 	TotalPDFPages    int          `json:"totalPdfPages"`
+	PageWidthPt      float64      `json:"pageWidthPt,omitempty"`
+	PageHeightPt     float64      `json:"pageHeightPt,omitempty"`
 	Encrypted        bool         `json:"encrypted"`
 	SelectedPages    []int        `json:"selectedPages"`
-	DPI              int          `json:"dpi"`
+	RequestedDPI     int          `json:"requestedDpi"`
+	EffectiveDPI     int          `json:"dpi"`
+	MaxSidePx        int          `json:"maxSidePx"`
 	Format           string       `json:"format"`
 	DisableAngle     bool         `json:"disableAngle,omitempty"`
 	Threads          int          `json:"threads"`
@@ -61,9 +67,10 @@ func main() {
 	var (
 		pdfPath         = flag.String("pdf", "", "目标 PDF 文件路径（必填）")
 		pagesSpec       = flag.String("pages", "1-5", "页范围，如 1-5、1,3,17-19 或 all")
-		dpi             = flag.Int("dpi", 180, "pdftoppm 渲染 DPI（建议实测 150 / 180 / 200）")
-		format          = flag.String("format", "png", "渲染格式：png（默认）或 jpeg-gray（灰度 JPEG，渲染更快）")
-		noAngle         = flag.Bool("no-angle", false, "关闭 RapidOCR 方向分类（--doAngle=0 --mostAngle=0），正向书籍可提速")
+		dpi             = flag.Int("dpi", 180, "pdftoppm 目标渲染 DPI（受 -max-side 自动封顶保护）")
+		maxSidePx       = flag.Int("max-side", 2200, "渲染图片长边像素上限（0=不限制，防止虚大纸张/工程图渲染过慢）")
+		format          = flag.String("format", "jpeg", "渲染格式：jpeg（默认彩色JPEG）/ jpeg-gray / png")
+		noAngle         = flag.Bool("no-angle", true, "关闭 RapidOCR 方向分类（--doAngle=0 --mostAngle=0，避免示意图页整页误翻）")
 		ocrBinFlag      = flag.String("ocr-bin", "", "RapidOCR-json.exe 路径（默认查 ABSORB_RAPIDOCR_BIN / runtime/rapidocr）")
 		modelsDir       = flag.String("models", "", "模型目录路径（默认使用二进制旁 models 目录）")
 		threads         = flag.Int("threads", defaultOCRThreads(), "RapidOCR 推理线程数")
@@ -102,7 +109,9 @@ func main() {
 	if err != nil {
 		exitErr(err)
 	}
-	fmt.Printf("[probe] totalPages=%d encrypted=%t title=%q\n", info.Pages, info.Encrypted, info.Title)
+	effDPI := effectiveDPI(*dpi, info.WidthPt, info.HeightPt, *maxSidePx)
+	fmt.Printf("[probe] totalPages=%d size=%.1fx%.1fpt encrypted=%t title=%q\n",
+		info.Pages, info.WidthPt, info.HeightPt, info.Encrypted, info.Title)
 	if info.Encrypted {
 		exitErr(errors.New("PDF 已加密/受密码保护，终止识别（验证加密拦截生效）"))
 	}
@@ -111,8 +120,8 @@ func main() {
 	if err != nil {
 		exitErr(err)
 	}
-	fmt.Printf("[probe] selected=%d pages %v dpi=%d format=%s threads=%d noAngle=%t force=%t\n",
-		len(pages), pages, *dpi, *format, *threads, *noAngle, *forceOCR)
+	fmt.Printf("[probe] selected=%d pages %v reqDpi=%d effDpi=%d maxSide=%d format=%s threads=%d noAngle=%t force=%t\n",
+		len(pages), pages, *dpi, effDPI, *maxSidePx, *format, *threads, *noAngle, *forceOCR)
 
 	// 1. 混合页分流：非 force 模式下先按连续段抽文本层
 	textLayer := make(map[int]string, len(pages))
@@ -183,7 +192,7 @@ func main() {
 				exitErr(ctx.Err())
 			}
 			rStart := time.Now()
-			rendered, err := renderPageRange(ctx, pdftoppmBin, *pdfPath, *dpi, *format, span[0], span[1], tmpDir)
+			rendered, err := renderPageRange(ctx, pdftoppmBin, *pdfPath, effDPI, *format, span[0], span[1], tmpDir)
 			rDur := time.Since(rStart)
 			if err != nil {
 				exitErr(err)
@@ -215,10 +224,12 @@ func main() {
 					pr.Chars = len([]rune(layout.Text))
 					pr.Blocks = layout.KeptBlocks
 					pr.DroppedNoise = layout.DroppedNoise
+					pr.DroppedMarginNum = layout.DroppedMarginNum
 					pr.AvgScore = round3(layout.AvgScore)
+					pr.LayoutMode = layout.LayoutMode
 					pr.DoubleColumn = layout.DoubleColumn
-					fmt.Printf("[page %d] source=rapidocr render=%dms ocr=%dms chars=%d blocks=%d score=%.3f doubleCol=%t\n",
-						rp.Page, pr.RenderMs, pr.OCRMs, pr.Chars, pr.Blocks, pr.AvgScore, pr.DoubleColumn)
+					fmt.Printf("[page %d] source=rapidocr render=%dms ocr=%dms chars=%d blocks=%d score=%.3f layout=%s marginDrop=%d\n",
+						rp.Page, pr.RenderMs, pr.OCRMs, pr.Chars, pr.Blocks, pr.AvgScore, pr.LayoutMode, pr.DroppedMarginNum)
 				}
 				ocrStats[rp.Page] = pr
 			}
@@ -229,9 +240,13 @@ func main() {
 	report := probeReport{
 		PDF:           *pdfPath,
 		TotalPDFPages: info.Pages,
+		PageWidthPt:   info.WidthPt,
+		PageHeightPt:  info.HeightPt,
 		Encrypted:     info.Encrypted,
 		SelectedPages: pages,
-		DPI:           *dpi,
+		RequestedDPI:  *dpi,
+		EffectiveDPI:  effDPI,
+		MaxSidePx:     *maxSidePx,
 		Format:        *format,
 		DisableAngle:  *noAngle,
 		Threads:       *threads,

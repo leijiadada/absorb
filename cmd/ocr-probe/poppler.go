@@ -19,6 +19,8 @@ type PDFInfo struct {
 	Pages     int
 	Encrypted bool
 	Title     string
+	WidthPt   float64 // 页面宽度（PDF point，72pt = 1 inch）
+	HeightPt  float64 // 页面高度（PDF point）
 }
 
 // findPopplerTool 按「环境变量 → 捆绑 runtime/poppler → PATH」顺序查找 poppler 工具。
@@ -102,7 +104,13 @@ func parsePDFInfoOutput(raw string) (PDFInfo, error) {
 			info.Pages = n
 		case "Encrypted":
 			// poppler 输出 "no" 或 "yes (print:yes copy:no ...)"
-			info.Encrypted = strings.HasPrefix(strings.ToLower(val), "yes")
+			// 注意：仅权限限制（无打开密码）时 pdfinfo 仍可正常输出 Pages，
+			// 真正的打开密码加密在 pdfinfo 退出码非 0 且含 "incorrect password" 时捕获。
+			info.Encrypted = false
+		case "Page size":
+			// 形如 "743.8 x 1103.7 pts" 或 "595.28 x 841.89 pts (A4)"
+			w, h := parsePageSizePts(val)
+			info.WidthPt, info.HeightPt = w, h
 		case "Title":
 			info.Title = val
 		}
@@ -111,6 +119,43 @@ func parsePDFInfoOutput(raw string) (PDFInfo, error) {
 		return info, errors.New("pdfinfo 未返回有效 Pages")
 	}
 	return info, nil
+}
+
+// parsePageSizePts 解析 pdfinfo 的 "Page size: 595.3 x 878.8 pts ..."。
+func parsePageSizePts(val string) (float64, float64) {
+	fields := strings.Fields(val)
+	if len(fields) < 3 || strings.ToLower(fields[1]) != "x" {
+		return 0, 0
+	}
+	w, err1 := strconv.ParseFloat(fields[0], 64)
+	h, err2 := strconv.ParseFloat(fields[2], 64)
+	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return 0, 0
+	}
+	return w, h
+}
+
+// effectiveDPI 根据页面物理尺寸与长边像素上限（maxSidePx）动态收敛 DPI，
+// 防止虚大纸张尺寸（如 15.33in）或工程图纸按固定 DPI 渲染出巨图拖慢速度/爆内存。
+func effectiveDPI(requestedDPI int, widthPt, heightPt float64, maxSidePx int) int {
+	if maxSidePx <= 0 || (widthPt <= 0 && heightPt <= 0) {
+		return requestedDPI
+	}
+	longSideIn := widthPt / 72.0
+	if hIn := heightPt / 72.0; hIn > longSideIn {
+		longSideIn = hIn
+	}
+	if longSideIn <= 0 {
+		return requestedDPI
+	}
+	capped := int(float64(maxSidePx) / longSideIn)
+	if capped < 72 {
+		capped = 72
+	}
+	if capped < requestedDPI {
+		return capped
+	}
+	return requestedDPI
 }
 
 // extractTextRange 用 pdftotext 提取 [first, last]（1-based 闭区间）各页文本层。
