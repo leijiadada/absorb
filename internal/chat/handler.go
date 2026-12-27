@@ -271,25 +271,29 @@ func AskHandler(r runner.Runner, app, user string, reg *RunRegistry, deps Invoca
 			return
 		}
 
+		// 先抢占会话锁再执行 PrepareInvocation（其中会写 scope_urls/page_texts 并调 OKF 路由），
+		// 防止同会话并发第二请求在尚未被拒前就改写共享状态。
+		requestID := uuid.NewString()
+		if !reg.trySet(sessionID, requestID) {
+			span.SetStatus(codes.Error, "session busy")
+			writeSSE(w, map[string]any{"type": "error", "message": "上一轮回答仍在生成，请等待完成或先停止后再提问"})
+			return
+		}
+		defer reg.del(sessionID, requestID)
+
 		// 组装 runner 入参（传 span 贯通的 ctx，使框架 gen_ai.* 子 span 挂在根 span 下）。
 		body.SessionID = sessionID
+		body.RequestID = requestID
 		prep, perr := PrepareInvocation(ctx, app, user, body, deps)
 		if perr != nil {
 			span.SetStatus(codes.Error, perr.Error())
 			writeSSE(w, map[string]any{"type": "error", "message": perr.Error()})
 			return
 		}
-		requestID := prep.RequestID
 		span.SetAttributes(
-			attribute.String("request_id", requestID),
+			attribute.String("request_id", prep.RequestID),
 			attribute.String("session_id", prep.SessionID),
 		)
-		if !reg.trySet(prep.SessionID, requestID) {
-			span.SetStatus(codes.Error, "session busy")
-			writeSSE(w, map[string]any{"type": "error", "message": "上一轮回答仍在生成，请等待完成或先停止后再提问"})
-			return
-		}
-		defer reg.del(prep.SessionID, requestID)
 
 		eventChan, err := r.Run(prep.RunCtx, user, prep.SessionID, prep.Message, prep.RunOpts...)
 		if err != nil {

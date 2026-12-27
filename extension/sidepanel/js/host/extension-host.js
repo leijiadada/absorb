@@ -160,6 +160,14 @@ const ui = {
   },
   openExternal(url) {
     chrome.tabs.create({ url });
+  },
+  onPersistError(message) {
+    // 延迟动态加载避免循环依赖，在存储配额耗尽时给用户显式 toast 提示
+    import('../render.js').then(({ showToast }) => {
+      if (typeof showToast === 'function') {
+        showToast({ text: message, variant: 'warn' });
+      }
+    }).catch(() => {});
   }
 };
 

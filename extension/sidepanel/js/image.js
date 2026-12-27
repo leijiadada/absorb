@@ -473,8 +473,15 @@ export async function addPastedImages(items) {
   for (const item of items) {
     try {
       const raw = item.dataUrl || (item.url ? await fetchAsDataUrl(item.url) : await fileToDataUrl(item.file));
+      // 远程图片异步下载期间若用户已发送或删掉占位符，放弃入库避免变成不可见幽灵附件
+      if (item.inline && item.id && !els.questionInput.querySelector(`.composer-image-ref[data-image-id="${item.id}"]`)) {
+        continue;
+      }
       const { maxW, quality } = COMPRESS_PRESET.upload;
       const comp = await compressImage(raw, maxW, quality);
+      if (item.inline && item.id && !els.questionInput.querySelector(`.composer-image-ref[data-image-id="${item.id}"]`)) {
+        continue;
+      }
       await addComposerAsset({ ...comp, source: 'clipboard', id: item.id, alt: item.alt || '', sourceUrl: item.url || null, inline: item.inline || false });
     } catch (e) {
       console.error('[Absorb] 粘贴图片入库失败:', e);

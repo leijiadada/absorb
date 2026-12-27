@@ -132,6 +132,7 @@ func (p *streamPump) handleChoice(c model.Choice, isPartial bool) {
 			writeSSE(p.env.w, map[string]any{"type": "error", "code": string(norm.Code), "message": norm.Message})
 			p.flush()
 			p.res.HadError = true
+			return
 		}
 	}
 	if !isPartial {
@@ -341,7 +342,7 @@ func (p *streamPump) handleFinal(resp *model.Response) {
 				log.Debugf("[Absorb] [%s] LLM answer:\n%s\n---", p.cfg.PromptID, content)
 			}
 		}
-		if u := resp.Usage; u.TotalTokens > 0 {
+		if u := resp.Usage; u != nil && u.TotalTokens > 0 {
 			log.Debugf("[Absorb] [%s] token usage: prompt=%d completion=%d reasoning=%d total=%d",
 				p.cfg.Phase, u.PromptTokens, u.CompletionTokens,
 				u.CompletionTokensDetails.ReasoningTokens, u.TotalTokens)
@@ -373,6 +374,7 @@ func (p *streamPump) finish() {
 	if !p.cfg.EmitDone || p.res.HadError || p.res.SentDone {
 		return
 	}
+	p.flushRemainingTools()
 	if p.res.Pending != nil {
 		writeSSE(p.env.w, map[string]any{"done": true, "requestId": p.cfg.RequestID, "pending": true})
 		p.flush()

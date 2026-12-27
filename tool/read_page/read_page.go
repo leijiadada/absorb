@@ -44,12 +44,15 @@ type section struct {
 	lines []string
 }
 
-// splitSections 按 markdown 标题行切分章节；首个标题前的非空内容归入
-// "导语"节（无前导内容则不产出）。
+// splitSections 按 markdown 标题行切分章节（忽略围栏代码块内的 `# 注释`）；
+// 首个标题前的非空内容归入 "导语" 节（无前导内容则不产出）。
 func splitSections(text string) []section {
 	var out []section
 	cur := section{title: "导语"}
 	started := false
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
 	flush := func() {
 		if strings.TrimSpace(strings.Join(cur.lines, "\n")) != "" {
 			cur.index = len(out) + 1
@@ -57,16 +60,34 @@ func splitSections(text string) []section {
 		}
 	}
 	for _, line := range strings.Split(text, "\n") {
-		level := headingLevel(line)
-		if level > 0 {
-			flush()
-			started = true
-			cur = section{
-				level: level,
-				title: strings.TrimSpace(strings.TrimLeft(line, "#")),
-				lines: []string{line},
+		trimmed := strings.TrimLeft(line, " \t")
+		if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+			ch := trimmed[0]
+			n := 0
+			for n < len(trimmed) && trimmed[n] == ch {
+				n++
 			}
-			continue
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+			} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				inFence = false
+				fenceChar = 0
+				fenceLen = 0
+			}
+		}
+		if !inFence {
+			if level := headingLevel(line); level > 0 {
+				flush()
+				started = true
+				cur = section{
+					level: level,
+					title: strings.TrimSpace(strings.TrimLeft(line, "#")),
+					lines: []string{line},
+				}
+				continue
+			}
 		}
 		if !started && strings.TrimSpace(line) == "" {
 			continue // 导语前的空行不产出空节

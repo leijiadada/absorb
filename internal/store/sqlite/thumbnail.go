@@ -121,6 +121,11 @@ func decodeThumbDataURL(dataURL string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("图片解析失败（含标准库不支持的格式如 webp）: %w", err)
 	}
+	// 防像素炸弹（如极小压缩 PNG 声明超大宽高导致 image.Decode OOM）：4000 万像素上限
+	const thumbMaxPixels = 40_000_000
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > thumbMaxPixels {
+		return "", fmt.Errorf("图片尺寸异常或超过解码上限: %dx%d", cfg.Width, cfg.Height)
+	}
 	if cfg.Width <= thumbMaxSide && cfg.Height <= thumbMaxSide {
 		return dataURL, nil
 	}

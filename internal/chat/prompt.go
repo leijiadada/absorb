@@ -194,6 +194,16 @@ func referenceMaterialBlock(primary string, quotes []string) string {
 	return b.String()
 }
 
+// escapeClosingTag 防网页/引用文本伪造 Prompt 块闭合标签（如 `</page_content>`），
+// 破坏 `</tag` 序列为 `< /tag`，保留可读原文同时阻断提示词结构逃逸。
+func escapeClosingTag(s, tag string) string {
+	if s == "" || !strings.Contains(s, "</") {
+		return s
+	}
+	re := regexp.MustCompile(`(?i)</` + regexp.QuoteMeta(tag))
+	return re.ReplaceAllString(s, "< /"+tag)
+}
+
 // pageContentBlock 注入页面/文档正文头部。网页划词时跳过（划词已来自正文），
 // 文档划词（DocumentID 非空）仍注入，便于结合全文回答。
 func pageContentBlock(c AskContext) string {
@@ -214,13 +224,13 @@ func pageContentBlock(c AskContext) string {
 		}
 	}
 	var b strings.Builder
-	src := c.URL
+	src := escapeClosingTag(c.URL, "page_content")
 	if c.DocType == kind.DocTypePDF {
 		src += "（PDF 文档）"
 	}
 	b.WriteString("<page_content>\n")
 	b.WriteString("来源：" + src + "\n\n")
-	b.WriteString(string(md))
+	b.WriteString(escapeClosingTag(string(md), "page_content"))
 	b.WriteString(tail)
 	b.WriteString("\n</page_content>\n\n")
 	return b.String()
@@ -233,9 +243,9 @@ func pageURLBlock(c AskContext) string {
 	}
 	var b strings.Builder
 	b.WriteString("<page_url>\n")
-	b.WriteString(c.URL)
+	b.WriteString(escapeClosingTag(c.URL, "page_url"))
 	if strings.TrimSpace(c.PageTitle) != "" {
-		b.WriteString("\n（用户当前正在浏览此页面，标题：" + c.PageTitle + "）")
+		b.WriteString("\n（用户当前正在浏览此页面，标题：" + escapeClosingTag(c.PageTitle, "page_url") + "）")
 	}
 	b.WriteString("\n</page_url>\n\n")
 	b.WriteString("若回答该问题需要页面正文，请先调用 fetch_page 工具获取此 URL 的内容后再回答；若凭标题或问题即可回答，无需调用。\n\n")
@@ -244,7 +254,9 @@ func pageURLBlock(c AskContext) string {
 
 func contentStatusBlock(c AskContext) string {
 	status := strings.TrimSpace(c.ContentStatus)
-	if status == "" {
+	switch status {
+	case "full", "partial", "selected_only", "unavailable":
+	default:
 		return ""
 	}
 	var b strings.Builder
@@ -281,21 +293,21 @@ func buildUserMessageBase(c AskContext) string {
 		b.WriteString(pageImagesBlock(c))
 		if strings.TrimSpace(c.PageContext) != "" {
 			b.WriteString("<page_context>\n")
-			b.WriteString(c.PageContext)
+			b.WriteString(escapeClosingTag(c.PageContext, "page_context"))
 			b.WriteString("\n</page_context>\n\n")
 		}
 		if strings.TrimSpace(c.URL) != "" {
 			b.WriteString("<page_url>\n")
-			b.WriteString(c.URL)
+			b.WriteString(escapeClosingTag(c.URL, "page_url"))
 			b.WriteString("\n</page_url>\n\n")
 		}
 		b.WriteString(pageContentBlock(c))
 		b.WriteString("<reference_material>\n")
-		b.WriteString(referenceMaterialBlock(c.SelectedText, c.QuoteTexts))
+		b.WriteString(escapeClosingTag(referenceMaterialBlock(c.SelectedText, c.QuoteTexts), "reference_material"))
 		b.WriteString("\n</reference_material>\n\n")
 		if strings.TrimSpace(c.Paragraph) != "" {
 			b.WriteString("<paragraph_context>\n")
-			b.WriteString(c.Paragraph)
+			b.WriteString(escapeClosingTag(c.Paragraph, "paragraph_context"))
 			b.WriteString("\n</paragraph_context>\n\n")
 		}
 		b.WriteString("问题：")
@@ -308,7 +320,7 @@ func buildUserMessageBase(c AskContext) string {
 		b.WriteString(pageContentBlock(c))
 		b.WriteString(pageURLBlock(c))
 		b.WriteString("<reference_material>\n")
-		b.WriteString(c.ReferenceMaterial)
+		b.WriteString(escapeClosingTag(c.ReferenceMaterial, "reference_material"))
 		b.WriteString("\n</reference_material>\n\n")
 		b.WriteString("问题：")
 		b.WriteString(c.Question)

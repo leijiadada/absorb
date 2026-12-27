@@ -67,10 +67,45 @@ func ValidatePublicURL(raw string) error {
 	return nil
 }
 
-// isPublicIP 判定是否公网 IP（环回/私网/链路本地/组播/未指定均视为非公网）。
+// extraNonPublicCIDRs 标准库 IsPrivate/IsLoopback 未覆盖的保留网段（CGNAT、当前网络、文档、基准、保留/广播等）。
+var extraNonPublicCIDRs = func() []*net.IPNet {
+	raws := []string{
+		"0.0.0.0/8",       // RFC 1122 "this network"
+		"100.64.0.0/10",   // RFC 6598 CGNAT / Tailscale
+		"192.0.0.0/24",    // IETF protocol assignments
+		"192.0.2.0/24",    // TEST-NET-1
+		"198.18.0.0/15",   // benchmarking
+		"198.51.100.0/24", // TEST-NET-2
+		"203.0.113.0/24",  // TEST-NET-3
+		"240.0.0.0/4",     // reserved / broadcast
+		"100::/64",        // IPv6 discard-only
+		"2001:db8::/32",   // IPv6 documentation
+	}
+	out := make([]*net.IPNet, 0, len(raws))
+	for _, s := range raws {
+		_, n, err := net.ParseCIDR(s)
+		if err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}()
+
+// isPublicIP 判定是否公网 IP（环回/私网/链路本地/组播/未指定及保留网段均视为非公网）。
 func isPublicIP(ip net.IP) bool {
-	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified())
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, cidr := range extraNonPublicCIDRs {
+		if cidr.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 // ssrfPolicy FetchPolicy 默认实现：ValidatePublicURL 的端口适配。

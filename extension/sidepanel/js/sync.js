@@ -119,9 +119,9 @@ export async function loadRemoteSession(sessionId) {
       updatedAt: raw.updatedAt || parseTs(data.updatedAt),
       fromRemote: true
     };
-    injectRemoteSession(s);
+    const stored = injectRemoteSession(s);
     await saveState();
-    return s;
+    return stored;
   } catch (e) {
     console.warn('[Absorb] 远端会话详情拉取失败:', e);
     return null;

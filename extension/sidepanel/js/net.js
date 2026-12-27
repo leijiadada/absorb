@@ -285,12 +285,13 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   if (DEBUG) console.log('[Absorb] 提交 agent:', payload);
   // 先解析桥地址与 token：端口缺失按未安装/未启动区分，端口存在但探测失败按陈旧端口处理
   const { base, token } = await resolveAskCreds();
-  // 连接类错误(服务未启动/超时)自动重试 3 次;HTTP 状态码错误已到达服务端,不自动重试
+  // /api/ask 非幂等（后端 DetachedCancel），禁止超时自动重试以免制造并发重复 LLM 调用；
+  // 响应头等待放宽至 30s 覆盖慢检索/OKF 路由首包前耗时。
   const resp = await fetchWithRetry(base + '/api/ask', {
     method: 'POST',
     headers: authHeaders(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload)
-  }, { externalSignal });
+  }, { attempts: 1, connectTimeoutMs: 30000, externalSignal });
   if (!resp.ok) {
     console.error('[Absorb] HTTP 错误:', resp.status);
     throw new Error(resp.status >= 500
@@ -305,69 +306,85 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
   let associations = null; // done 前下发的关联卡片数据
   let askUser = null; // ask_user 挂起卡片数据
 
+  const processRawEvent = (rawEvent) => {
+    const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data:'));
+    if (!dataLine) return null;
+    let evt;
+    try { evt = JSON.parse(dataLine.slice(5).trim()); } catch { return null; }
+    if (evt.type === 'reasoning') {
+      onReasoning && onReasoning(evt.content || '');
+    } else if (evt.type === 'tool_start' || evt.type === 'tool_end') {
+      onToolEvent && onToolEvent(evt);
+    } else if (evt.type === 'token') {
+      onToken(evt.content || '');
+    } else if (evt.type === 'session') {
+      gotSessionId = evt.sessionId || gotSessionId;
+      onSession && onSession(gotSessionId);
+    } else if (evt.type === 'phase') {
+      // 中断恢复两阶段编排（resume.go）：恢复轮续答结束、用户问题轮开始。
+      // 调用方据此切换到新消息气泡，恢复续答与问题回答分两条消息渲染。
+      onPhase && onPhase();
+    } else if (evt.type === 'ask_user') {
+      // ask_user 挂起（官方 HITL）：批量提问卡片帧，done 带 pending:true。
+      // kind 区分语义（clarify 澄清 / confirm 发布确认），交互形状同构不特判
+      askUser = {
+        ticketId: evt.ticketId || '',
+        kind: evt.kind || 'clarify',
+        questions: Array.isArray(evt.questions) ? evt.questions : []
+      };
+    } else if (evt.type === 'associations') {
+      associations = {
+        kind: evt.kind || '',
+        candidates: Array.isArray(evt.candidates) ? evt.candidates : []
+      };
+    } else if (evt.done) {
+      // requestId 供保存知识作 originEventId 幂等回传；pending 表示本轮以 ask_user 挂起
+      return {
+        sessionId: gotSessionId,
+        requestId: evt.requestId || '',
+        associations,
+        pending: !!evt.pending,
+        askUser,
+        broken: false
+      };
+    } else if (evt.type === 'error') {
+      console.error('[Absorb] 智能体错误事件:', evt);
+      // 有稳定错误码 → 必走本地化码表；码未登记也用通用中文，绝不把英文 norm.Message 透给用户。
+      // 无码（后端预检类错误，自带中文用户提示）→ 才回退 evt.message；二者皆缺则通用提示。
+      let text;
+      if (evt.code) {
+        text = errorByCode(evt.code) || t('errors.agentError');
+      } else {
+        text = evt.message || t('errors.agentError');
+      }
+      const err = new Error(text);
+      if (evt.code) err.code = evt.code; // 稳定码透传给上层做专项处理（如 1210 → 软闸回写）
+      throw err;
+    }
+    return null;
+  };
+
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    // SSE 事件以空行分隔
+    if (done) {
+      buf += decoder.decode().replace(/\r\n/g, '\n');
+    } else {
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    }
+    // SSE 事件以空行分隔（兼容 \r\n\r\n，已统一规整为 \n\n）
     let idx;
     while ((idx = buf.indexOf('\n\n')) >= 0) {
       const rawEvent = buf.slice(0, idx);
       buf = buf.slice(idx + 2);
-      const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data:'));
-      if (!dataLine) continue;
-      let evt;
-      try { evt = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
-      if (evt.type === 'reasoning') {
-        onReasoning && onReasoning(evt.content || '');
-      } else if (evt.type === 'tool_start' || evt.type === 'tool_end') {
-        onToolEvent && onToolEvent(evt);
-      } else if (evt.type === 'token') {
-        onToken(evt.content || '');
-      } else if (evt.type === 'session') {
-        gotSessionId = evt.sessionId || gotSessionId;
-        onSession && onSession(gotSessionId);
-      } else if (evt.type === 'phase') {
-        // 中断恢复两阶段编排（resume.go）：恢复轮续答结束、用户问题轮开始。
-        // 调用方据此切换到新消息气泡，恢复续答与问题回答分两条消息渲染。
-        onPhase && onPhase();
-      } else if (evt.type === 'ask_user') {
-        // ask_user 挂起（官方 HITL）：批量提问卡片帧，done 带 pending:true。
-        // kind 区分语义（clarify 澄清 / confirm 发布确认），交互形状同构不特判
-        askUser = {
-          ticketId: evt.ticketId || '',
-          kind: evt.kind || 'clarify',
-          questions: Array.isArray(evt.questions) ? evt.questions : []
-        };
-      } else if (evt.type === 'associations') {
-        associations = {
-          kind: evt.kind || '',
-          candidates: Array.isArray(evt.candidates) ? evt.candidates : []
-        };
-      } else if (evt.done) {
-        // requestId 供保存知识作 originEventId 幂等回传；pending 表示本轮以 ask_user 挂起
-        return {
-          sessionId: gotSessionId,
-          requestId: evt.requestId || '',
-          associations,
-          pending: !!evt.pending,
-          askUser,
-          broken: false
-        };
-      } else if (evt.type === 'error') {
-        console.error('[Absorb] 智能体错误事件:', evt);
-        // 有稳定错误码 → 必走本地化码表；码未登记也用通用中文，绝不把英文 norm.Message 透给用户。
-        // 无码（后端预检类错误，自带中文用户提示）→ 才回退 evt.message；二者皆缺则通用提示。
-        let text;
-        if (evt.code) {
-          text = errorByCode(evt.code) || t('errors.agentError');
-        } else {
-          text = evt.message || t('errors.agentError');
-        }
-        const err = new Error(text);
-        if (evt.code) err.code = evt.code; // 稳定码透传给上层做专项处理（如 1210 → 软闸回写）
-        throw err;
+      const doneRes = processRawEvent(rawEvent);
+      if (doneRes) return doneRes;
+    }
+    if (done) {
+      if (buf.trim()) {
+        const doneRes = processRawEvent(buf);
+        if (doneRes) return doneRes;
       }
+      break;
     }
   }
   // reader 结束但未收到 done 事件 → SSE 中途断流(服务崩溃/重启)
@@ -380,11 +397,12 @@ export async function callAgent(sendQ, ctxQuotes, sessionId, onToken, onReasonin
 // 返回 { requestId, pending, askUser, broken }；错误语义与 callAgent 相同。
 export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onReasoning, externalSignal, onToolEvent = null) {
   const { base, token } = await resolveAskCreds();
+  // 续答同样非幂等，禁止超时自动重试
   const resp = await fetchWithRetry(base + '/api/ask/answer', {
     method: 'POST',
     headers: authHeaders(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ sessionId, ticketId, answers })
-  }, { externalSignal });
+  }, { attempts: 1, connectTimeoutMs: 30000, externalSignal });
   // 4xx 为校验类错误（JSON body），非 SSE：直接取 message 抛出
   if (resp.status >= 400 && resp.status < 500) {
     let msg = '';
@@ -399,40 +417,57 @@ export async function callAgentAnswer(sessionId, ticketId, answers, onToken, onR
   let buf = '';
   let requestId = '';
   let askUser = null; // 续答轮内再次提问（连环）：卡片数据（ticketId/kind/questions）
+
+  const processRawEvent = (rawEvent) => {
+    const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data:'));
+    if (!dataLine) return null;
+    let evt;
+    try { evt = JSON.parse(dataLine.slice(5).trim()); } catch { return null; }
+    if (evt.type === 'reasoning') {
+      onReasoning && onReasoning(evt.content || '');
+    } else if (evt.type === 'tool_start' || evt.type === 'tool_end') {
+      onToolEvent && onToolEvent(evt);
+    } else if (evt.type === 'token') {
+      onToken(evt.content || '');
+    } else if (evt.type === 'ask_user') {
+      askUser = {
+        ticketId: evt.ticketId || '',
+        kind: evt.kind || 'clarify',
+        questions: Array.isArray(evt.questions) ? evt.questions : []
+      };
+    } else if (evt.done) {
+      requestId = evt.requestId || '';
+      // pending:true 表示续答轮以再次提问终止（连环追问），前端据此继续弹卡
+      return { requestId, pending: !!evt.pending, askUser, broken: false };
+    } else if (evt.type === 'error') {
+      console.error('[Absorb] 续答错误事件:', evt);
+      const err = new Error(evt.code ? (errorByCode(evt.code) || t('errors.agentError')) : (evt.message || t('errors.agentError')));
+      if (evt.code) err.code = evt.code;
+      throw err;
+    }
+    return null;
+  };
+
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
+    if (done) {
+      buf += decoder.decode().replace(/\r\n/g, '\n');
+    } else {
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    }
     let idx;
     while ((idx = buf.indexOf('\n\n')) >= 0) {
       const rawEvent = buf.slice(0, idx);
       buf = buf.slice(idx + 2);
-      const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data:'));
-      if (!dataLine) continue;
-      let evt;
-      try { evt = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
-      if (evt.type === 'reasoning') {
-        onReasoning && onReasoning(evt.content || '');
-      } else if (evt.type === 'tool_start' || evt.type === 'tool_end') {
-        onToolEvent && onToolEvent(evt);
-      } else if (evt.type === 'token') {
-        onToken(evt.content || '');
-      } else if (evt.type === 'ask_user') {
-        askUser = {
-          ticketId: evt.ticketId || '',
-          kind: evt.kind || 'clarify',
-          questions: Array.isArray(evt.questions) ? evt.questions : []
-        };
-      } else if (evt.done) {
-        requestId = evt.requestId || '';
-        // pending:true 表示续答轮以再次提问终止（连环追问），前端据此继续弹卡
-        return { requestId, pending: !!evt.pending, askUser, broken: false };
-      } else if (evt.type === 'error') {
-        console.error('[Absorb] 续答错误事件:', evt);
-        const err = new Error(evt.code ? (errorByCode(evt.code) || t('errors.agentError')) : (evt.message || t('errors.agentError')));
-        if (evt.code) err.code = evt.code;
-        throw err;
+      const doneRes = processRawEvent(rawEvent);
+      if (doneRes) return doneRes;
+    }
+    if (done) {
+      if (buf.trim()) {
+        const doneRes = processRawEvent(buf);
+        if (doneRes) return doneRes;
       }
+      break;
     }
   }
   return { requestId, pending: false, askUser: null, broken: true };

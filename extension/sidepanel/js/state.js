@@ -83,16 +83,26 @@ export async function loadState() {
   }
 }
 
-// 剥离内存态原图 full（防撑爆存储配额），无 full 时原引用返回；sync.js 共用同一口径
+// 剥离内存态原图 full 与重复存储的 reasoning 字段（steps[] 已有完整思考文本时不再双份落盘，
+// 省近半存储配额），无变更时原引用返回；sync.js 共用同一口径。
 export function stripFullImages(s) {
-  if (!s.messages || !s.messages.some((m) => m.images && m.images.some((im) => im.full))) {
-    return s;
-  }
+  if (!s.messages) return s;
+  const needsSlim = s.messages.some((m) =>
+    (m.images && m.images.some((im) => im.full)) ||
+    (m.reasoning && Array.isArray(m.steps) && m.steps.length > 0)
+  );
+  if (!needsSlim) return s;
   return {
     ...s,
-    messages: s.messages.map((m) => (m.images && m.images.some((im) => im.full))
-      ? { ...m, images: m.images.map(({ full, ...rest }) => rest) }
-      : m)
+    messages: s.messages.map((m) => {
+      const hasFull = m.images && m.images.some((im) => im.full);
+      const hasDupReasoning = !!(m.reasoning && Array.isArray(m.steps) && m.steps.length > 0);
+      if (!hasFull && !hasDupReasoning) return m;
+      const next = { ...m };
+      if (hasFull) next.images = m.images.map(({ full, ...rest }) => rest);
+      if (hasDupReasoning) delete next.reasoning;
+      return next;
+    })
   };
 }
 

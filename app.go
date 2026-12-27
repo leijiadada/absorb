@@ -6,6 +6,7 @@ import (
 	"fmt"
 	neturl "net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,6 +112,7 @@ func (a *App) onSecondInstance(data options.SecondInstanceData) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	desktop.QuitTray()
 	if a.wpsAddon != nil {
 		a.wpsAddon.Stop()
 	}
@@ -224,12 +226,49 @@ func (a *App) SaveSettings(s Settings) error {
 	if err != nil {
 		return fmt.Errorf("序列化配置失败: %w", err)
 	}
-	if err := os.WriteFile(a.cfgPath, b, 0o600); err != nil {
+	if err := writeFileAtomic(a.cfgPath, b, 0o600); err != nil {
 		return err
 	}
 	a.cfgH.Set(next)
 	if memChanged && a.memGate != nil {
 		a.memGate.Set(next.Memory.Enabled)
+	}
+	return nil
+}
+
+// writeFileAtomic 原子落盘配置文件：写临时文件后重命名替换（Windows 目标已存在时
+// 走 .bak 备份切换并失败回滚），避免掉电或异常退出导致 config.yaml 被写坏。
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err == nil {
+		return nil
+	}
+	bak := path + ".bak"
+	_ = os.Remove(bak)
+	backedUp := false
+	if err := os.Rename(path, bak); err == nil {
+		backedUp = true
+	} else if !os.IsNotExist(err) {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		if backedUp {
+			_ = os.Rename(bak, path)
+		}
+		_ = os.Remove(tmp)
+		return err
+	}
+	if backedUp {
+		_ = os.Remove(bak)
 	}
 	return nil
 }
@@ -415,6 +454,9 @@ func (in ModelConfigInput) validate() (*store.ModelConfig, error) {
 	thinking := in.Thinking
 	if thinking < 0 || thinking > 2 {
 		thinking = 0
+	}
+	if in.MaxTokens != nil && *in.MaxTokens <= 0 {
+		return nil, fmt.Errorf("最大输出 token 需为正整数，留空使用默认")
 	}
 	if in.ToolRounds != nil && *in.ToolRounds < 1 {
 		return nil, fmt.Errorf("工具调用轮数需为正整数，留空使用默认")

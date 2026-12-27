@@ -61,6 +61,17 @@ func AnswerHandler(r runner.Runner, sessionSvc *store.SessionService, app, user 
 		}
 
 		ctx := req.Context()
+		ctx, span := otel.Tracer("absorb/chat").Start(ctx, "ask.answer")
+		defer span.End()
+
+		// 先抢占会话锁，再回读 pending 与判重，防止同一 ticket 并发双提交同时通过 answered==false 校验。
+		requestID := uuid.NewString()
+		if !reg.trySet(body.SessionID, requestID) {
+			writeJSON(w, http.StatusConflict, map[string]any{"code": 1, "message": "上一轮回答仍在生成，请等待完成后再提交回答"})
+			return
+		}
+		defer reg.del(body.SessionID, requestID)
+
 		// GetSession 对不存在的 key 会自动建空会话，故空事件序列同样视为会话缺失。
 		key := session.Key{AppName: app, UserID: user, SessionID: body.SessionID}
 		sess, gerr := sessionSvc.GetSession(ctx, key)
@@ -92,15 +103,6 @@ func AnswerHandler(r runner.Runner, sessionSvc *store.SessionService, app, user 
 		if filterKey == "" {
 			filterKey = kind.ScopeGeneral
 		}
-
-		ctx, span := otel.Tracer("absorb/chat").Start(ctx, "ask.answer")
-		defer span.End()
-		requestID := uuid.NewString()
-		if !reg.trySet(body.SessionID, requestID) {
-			writeJSON(w, http.StatusConflict, map[string]any{"code": 1, "message": "上一轮回答仍在生成，请等待完成后再提交回答"})
-			return
-		}
-		defer reg.del(body.SessionID, requestID)
 		span.SetAttributes(
 			attribute.String("request_id", requestID),
 			attribute.String("session_id", body.SessionID),

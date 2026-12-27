@@ -72,18 +72,22 @@ export class NativeBridge {
   }
 
   // 向 Native 宿主请求桥端口与 token：宿主读 bridge.port / bridge.token，
-  // 回 {type:'bridge',port,token}。未连接/超时返回 {port:0,token:''}。
+  // 回 {type:'bridge',port,token}。若当前管道已断先尝试主动重连（使面板"重连"按钮生效），
+  // 未连接/断开/超时返回 {port:0,token:''}。
   requestBridgePort() {
     if (this._portRequest) return this._portRequest;
+    if (!this.port) this.connect();
     this._portRequest = new Promise((resolve) => {
       const port = this.port;
       const empty = { port: 0, token: '' };
-      if (!port) { resolve(empty); return; }
+      if (!port) { this._portRequest = null; resolve(empty); return; }
       let settled = false;
       const finish = (value) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         port.onMessage.removeListener(onMsg);
+        port.onDisconnect.removeListener(onDisc);
         this._portRequest = null;
         resolve(value);
       };
@@ -94,14 +98,15 @@ export class NativeBridge {
           token: typeof msg.token === 'string' ? msg.token : ''
         });
       };
+      const onDisc = () => finish(empty);
+      const timer = setTimeout(() => finish(empty), 1500); // 宿主无应答兜底
       port.onMessage.addListener(onMsg);
+      port.onDisconnect.addListener(onDisc);
       try {
         port.postMessage({ type: 'get-port' });
       } catch (e) {
         finish(empty);
-        return;
       }
-      setTimeout(() => finish(empty), 1500); // 宿主无应答兜底
     });
     return this._portRequest;
   }

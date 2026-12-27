@@ -71,14 +71,22 @@ const mouseActive = ref(false)
 function markMouseActive() {
   mouseActive.value = true
 }
+const unsubEvents: Array<() => void> = []
 onMounted(() => {
   const rt = (window as any).runtime
-  rt?.EventsOn?.('window:maximised', () => (maximised.value = true))
-  rt?.EventsOn?.('window:unmaximised', () => (maximised.value = false))
-  rt?.EventsOn?.('window:hidden', () => (mouseActive.value = false))
+  for (const fn of [
+    rt?.EventsOn?.('window:maximised', () => (maximised.value = true)),
+    rt?.EventsOn?.('window:unmaximised', () => (maximised.value = false)),
+    rt?.EventsOn?.('window:hidden', () => (mouseActive.value = false)),
+  ]) {
+    if (typeof fn === 'function') unsubEvents.push(fn)
+  }
   window.addEventListener('mousemove', markMouseActive, { passive: true })
 })
-onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
+onBeforeUnmount(() => {
+  while (unsubEvents.length > 0) unsubEvents.pop()?.()
+  window.removeEventListener('mousemove', markMouseActive)
+})
 </script>
 
 <template>

@@ -6,14 +6,22 @@ import (
 )
 
 // InitSchema 创建所有表（存在则跳过）并把 schema 推进到当前版本。
-// 顺序：先判定是否全新库（DDL 前无业务表）→ 执行 DDL → 跑前向迁移。
-// 全新库由 DDL 直接建成最新结构，迁移对其为空操作，但仍写账本（可审计）。
+// 顺序：已有库先校验版本不得高于当前构建，并在任何 DDL 改动前完成升级前备份 →
+// 执行 DDL（补全新表/索引）→ 跑前向迁移并写账本。全新库跳过备份，直接建表并记账。
 func (ss *sqliteStore) InitSchema(ctx context.Context) error {
 	fresh := !ss.tableExists(ctx, "sessions")
+	backedUp := false
+	if !fresh {
+		var err error
+		backedUp, err = ss.preflightMigrate(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := ss.db.ExecContext(ctx, schemaDDL); err != nil {
 		return err
 	}
-	return ss.Migrate(ctx, fresh)
+	return ss.migrate(ctx, fresh, backedUp)
 }
 
 const baseSchemaDDL = `

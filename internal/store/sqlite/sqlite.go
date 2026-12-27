@@ -448,6 +448,8 @@ func (ss *sqliteStore) UpdateSessionState(
 }
 
 // AppendEvent 追加一条事件，seq 自增。会话须已存在（runner 在 CreateSession 后调用）。
+// 图片缩略图降采样与 JSON 序列化在写锁外完成，避免大图 CPU 耗时阻塞全库读写；
+// 锁内用单事务完成 MAX(seq)+INSERT+UPDATE，保证 seq 递增与状态回写原子一致。
 func (ss *sqliteStore) AppendEvent(
 	ctx context.Context, sess *session.Session, evt *event.Event, opts ...session.Option,
 ) error {
@@ -456,14 +458,6 @@ func (ss *sqliteStore) AppendEvent(
 	}
 	// 同步内存 sess（与 inmemory 一致），runner 后续可能直接读取 sess.Events
 	sess.UpdateUserSession(evt, opts...)
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
-	var maxSeq sql.NullInt64
-	_ = ss.db.QueryRowContext(ctx,
-		`SELECT MAX(seq) FROM session_events WHERE app_name=? AND user_id=? AND session_id=?`,
-		sess.AppName, sess.UserID, sess.ID).Scan(&maxSeq)
-	nextSeq := maxSeq.Int64 + 1
 
 	// 落库副本上做图片缩略图降级与 TurnMeta 附着，不得原地改写 evt：
 	// UpdateUserSession 已把 parts 引用写入内存 sess，当轮模型请求须保留原图。
@@ -477,17 +471,40 @@ func (ss *sqliteStore) AppendEvent(
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
-	if _, err := ss.db.ExecContext(ctx,
+	// 把 UpdateUserSession 已合并 StateDelta 的 sess.State 序列化（锁外完成）
+	stateJSON, err := json.Marshal(sess.State)
+	if err != nil {
+		return fmt.Errorf("marshal session state: %w", err)
+	}
+
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+
+	tx, err := ss.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var maxSeq sql.NullInt64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT MAX(seq) FROM session_events WHERE app_name=? AND user_id=? AND session_id=?`,
+		sess.AppName, sess.UserID, sess.ID).Scan(&maxSeq); err != nil {
+		return fmt.Errorf("query max seq: %w", err)
+	}
+	nextSeq := maxSeq.Int64 + 1
+
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO session_events(app_name, user_id, session_id, seq, event) VALUES(?,?,?,?,?)`,
 		sess.AppName, sess.UserID, sess.ID, nextSeq, string(evtJSON)); err != nil {
 		return err
 	}
-	// 把 UpdateUserSession 已合并 StateDelta 的 sess.State 写回 state 列（跨重启可恢复）
-	stateJSON, _ := json.Marshal(sess.State)
-	_, err = ss.db.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET state=?, updated_at=? WHERE app_name=? AND user_id=? AND session_id=?`,
-		string(stateJSON), time.Now().Unix(), sess.AppName, sess.UserID, sess.ID)
-	return err
+		string(stateJSON), time.Now().Unix(), sess.AppName, sess.UserID, sess.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ---------- 工作集 L1（全局最近对话尾部读取） ----------

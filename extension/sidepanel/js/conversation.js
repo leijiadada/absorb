@@ -631,7 +631,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       req.sessionId = sid;
       if (!req.invalidated) s.sessionId = sid;
       if (stopRequestedOrInvalid() && !req.cancelDone) {
-        triggerTrackedCancel(req, req.invalidated ? 'switch' : 'stop');
+        if (getHost().capabilities.cancelIsolation) {
+          triggerTrackedCancel(req, req.invalidated ? 'switch' : 'stop');
+        } else {
+          req.cancelDone = true;
+          cancelRun(sid);
+        }
       }
     }, page, images, () => {
       if (stopRequestedOrInvalid()) return;
@@ -748,6 +753,8 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           cur.settleProcess(false);
           renderStream(true);
         } catch (err) {
+          clearTimeout(renderTimer);
+          renderTimer = null;
           cur.settleProcess(true);
           if (req.invalidated) {
             cleanupRequestMessages();
@@ -791,6 +798,11 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
           }
           ask = contResult.askUser; // 该气泡保持空 content，下一轮循环定格为续问题干
           continue;
+        }
+        if (contResult && contResult.broken) {
+          streamResult = { ...streamResult, broken: true };
+          ask = null;
+          break;
         }
         // 正常收尾：挂接知识保存入口
         if (contResult.requestId && userMsg && userMsg.role === 'user' && getHost().capabilities.knowledge) {
@@ -857,8 +869,8 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
       const i = s.messages.indexOf(cur.msg);
       if (i >= 0) s.messages.splice(i, 1);
       cur.node.remove();
-      // 原样重发（不重复 push user 消息）；重试不经 runConversationOn，需手动补传镜像
-      streamAssistantReply(s, question, sendQ, ctxQuotes, page).then(async (outcome) => {
+      // 原样重发（保留原图与 compareItemId，不重复 push user 消息）；重试不经 runConversationOn，需手动补传镜像
+      streamAssistantReply(s, question, sendQ, ctxQuotes, page, images, userMsg, compareItemId).then(async (outcome) => {
         if (outcome && outcome.invalidated) return;
         await saveState();
         uploadMirrorIfEnabled(s); // 重试路径不经 runConversationOn 收尾，镜像同步在此补挂
@@ -907,12 +919,16 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
 export function stopStreaming() {
   const req = _activeRequest;
   if (!req || !getStreaming() || req.stopRequested || req.invalidated) return;
+  req.stopRequested = true;
   if (!getHost().capabilities.cancelIsolation) {
     abortRequest(req);
-    cancelRun(req.sessionId || (currentSession() && currentSession().sessionId));
+    const sid = req.sessionId || (currentSession() && currentSession().sessionId);
+    if (sid) {
+      req.cancelDone = true;
+      cancelRun(sid);
+    }
     return;
   }
-  req.stopRequested = true;
   scheduleTrackedCancel(req, 'stop');
 }
 

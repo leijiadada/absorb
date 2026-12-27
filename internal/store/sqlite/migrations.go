@@ -257,10 +257,42 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 // backupKeep 迁移前自动备份的保留份数（按备份名倒序保留，超出删除）。
 const backupKeep = 3
 
+// preflightMigrate 在执行任何 DDL 前检查已有库的版本并按需做升级前一致性备份：
+//   - 若库版本高于当前构建（旧程序误开新库），立即拒绝，确保不执行任何 schemaDDL；
+//   - 若存在待应用迁移，先对原始旧库执行 VACUUM INTO 备份，避免备份中混入新表结构。
+func (ss *sqliteStore) preflightMigrate(ctx context.Context) (backedUp bool, err error) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+
+	applied := 0
+	if ss.tableExists(ctx, "schema_migrations") {
+		applied, err = ss.appliedVersion(ctx)
+		if err != nil {
+			return false, err
+		}
+	}
+	if applied > schemaVersion {
+		return false, fmt.Errorf("database schema v%d is newer than this build v%d; please upgrade Absorb (a backup of the old database is kept next to it)",
+			applied, schemaVersion)
+	}
+	if len(pendingMigrations(applied)) == 0 {
+		return false, nil
+	}
+	label := fmt.Sprintf("v%d-to-v%d", applied, schemaVersion)
+	if _, err := ss.backup(ctx, label); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Migrate 把数据库推进到 schemaVersion：建账本 → 读已应用版本 → 有 pending 则先备份 →
 // 顺序应用 → 同步 PRAGMA user_version。每次启动都调用；无 pending 时仅一次查询。
 // fresh 表示本次调用前库里没有任何业务表（全新库）：跳过备份，避免首启产出空库备份。
 func (ss *sqliteStore) Migrate(ctx context.Context, fresh bool) error {
+	return ss.migrate(ctx, fresh, false)
+}
+
+func (ss *sqliteStore) migrate(ctx context.Context, fresh, alreadyBackedUp bool) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
@@ -280,7 +312,7 @@ func (ss *sqliteStore) Migrate(ctx context.Context, fresh bool) error {
 	if len(pending) == 0 {
 		return nil
 	}
-	if !fresh {
+	if !fresh && !alreadyBackedUp {
 		label := fmt.Sprintf("v%d-to-v%d", applied, schemaVersion)
 		if _, err := ss.backup(ctx, label); err != nil {
 			return err

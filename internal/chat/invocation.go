@@ -115,6 +115,7 @@ type InvocationInput struct {
 	Page          *PageInput    `json:"page"`
 	SessionID     string        `json:"sessionId"`
 	CompareItemID string        `json:"compareItemId"` // 点击「比较新旧理解」时显式指定的知识条目 ID
+	RequestID     string        `json:"-"`             // 调用方预分配并持锁的请求 ID（空时内部生成）
 }
 
 // InvocationDeps 组装所需的运行时依赖：生产 AskHandler 与评估入口注入同一套实例。
@@ -211,7 +212,10 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 		PageURL:   strings.TrimSpace(scopeURL),
 	})
 
-	requestID := uuid.NewString()
+	requestID := strings.TrimSpace(in.RequestID)
+	if requestID == "" {
+		requestID = uuid.NewString()
+	}
 	runOpts := newRunOpts(requestID,
 		agent.WithAvailableSkillsRenderer(stableSkillsOverview),
 		agent.WithEventFilterKey(filterKey),

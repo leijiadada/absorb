@@ -540,7 +540,9 @@ export function createProcessStepEl(step) {
     const icon = document.createElement('span');
     icon.className = 'step-icon';
     icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = step.status === 'running' ? '' : (step.status === 'error' ? '!' : '✓');
+    icon.textContent = step.status === 'running'
+      ? ''
+      : (step.status === 'error' ? '!' : (step.status === 'interrupted' ? '×' : '✓'));
     const label = document.createElement('span');
     label.className = 'step-label';
     label.textContent = step.label || '';
@@ -813,6 +815,7 @@ export function renderHistoryList() {
           ? await history.loadRemoteSession(s.sessionId)
           : null;
         li.classList.remove('loading');
+        if (getStreaming()) return; // 异步拉取期间若已开始新流式问答，不得冲毁流式 DOM
         if (!loaded) {
           showToast({ text: t('ui.remoteLoadFailed'), variant: 'warn' });
           return;

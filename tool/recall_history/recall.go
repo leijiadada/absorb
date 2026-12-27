@@ -41,12 +41,14 @@ func stateFromContext(ctx context.Context) *recallState {
 	return nil
 }
 
-// looksLikePageURL 判断 recall_history 的 scope 入参是否为网页 URL（而非 scope 标识）。
-// 带 http/https scheme 视为 URL，解析为标识；其余（16 位十六进制标识或异常输入）
+// looksLikePageURL 判断 recall_history 的 scope 入参是否为网页/本地文档 URL（而非 scope 标识）。
+// 带 http/https/file scheme 视为 URL，解析为哈希标识；其余（16 位十六进制标识或异常输入）
 // 原样使用，由存储层按标识匹配（查无即空，宁缺勿错）。
 func looksLikePageURL(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	lower := strings.ToLower(strings.TrimSpace(s))
+	return strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "file://")
 }
 
 // recallInput 工具输入。SeqRange 用切片承载 JSON 数组，len==2 视为提供了

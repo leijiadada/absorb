@@ -31,6 +31,24 @@ func estimateTokens(s string) int {
 	return (r*2 + 2) / 3
 }
 
+// estimateMessageTokens 估算完整消息 token（兼顾 Content 与多模态 ContentParts）。
+const l1ImageTokenEstimate = 256
+
+func estimateMessageTokens(m model.Message) int {
+	tk := estimateTokens(m.Content)
+	for _, p := range m.ContentParts {
+		switch p.Type {
+		case model.ContentType("image"):
+			tk += l1ImageTokenEstimate
+		case model.ContentTypeText:
+			if p.Text != nil {
+				tk += estimateTokens(*p.Text)
+			}
+		}
+	}
+	return tk
+}
+
 // buildWorkingSetL1 由升序原始轮次组装 L1 注入消息：
 //   - 去重：UserEvent.Filter(filterKey) 为真的轮次已被 SDK 按 scope 重放或摘要覆盖，整轮丢弃。
 //   - 预算裁剪：超预算时从最旧轮开始剔除直至入限，避免单次大轮占满窗口导致后续提问死锁。
@@ -61,7 +79,7 @@ func buildWorkingSetL1(rounds []storage.RecentRound, filterKey string, maxTokens
 	for i := range kept {
 		um := l1UserMessage(&kept[i].UserEvent, keepImages)
 		am := l1AssistantMessage(&kept[i].FinalEvent, kept[i].ToolCount)
-		tk := estimateTokens(um.Content) + estimateTokens(am.Content)
+		tk := estimateMessageTokens(um) + estimateMessageTokens(am)
 		perRound = append(perRound, struct {
 			msgs   []model.Message
 			tokens int
@@ -101,6 +119,13 @@ func l1UserMessage(evt *event.Event, keepImages bool) model.Message {
 				out.ContentParts = append(out.ContentParts, p)
 				imgCount++
 			}
+			continue
+		}
+		if p.Type == model.ContentTypeText && p.Text != nil {
+			txt := restoreImageMarkers(*p.Text)
+			cp := p
+			cp.Text = &txt
+			out.ContentParts = append(out.ContentParts, cp)
 			continue
 		}
 		out.ContentParts = append(out.ContentParts, p)

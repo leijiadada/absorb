@@ -162,12 +162,16 @@ function confirmDiscardNav() {
   fn?.()
 }
 
+let listReqSeq = 0
+
 // 静默加载全量列表（一次拉取 active + archived，Tab 切换与计数零延迟）
 async function loadList(opts?: { silent?: boolean; preferId?: string }) {
+  const seq = ++listReqSeq
   if (!opts?.silent && items.value.length === 0) loading.value = true
   loadErr.value = ''
   try {
     const res = await listKnowledge('')
+    if (seq !== listReqSeq) return
     items.value = Array.isArray(res) ? res : []
     const targetId = opts?.preferId ?? selectedId.value
     const inCurrentTab = visibleItems.value.some((it) => it.id === targetId)
@@ -179,14 +183,15 @@ async function loadList(opts?: { silent?: boolean; preferId?: string }) {
       if (!isDirty.value) {
         await selectItemDirect(visibleItems.value[0].id)
       }
-    } else {
+    } else if (!isDirty.value) {
       selectedId.value = ''
       detail.value = null
     }
   } catch (e) {
+    if (seq !== listReqSeq) return
     loadErr.value = sanitizeError(e)
   } finally {
-    loading.value = false
+    if (seq === listReqSeq) loading.value = false
   }
 }
 
@@ -271,7 +276,7 @@ function cancelEditView() {
 }
 
 async function saveEdits() {
-  if (!detail.value || saving.value) return
+  if (!detail.value || saving.value || detailLoading.value) return
   const cur = detail.value.item
   const nextTitle = editingTitle.value ? titleDraft.value.trim() : cur.title.trim()
   const nextView = editingView.value ? viewDraft.value.trim() : (cur.userUnderstanding || '').trim()
@@ -287,11 +292,13 @@ async function saveEdits() {
       title: nextTitle,
       userUnderstanding: nextView,
     })
-    detail.value = { ...detail.value, item: updated }
     const idx = items.value.findIndex((it) => it.id === updated.id)
     if (idx >= 0) items.value[idx] = updated
-    editingTitle.value = false
-    editingView.value = false
+    if (selectedId.value === updated.id && detail.value) {
+      detail.value = { ...detail.value, item: updated }
+      editingTitle.value = false
+      editingView.value = false
+    }
     showToast('已保存', { tone: 'success' })
   } catch (e) {
     actionErr.value = sanitizeError(e)
@@ -319,7 +326,7 @@ function onTitleKeydown(e: KeyboardEvent) {
 }
 
 async function archiveCurrent() {
-  if (!detail.value || saving.value) return
+  if (!detail.value || saving.value || detailLoading.value) return
   const target = detail.value.item
   saving.value = true
   actionErr.value = ''
@@ -336,6 +343,7 @@ async function archiveCurrent() {
 }
 
 async function restoreItem(id: string) {
+  if (saving.value) return
   saving.value = true
   actionErr.value = ''
   try {
@@ -352,7 +360,7 @@ async function restoreItem(id: string) {
 }
 
 function requestDeleteCurrent() {
-  if (!detail.value) return
+  if (!detail.value || detailLoading.value || saving.value) return
   deleteTarget.value = detail.value.item
 }
 
