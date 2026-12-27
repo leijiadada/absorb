@@ -26,6 +26,30 @@ func TestParseAndFormatPageRanges(t *testing.T) {
 	}
 }
 
+func TestWatermarkTextNeedsOCR(t *testing.T) {
+	for _, text := range []string{
+		"PDF电子书下载 http://downloads.example.com/very-long-book-download-address",
+		"我的博客 https://book.example.com/some-long-path-for-the-reader",
+		"PDF下载 www.example.com/a-long-download-path-for-the-book",
+	} {
+		if !PageNeedsOCR(text) {
+			t.Fatalf("URL watermark treated as body text: %q", text)
+		}
+		if !sparseWatermarkText(strings.Repeat(text+"\f", 20)) {
+			t.Fatal("watermark-only scanned book not detected")
+		}
+	}
+	body := "网络通信使用协议约定数据的格式和顺序，传输层负责端到端的数据传输与确认，以及错误恢复。"
+	if PageNeedsOCR(body + " https://example.com") {
+		t.Fatal("real text containing a URL should use its text layer")
+	}
+	for _, text := range []string{"short native text", "https://example.com", "a\fb\fc", "https://example.com\f" + body + "\f"} {
+		if sparseWatermarkText(text) {
+			t.Fatalf("valid or short native document rejected: %q", text)
+		}
+	}
+}
+
 func TestEffectiveDPI(t *testing.T) {
 	// 15.33in 虚大页在 maxSide=2200 下收敛到 143 DPI
 	if got := EffectiveDPI(180, 743.8, 1103.7, 2200); got != 143 {

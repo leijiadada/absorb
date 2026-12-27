@@ -233,7 +233,20 @@ function renderBar(type, name, state) {
 // 默认建议页范围：小文档直接 1-N，大文档建议先扫 1-20 快速开始
 function defaultPageRange(rec) {
   const total = rec && rec.totalPages > 0 ? rec.totalPages : 0;
-  if (total > 0 && total <= 20) return `1-${total}`;
+  if (total > 0) {
+    const ranges = String(rec.recognizedPages || '').split(',').map(part => {
+      const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+      return m ? [Number(m[1]), Number(m[2] || m[1])] : null;
+    }).filter(r => r && r[0] > 0 && r[1] >= r[0]).sort((a, b) => a[0] - b[0]);
+    let first = 1;
+    let last = total;
+    for (const [start, end] of ranges) {
+      if (start > first) { last = start - 1; break; }
+      first = Math.max(first, end + 1);
+    }
+    if (first <= total) return `${first}-${Math.min(first + 19, last, total)}`;
+    return `1-${Math.min(20, total)}`;
+  }
   return '1-20';
 }
 
@@ -298,6 +311,7 @@ function renderPanel(type, name, state) {
     }
 
     panel.append(el('div', 'db-desc', phaseText));
+    if (_ocr.notice) panel.append(el('div', 'db-ocr-notice', _ocr.notice));
     const track = el('div', 'db-progress');
     const bar = el('div', 'db-progress-bar');
     bar.style.transform = `scaleX(${pct / 100})`;
@@ -310,6 +324,7 @@ function renderPanel(type, name, state) {
     const actions = el('div', 'db-actions');
     const cancel = el('button', 'db-act-btn', t('doccard.ocrCancel'));
     cancel.type = 'button';
+    cancel.disabled = !!_ocr.canceling;
     cancel.addEventListener('click', () => cancelActiveOCR());
     actions.append(cancel);
     panel.append(actions);
@@ -332,6 +347,7 @@ function renderPanel(type, name, state) {
   // ---------- 已就绪（ready/partial）：文档信息 + 建议问题 + 操作 ----------
   if (state === 'ready') {
     const partial = rec.serverStatus === 'partial';
+    if (rec.ocrNotice) panel.append(el('div', 'db-ocr-notice', rec.ocrNotice));
     panel.append(el('div', 'db-sec', t('docbar.infoTitle')));
     const info = el('div', 'db-info');
     info.append(
@@ -632,6 +648,7 @@ async function startOCR(pageRange) {
 
     if (finalSnap && finalSnap.phase === 'done' && finalSnap.result) {
       const res = finalSnap.result;
+      delete _ocrDraftRange[url];
       _cards[url] = {
         url,
         documentId: res.documentId || '',
@@ -652,9 +669,9 @@ async function startOCR(pageRange) {
         _cards[url] = { ...prevCard, ocrInstalled: true, ocrNotice: t('doccard.ocrCanceled'), updatedAt: Date.now() };
       }
     } else {
-      const errMsg = (finalSnap && finalSnap.error) || t('doccard.errorGeneric');
+      const errMsg = `${t('doccard.ocrTaskFailed')}：${(finalSnap && finalSnap.error) || t('doccard.errorGeneric')}`;
       if (prevCard && prevCard.state === 'ready') {
-        _cards[url] = prevCard;
+        _cards[url] = { ...prevCard, ocrNotice: errMsg };
       } else {
         _cards[url] = {
           ...(prevCard || { url, title, state: 'error', serverStatus: 'no_text' }),
@@ -669,7 +686,7 @@ async function startOCR(pageRange) {
         _cards[url] = { ...prevCard, ocrNotice: t('doccard.ocrCanceled'), updatedAt: Date.now() };
       }
     } else if (prevCard && prevCard.state === 'ready') {
-      _cards[url] = prevCard;
+      _cards[url] = { ...prevCard, ocrNotice: (e && e.message) || t('doccard.errorGeneric') };
     } else {
       _cards[url] = {
         ...(prevCard || { url, title, state: 'error', serverStatus: 'no_text' }),
@@ -685,16 +702,23 @@ async function startOCR(pageRange) {
 }
 
 async function cancelActiveOCR() {
-  if (!_ocr) return;
+  if (!_ocr || _ocr.canceling) return;
   const active = _ocr;
-  active.canceled = true;
-  if (active.mode === 'downloading' || active.mode === 'installing') {
-    await cancelOCRInstall();
-  } else if (active.jobId) {
-    await cancelDocumentOCR(active.jobId);
-  }
-  if (active.abortCtrl) {
-    try { active.abortCtrl.abort(); } catch { /* ignore */ }
+  active.canceling = true;
+  render();
+  try {
+    if (active.mode === 'downloading' || active.mode === 'installing') {
+      await cancelOCRInstall();
+    } else if (active.jobId) {
+      await cancelDocumentOCR(active.jobId);
+    }
+    active.canceled = true;
+    if (active.abortCtrl) active.abortCtrl.abort();
+  } catch (e) {
+    active.notice = (e && e.message) || t('doccard.errorGeneric');
+  } finally {
+    active.canceling = false;
+    if (_ocr === active) render();
   }
 }
 

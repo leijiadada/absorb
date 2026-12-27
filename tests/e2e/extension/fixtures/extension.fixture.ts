@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** 扩展源码目录（纯静态 JS，无构建步骤，直接加载） */
-export const EXTENSION_PATH = path.resolve(here, '..', '..', '..', '..', 'extension');
+export const EXTENSION_PATH = process.env.ABSORB_E2E_EXTENSION_PATH || path.resolve(here, '..', '..', '..', '..', 'extension');
 /** mock 桥端口（见 fixtures/servers.mjs），与 SW 测试钩子 testBridgePort 对应 */
 export const MOCK_PORT = 8877;
 export const MOCK_BASE = `http://127.0.0.1:${MOCK_PORT}`;
@@ -49,7 +49,7 @@ export const test = base.extend<Fixtures>({
     async ({}, use) => {
       const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'absorb-e2e-'));
       const context = await chromium.launchPersistentContext(userDataDir, {
-        channel: 'chromium',
+        channel: process.env.ABSORB_E2E_CHANNEL || 'chromium',
         // 默认无头（新版 headless 支持扩展加载）；本地调试可设 ABSORB_E2E_HEADED=1
         headless: !process.env.ABSORB_E2E_HEADED,
         // 慢速演示：ABSORB_E2E_SLOWMO=毫秒，给每条 CDP 命令加延迟（配合 HEADED 观测用）

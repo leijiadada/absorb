@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	currentOCRVersion = 1
+	currentOCRVersion = 2 // 排除 URL 水印，重新识别旧版误判为 text_layer 的页。
 	defaultOCRBatch   = 8
 	maxRetainedJobs   = 64
 	retainedJobTTL    = 30 * time.Minute

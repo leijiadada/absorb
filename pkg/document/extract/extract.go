@@ -152,6 +152,9 @@ func (p *PDFExtractor) ExtractBytes(ctx context.Context, url string, data []byte
 	if garbledRatio(content) > 0.05 {
 		return nil, &Error{Status: StatusNoText, Message: "文本无法解码（PDF 字体缺少 Unicode 映射，可能是扫描件或特殊编码）"}
 	}
+	if sparseWatermarkText(content) {
+		return nil, &Error{Status: StatusNoText, Message: "文字层仅含少量水印或下载地址，需要识别扫描页正文"}
+	}
 	return p.finishPDF(ctx, url, content, data, "application/pdf", url, false, false, true)
 }
 

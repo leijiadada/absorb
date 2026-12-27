@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -180,8 +181,11 @@ func ExtractTextPagesFile(ctx context.Context, pdfPath string, first, last int) 
 	return res, nil
 }
 
-// PageNeedsOCR 判定单页文本层是否为空白扫描页或乱码页（有效字符 < 30 或乱码率 > 5%）。
+var pdfTextURL = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s<>]+`)
+
+// PageNeedsOCR 排除下载地址等 URL 后判定正文是否不足或乱码。
 func PageNeedsOCR(text string) bool {
+	text = pdfTextURL.ReplaceAllString(text, "")
 	var nonSpace int
 	for _, r := range text {
 		if !unicode.IsSpace(r) {
@@ -192,6 +196,24 @@ func PageNeedsOCR(text string) bool {
 		return true
 	}
 	return garbledRatio(text) > 0.05
+}
+
+// sparseWatermarkText 识别整本只有短水印/下载地址的扫描件文字层。
+// 保留短原生文档与含有效正文的混合 PDF，不因封面或空白页拒绝整本。
+func sparseWatermarkText(text string) bool {
+	if !pdfTextURL.MatchString(text) {
+		return false
+	}
+	pages := strings.Split(strings.TrimRight(text, "\f\r\n "), "\f")
+	if len(pages) < 3 {
+		return false
+	}
+	for _, page := range pages {
+		if !PageNeedsOCR(page) {
+			return false
+		}
+	}
+	return true
 }
 
 // RenderPageBatch 调用 pdftoppm -jpeg（保留 RGB 彩色通道）渲染 [first, last] 页到 tmpDir。

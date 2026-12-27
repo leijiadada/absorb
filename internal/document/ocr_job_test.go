@@ -221,3 +221,27 @@ func TestOCRRunnerCancelAndNotInstalled(t *testing.T) {
 		t.Fatalf("Cancel = (%+v, %v), want canceled", canceled, ok)
 	}
 }
+
+func TestOCRScanMetaIgnoresStaleCache(t *testing.T) {
+	st := newTestSQLiteStore(t)
+	path, url := makeFakeLocalPDF(t)
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := fmt.Sprintf("local:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+	ps := st.(OCRPageStore)
+	err = ps.SaveDocumentOCRPages(context.Background(), "app", "u1", url, []*storage.DocumentOCRPage{
+		{URL: url, PageNo: 1, FileHash: hash, OCRVersion: currentOCRVersion - 1, Text: "old"},
+		{URL: url, PageNo: 2, FileHash: "different-file", OCRVersion: currentOCRVersion, Text: "stale"},
+		{URL: url, PageNo: 3, FileHash: hash, OCRVersion: currentOCRVersion, Text: "valid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := &PrepareResult{}
+	NewService(st, nil, "app", "u1").attachScanMeta(context.Background(), url, res)
+	if res.RecognizedPages != "3" {
+		t.Fatalf("recognized pages = %q, want 3", res.RecognizedPages)
+	}
+}

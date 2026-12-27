@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	neturl "net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -166,7 +167,11 @@ func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start
 // attachScanMeta 在本地 PDF 命中 no_text 时补充总页数、OCR 组件状态与已有缓存页范围，
 // 便于扩展端直接渲染扫描件选页引导卡片。
 func (s *Service) attachScanMeta(ctx context.Context, rawURL string, res *PrepareResult) {
+	fileHash := ""
 	if path, err := extract.LocalFilePath(rawURL); err == nil {
+		if fi, err := os.Stat(path); err == nil {
+			fileHash = fmt.Sprintf("local:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+		}
 		if info, ierr := extract.ProbePDFInfoFile(ctx, path); ierr == nil && info.Pages > 0 {
 			res.TotalPages = info.Pages
 		}
@@ -179,7 +184,9 @@ func (s *Service) attachScanMeta(ctx context.Context, rawURL string, res *Prepar
 		if cached, err := ps.LoadDocumentOCRPages(ctx, s.app, s.user, rawURL); err == nil && len(cached) > 0 {
 			pages := make([]int, 0, len(cached))
 			for _, p := range cached {
-				pages = append(pages, p.PageNo)
+				if fileHash != "" && p.FileHash == fileHash && p.OCRVersion == currentOCRVersion {
+					pages = append(pages, p.PageNo)
+				}
 			}
 			res.RecognizedPages = extract.FormatPageRanges(pages)
 		}
