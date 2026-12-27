@@ -1,0 +1,18 @@
+{
+  "component": "rapidocr",
+  "version": "v0.2.0-ppocrv4-1",
+  "notes_url": "https://github.com/leijiadada/absorb/releases/tag/ocr-v0.2.0",
+  "artifacts": [
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "name": "rapidocr-v0.2.0-ppocrv4-1-win-x64.zip",
+      "urls": [
+        "https://github.com/leijiadada/absorb/releases/download/ocr-v0.2.0/rapidocr-v0.2.0-ppocrv4-1-win-x64.zip"
+      ],
+      "sha256": "7bccbc8ecbfa36268a4eb43777b38f54e7876d99d67356c2ab5e5f8b66b7f4e8",
+      "size": 77870900,
+      "entry": "RapidOCR-json.exe"
+    }
+  ]
+}
