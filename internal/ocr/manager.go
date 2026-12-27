@@ -58,6 +58,25 @@ type Status struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// DownloadInfo 是清单中当前平台的下载信息，大小为压缩包字节数。
+type DownloadInfo struct {
+	Version   string `json:"version"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
+// DownloadInfo 复用安装流程的清单校验与平台选择，不触发组件下载。
+func (m *Manager) DownloadInfo(ctx context.Context) (DownloadInfo, error) {
+	manifest, err := m.fetchManifest(ctx)
+	if err != nil {
+		return DownloadInfo{}, err
+	}
+	art, err := manifest.PickArtifact(m.goos, m.goarch)
+	if err != nil {
+		return DownloadInfo{}, err
+	}
+	return DownloadInfo{Version: manifest.Version, SizeBytes: art.Size}, nil
+}
+
 // currentRecord current.json 持久化结构，指向当前激活版本目录。
 type currentRecord struct {
 	Version   string `json:"version"`

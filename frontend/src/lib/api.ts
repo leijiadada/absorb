@@ -190,6 +190,7 @@ export interface OCRStatus {
 }
 
 export const getOCRStatus = (): Promise<OCRStatus> => app().GetOCRStatus()
+export const getOCRDownloadInfo = async (): Promise<{ version: string; sizeBytes: number }> => app().GetOCRDownloadInfo()
 export const installOCR = (): Promise<OCRStatus> => app().InstallOCR()
 export const importOCRZip = (): Promise<OCRStatus> => app().ImportOCRZip()
 export const cancelOCRInstall = (): Promise<OCRStatus> => app().CancelOCRInstall()

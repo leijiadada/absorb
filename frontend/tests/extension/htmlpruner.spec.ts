@@ -127,8 +127,8 @@ describe('html-pruner — spa-modal-noise 集成断言（真实噪音页）', ()
     expect((raw.match(/SA1081/g) || []).length).toBeGreaterThanOrEqual(100)
 
     const r = pruner.pruneHtml(html, new JSDOM('').window.document)
-    // 108 个隐藏块 / 5 万+ textContent 字符被剪（数量断言放宽到量级，防站点无关抖动）
-    expect(r.removed.length).toBeGreaterThan(80)
+    // 隐藏父容器整棵剪除后不再重复统计子节点，以去噪结果和文本量验证效果。
+    expect(r.removed.length).toBeGreaterThan(0)
     expect(r.removed.reduce((s, x) => s + x.textLen, 0)).toBeGreaterThan(40000)
 
     // 剪枝后：弹窗噪音归零，站点壳文本保留，转换产出从 3 万触顶回落到千字级

@@ -5,6 +5,7 @@ import {
   getSettings,
   saveSettings,
   getOCRStatus,
+  getOCRDownloadInfo,
   installOCR,
   importOCRZip,
   cancelOCRInstall,
@@ -43,6 +44,13 @@ const { view, checking, applying, progress, error, statusMessage, check, apply, 
 const ocr = ref<OCRStatus>({ state: 'not_installed', installed: false })
 const ocrBusy = ref(false)
 const ocrErr = ref('')
+const ocrDownloadBytes = ref(0)
+const ocrDownloadText = computed(() => {
+  const bytes = ocrDownloadBytes.value
+  return Number.isFinite(bytes) && bytes > 0
+    ? `按需下载 ${(bytes / (1024 * 1024)).toFixed(2)} MB，支持走上方网络代理`
+    : '按需下载，支持走上方网络代理'
+})
 let ocrPollTimer: number | null = null
 
 const ocrDiskText = computed(() => {
@@ -81,6 +89,10 @@ function startOcrPoll() {
 }
 
 async function refreshOcr() {
+  // 与状态查询独立，清单网络请求不会阻塞组件状态和离线导入入口。
+  void getOCRDownloadInfo().then(info => {
+    ocrDownloadBytes.value = info.sizeBytes
+  }).catch(() => { ocrDownloadBytes.value = 0 })
   try {
     const st = await getOCRStatus()
     ocr.value = st
@@ -381,7 +393,7 @@ async function toggleMemory() {
         </div>
 
         <div v-else class="mt-4 flex items-center justify-between gap-3 border-t border-brd pt-3">
-          <span class="text-xs text-muted">按需下载约 20 MB，支持走上方网络代理</span>
+          <span class="text-xs text-muted">{{ ocrDownloadText }}</span>
           <span class="flex items-center gap-2">
             <button type="button" class="btn btn-ghost" :disabled="ocrBusy" @click="onImportOcrZip">
               <FolderArchive :size="13" class="mr-1" />

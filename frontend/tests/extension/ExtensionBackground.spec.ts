@@ -8,10 +8,12 @@ function stubChrome() {
   const makePort = (): PortStub => ({
     postMessage: vi.fn(),
     onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
-    onDisconnect: { addListener: vi.fn() },
+    onDisconnect: { addListener: vi.fn(), removeListener: vi.fn() },
   })
   const chrome = {
     runtime: {
+      id: 'test-extension',
+      getURL: (path: string) => `chrome-extension://test-extension/${path}`,
       connectNative: vi.fn(() => {
         const p = makePort()
         ports.push(p)
@@ -34,7 +36,7 @@ function stubChrome() {
 interface PortStub {
   postMessage: ReturnType<typeof vi.fn>
   onMessage: { addListener: ReturnType<typeof vi.fn>; removeListener: ReturnType<typeof vi.fn> }
-  onDisconnect: { addListener: ReturnType<typeof vi.fn> }
+  onDisconnect: { addListener: ReturnType<typeof vi.fn>; removeListener: ReturnType<typeof vi.fn> }
 }
 
 async function loadBackground() {
@@ -76,6 +78,22 @@ describe('Native probe 应答', () => {
 })
 
 describe('get-port 应答过滤', () => {
+  it('拒绝普通网页 content script 与其他扩展查询桥端口', async () => {
+    const { chrome, port } = await loadBackground()
+    const listener = chrome.runtime.onMessage.addListener.mock.calls[0][0]
+    const respond = vi.fn()
+    for (const sender of [
+      {},
+      { id: chrome.runtime.id, url: 'https://example.com/' },
+      { id: 'foreign-extension', url: chrome.runtime.getURL('sidepanel/sidepanel.html') },
+    ]) {
+      expect(listener({ type: 'get-bridge-port' }, sender, respond)).toBeUndefined()
+    }
+    await flushMicrotasks()
+    expect(respond).not.toHaveBeenCalled()
+    expect(port.postMessage).not.toHaveBeenCalledWith({ type: 'get-port' })
+  })
+
   it('只认 type=bridge 的应答，probe-ack 等消息不误判', async () => {
     const { port, chrome } = await loadBackground()
     const runtimeListener = chrome.runtime.onMessage.addListener.mock.calls[0][0] as (
@@ -84,7 +102,10 @@ describe('get-port 应答过滤', () => {
       respond: (r: unknown) => void,
     ) => boolean
     const respond = vi.fn()
-    expect(runtimeListener({ type: 'get-bridge-port' }, {}, respond)).toBe(true)
+    expect(runtimeListener({ type: 'get-bridge-port' }, {
+      id: chrome.runtime.id,
+      url: chrome.runtime.getURL('sidepanel/sidepanel.html'),
+    }, respond)).toBe(true)
     // 端口钩子先查 storage.session（异步），需先刷空微任务，get-port 应答 listener 才注册
     await flushMicrotasks()
 

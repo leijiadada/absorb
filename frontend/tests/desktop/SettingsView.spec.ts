@@ -134,6 +134,37 @@ describe('记忆与代理', () => {
 })
 
 describe('本地离线 OCR 组件卡片', () => {
+  it('根据组件清单展示压缩包大小', async () => {
+    const w = mountSettings({
+      GetOCRDownloadInfo: () => Promise.resolve({ version: 'v0.2.0', sizeBytes: 77870900 }),
+    })
+    await settle()
+    expect(w.text()).toContain('按需下载 74.26 MB')
+    expect(w.text()).not.toContain('约 20 MB')
+    w.unmount()
+  })
+
+  it.each([0, -1, undefined])('清单未提供有效大小 %s 时不显示估算体积', async (sizeBytes) => {
+    const w = mountSettings({
+      GetOCRDownloadInfo: () => Promise.resolve({ version: 'v0.2.0', sizeBytes }),
+    })
+    await settle()
+    expect(w.text()).toContain('按需下载，支持走上方网络代理')
+    expect(w.text()).not.toContain('MB')
+    w.unmount()
+  })
+
+  it('清单不可用时仍展示状态和离线导入入口', async () => {
+    const w = mountSettings({
+      GetOCRDownloadInfo: () => Promise.reject(new Error('offline')),
+    })
+    await settle()
+    expect(w.text()).toContain('未安装')
+    expect(w.text()).toContain('导入离线包')
+    expect(w.text()).toContain('按需下载，支持走上方网络代理')
+    w.unmount()
+  })
+
   it('未安装时展示下载组件与导入离线包入口，点击下载触发 InstallOCR', async () => {
     const installMock = vi.fn(() =>
       Promise.resolve({ state: 'downloading', installed: false, percent: 15 }),

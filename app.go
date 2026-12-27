@@ -714,6 +714,14 @@ func (a *App) GetOCRStatus() ocr.Status {
 	return a.ocrMgr.Status()
 }
 
+// GetOCRDownloadInfo 返回清单中当前平台的组件下载大小。
+func (a *App) GetOCRDownloadInfo() (ocr.DownloadInfo, error) {
+	if a.ocrMgr == nil {
+		return ocr.DownloadInfo{}, errors.New("OCR 组件管理器未就绪")
+	}
+	return a.ocrMgr.DownloadInfo(a.opCtx())
+}
+
 // InstallOCR 启动本地 RapidOCR 组件异步按需下载安装。
 func (a *App) InstallOCR() (ocr.Status, error) {
 	if a.ocrMgr == nil {

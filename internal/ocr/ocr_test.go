@@ -79,6 +79,46 @@ func TestManifestValidateAndPick(t *testing.T) {
 	}
 }
 
+func TestManagerDownloadInfo(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		platform string
+		size     int64
+		status   int
+		wantErr  bool
+	}{
+		{"windows", "windows", 77870900, http.StatusOK, false},
+		{"size omitted", "windows", 0, http.StatusOK, false},
+		{"unsupported platform", "darwin", 77870900, http.StatusOK, true},
+		{"manifest unavailable", "windows", 0, http.StatusNotFound, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/ocr.json" {
+					t.Errorf("unexpected artifact download: %s", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_ = json.NewEncoder(w).Encode(Manifest{
+					Component: ComponentName, Version: "v0.2.0",
+					Artifacts: []Artifact{
+						{OS: "linux", Arch: "amd64", Name: "linux.zip", URLs: []string{"https://example.com/linux.zip"}, SHA256: strings.Repeat("a", 64), Size: 123, Entry: "rapidocr"},
+						{OS: "windows", Arch: "amd64", Name: "windows.zip", URLs: []string{"https://example.com/windows.zip"}, SHA256: strings.Repeat("b", 64), Size: tc.size, Entry: "RapidOCR-json.exe"},
+					},
+				})
+			}))
+			defer srv.Close()
+			m := NewManager(WithManifestURL(srv.URL+"/ocr.json"), WithAllowInsecureHTTP(true), WithPlatform(tc.platform, "amd64"))
+			info, err := m.DownloadInfo(context.Background())
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("DownloadInfo error = %v", err)
+			}
+			if !tc.wantErr && (info.Version != "v0.2.0" || info.SizeBytes != tc.size) {
+				t.Fatalf("DownloadInfo = %+v, want size %d", info, tc.size)
+			}
+		})
+	}
+}
+
 func TestManagerOnlineInstallAndUninstall(t *testing.T) {
 	t.Setenv("ABSORB_RAPIDOCR_BIN", "")
 	zipBytes, zipSHA := buildTestZip(t, map[string][]byte{
