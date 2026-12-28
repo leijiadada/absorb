@@ -131,6 +131,74 @@ describe('扫描件 OCR 文档卡交互', () => {
     expect(api.submitDocumentOCR).toHaveBeenLastCalledWith(url, 'TCP/IP', '80-95')
   })
 
+  it('后台补扫进度推送原地刷新不重置滚动条与输入焦点，检查点重绘也恢复滚动位置', async () => {
+    await start()
+    notify({
+      phase: 'continuing',
+      background: true,
+      donePages: 20,
+      totalTargetPages: 329,
+      totalRecognizedPages: 20,
+      percent: 6,
+      etaSec: 120,
+      result: { documentId: 'doc-bg-uuid', status: 'partial', charCount: 12000, totalPages: 329, recognizedPages: '1-20' },
+    })
+    await flushPromises()
+
+    button('优先识别其他页').click()
+    const panelBefore = document.querySelector<HTMLElement>('.db-panel')!
+    const inputBefore = document.querySelector<HTMLInputElement>('.db-ocr-input')!
+    panelBefore.scrollTop = 180
+    inputBefore.focus()
+    inputBefore.value = '80-'
+    inputBefore.setSelectionRange(3, 3)
+    inputBefore.dispatchEvent(new Event('input'))
+
+    // 1. 普通逐页进度推送（result 未变）：原地更新，不销毁 DOM，滚动与焦点纹丝不动
+    notify({
+      phase: 'continuing',
+      background: true,
+      donePages: 25,
+      totalTargetPages: 329,
+      totalRecognizedPages: 25,
+      percent: 8,
+      etaSec: 100,
+      result: { documentId: 'doc-bg-uuid', status: 'partial', charCount: 12000, totalPages: 329, recognizedPages: '1-20' },
+    })
+    expect(document.querySelector('.db-panel')).toBe(panelBefore)
+    expect(panelBefore.scrollTop).toBe(180)
+    expect(document.activeElement).toBe(inputBefore)
+    expect(document.querySelector('.db-bg-text')!.textContent).toContain('25/329')
+    expect(document.querySelector('.db-badge')!.textContent).toContain('25/329')
+
+    // 2. 检查点推送新 recognizedPages 触发全量重绘：scrollTop 与输入框焦点均被恢复
+    notify({
+      phase: 'continuing',
+      background: true,
+      donePages: 44,
+      totalTargetPages: 329,
+      totalRecognizedPages: 44,
+      percent: 13,
+      etaSec: 80,
+      result: { documentId: 'doc-bg-uuid', status: 'partial', charCount: 25000, totalPages: 329, recognizedPages: '1-44' },
+    })
+    const panelAfter = document.querySelector<HTMLElement>('.db-panel')!
+    const inputAfter = document.querySelector<HTMLInputElement>('.db-ocr-input')!
+    expect(panelAfter.scrollTop).toBe(180)
+    expect(document.activeElement).toBe(inputAfter)
+    expect(inputAfter.value).toBe('80-')
+    expect(document.body.textContent).toContain('1-44')
+
+    // 3. 全本完成后（status='ready'），此前展开的选页框应自动收起消失，不展示「重新读取」，已识别页简写为「全部 N 页」
+    done('1-329', 'ready')
+    await flushPromises()
+    expect(document.querySelector('.db-ocr-input')).toBeNull()
+    expect(document.body.textContent).not.toContain('开始识别')
+    expect(document.body.textContent).not.toContain('重新读取')
+    expect(document.body.textContent).toContain('全部 329 页')
+    expect(document.body.textContent).not.toContain('第 1-329 页')
+  })
+
   it('取消后恢复选页入口，保留草稿并可重新启动', async () => {
     await start()
     notify({ phase: 'ocr', donePages: 3, totalTargetPages: 20, percent: 15 })

@@ -2451,6 +2451,21 @@ button {
 .db-act-btn:hover { background: var(--primary-soft); }
 .db-act-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 
+/* 弱化次级文字按钮（普通文字层 PDF 的「重新读取」） */
+.db-link-btn {
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color .15s var(--ease);
+}
+
+.db-link-btn:hover { color: var(--text); }
+.db-link-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+
 /* 主操作胶囊（读取文档 / 重试） */
 .db-cta {
   padding: 9px 26px;

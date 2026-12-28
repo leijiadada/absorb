@@ -379,11 +379,11 @@ function renderPanel(type, name, state) {
       infoRow(t('docbar.rowName'), name),
       infoRow(t('docbar.rowChars'), t('docbar.chars', { chars: (rec.charCount || 0).toLocaleString() }))
     );
-    if (rec.ocrUsed && rec.recognizedPages) {
-      info.append(infoRow(t('docbar.rowPages'), t('docbar.pagesCoverage', {
-        pages: rec.recognizedPages,
-        total: rec.totalPages || '?',
-      })));
+    if (rec.ocrUsed && (rec.recognizedPages || rec.totalPages > 0)) {
+      const pageText = !partial && rec.totalPages > 0
+        ? t('docbar.pagesAll', { total: rec.totalPages })
+        : t('docbar.pagesCoverage', { pages: rec.recognizedPages, total: rec.totalPages || '?' });
+      info.append(infoRow(t('docbar.rowPages'), pageText));
     }
     info.append(infoRow(t('docbar.rowStatus'), partial ? t('docbar.statusPartial') : t('docbar.statusReady')));
     panel.append(info);
@@ -408,7 +408,9 @@ function renderPanel(type, name, state) {
       track.append(bar);
       bgCard.append(track);
       if (_ocr.notice) bgCard.append(el('div', 'db-ocr-notice', _ocr.notice));
-      if (_ocr.etaSec > 0) bgCard.append(el('div', 'db-hint', t('doccard.ocrEta', { sec: _ocr.etaSec })));
+      const etaEl = el('div', 'db-hint db-bg-eta', _ocr.etaSec > 0 ? t('doccard.ocrEta', { sec: _ocr.etaSec }) : '');
+      etaEl.hidden = !(_ocr.etaSec > 0);
+      bgCard.append(etaEl);
       panel.append(bgCard);
     }
 
@@ -431,7 +433,7 @@ function renderPanel(type, name, state) {
       panel.append(list);
     }
 
-    if (_showMoreOcr[url]) {
+    if (_showMoreOcr[url] && (partial || bgOcr)) {
       panel.append(buildOcrControls(url, rec, { jump: bgOcr }));
     }
 
@@ -445,11 +447,17 @@ function renderPanel(type, name, state) {
       });
       actions.append(more);
     }
-    const reread = el('button', 'db-act-btn', t('doccard.reread'));
-    reread.type = 'button';
-    reread.addEventListener('click', () => startRead());
-    actions.append(reread);
-    panel.append(actions);
+    // OCR 扫描件不展示「重新读取」（/api/page/prepare 仅抽文本层，会将已 OCR 文档打回 no_text）；
+    // 普通文字层 PDF 保留弱化入口用于同名文件更新或调整上限后重拉。
+    if (!rec.ocrUsed) {
+      const reread = el('button', 'db-link-btn', t('doccard.reread'));
+      reread.type = 'button';
+      reread.addEventListener('click', () => startRead());
+      actions.append(reread);
+    }
+    if (actions.childElementCount > 0) {
+      panel.append(actions);
+    }
     return panel;
   }
 
@@ -510,6 +518,45 @@ function clearMini() {
   _miniEl.textContent = '';
 }
 
+// 后台续扫进度推送原地局部更新：仅刷新进度文字、进度条与 ETA，避免整棵销毁重建
+// 导致 .db-panel 滚动条弹回顶部或打断用户在 .db-ocr-input 中输入页范围。
+function patchBackgroundProgress(url) {
+  if (!_container || !_current || _current.url !== url || _dismissed === url) return false;
+  if (docState(url) !== 'ready' || !isBackgroundOcr(url)) return false;
+  if (_container.dataset.renderUrl !== url || _container.dataset.renderState !== 'ready' || _container.dataset.renderBg !== '1') {
+    return false;
+  }
+  const rec = _cards[url];
+  const done = _ocr.totalRecognizedPages || _ocr.donePages || 0;
+  const total = _ocr.totalTargetPages || (rec && rec.totalPages) || 1;
+  const pct = Math.max(0, Math.min(100, Number(_ocr.percent) || 0));
+
+  const badgeEl = _container.querySelector('.db-badge');
+  if (badgeEl) badgeEl.textContent = t('doccard.ocrBgBadge', { done, total });
+
+  if (_expanded) {
+    const bgCard = _container.querySelector('.db-bg-card');
+    if (!bgCard) return false;
+    const textEl = bgCard.querySelector('.db-bg-text');
+    if (textEl) textEl.textContent = t('doccard.ocrBgRunning', { done, total });
+    const barEl = bgCard.querySelector('.db-progress-bar');
+    if (barEl) barEl.style.transform = `scaleX(${pct / 100})`;
+    const pauseEl = bgCard.querySelector('.db-bg-pause');
+    if (pauseEl) pauseEl.disabled = !!_ocr.canceling;
+    const etaEl = bgCard.querySelector('.db-bg-eta');
+    if (etaEl) {
+      if (_ocr.etaSec > 0) {
+        etaEl.hidden = false;
+        etaEl.textContent = t('doccard.ocrEta', { sec: _ocr.etaSec });
+      } else {
+        etaEl.hidden = true;
+        etaEl.textContent = '';
+      }
+    }
+  }
+  return true;
+}
+
 function render() {
   if (!_container || !_current) return;
   const url = _current.url;
@@ -517,19 +564,35 @@ function render() {
   const type = detectDocType(url) || DOC_TYPES.pdf;
   const name = title || filenameFromUrl(url);
   const state = docState(url);
+  const bgOcr = state === 'ready' && isBackgroundOcr(url);
 
   // × 隐藏态：完整工具栏隐藏，迷你圆标进 composer 操作行
   if (_dismissed === url) {
     _container.hidden = true;
     _container.textContent = '';
+    delete _container.dataset.renderUrl;
+    delete _container.dataset.renderState;
+    delete _container.dataset.renderBg;
     _container.classList.remove('expanded');
     renderMini(type);
     return;
   }
 
+  // 全量重建前快照同文档面板的滚动位置与页范围输入框焦点，重建后恢复防跳顶/丢焦点
+  const sameDoc = _container.dataset.renderUrl === url;
+  const oldPanel = sameDoc ? _container.querySelector('.db-panel') : null;
+  const prevScrollTop = oldPanel ? oldPanel.scrollTop : 0;
+  const oldInput = sameDoc ? _container.querySelector('.db-ocr-input') : null;
+  const hadInputFocus = !!(oldInput && document.activeElement === oldInput);
+  const selStart = hadInputFocus ? oldInput.selectionStart : null;
+  const selEnd = hadInputFocus ? oldInput.selectionEnd : null;
+
   clearMini();
   _container.textContent = '';
   _container.hidden = false;
+  _container.dataset.renderUrl = url;
+  _container.dataset.renderState = state;
+  _container.dataset.renderBg = bgOcr ? '1' : '0';
   _container.classList.toggle('expanded', _expanded);
   _container.append(renderBar(type, name, state));
   // 展开面板：收起态不渲染内容（动画由 .db-expand 的 grid-rows 过渡承担）
@@ -538,6 +601,20 @@ function render() {
   if (_expanded) clip.appendChild(renderPanel(type, name, state));
   expand.appendChild(clip);
   _container.append(expand);
+
+  if (sameDoc && _expanded) {
+    const newPanel = _container.querySelector('.db-panel');
+    if (newPanel && prevScrollTop > 0) newPanel.scrollTop = prevScrollTop;
+    if (hadInputFocus) {
+      const newInput = _container.querySelector('.db-ocr-input');
+      if (newInput) {
+        newInput.focus({ preventScroll: true });
+        if (selStart !== null && selEnd !== null) {
+          try { newInput.setSelectionRange(selStart, selEnd); } catch { /* ignore */ }
+        }
+      }
+    }
+  }
 }
 
 // ---------- 读取流程 ----------
@@ -607,6 +684,9 @@ function sleep(ms) {
 function applyOcrResult(url, title, prevCard, res) {
   if (!res || !res.documentId) return;
   delete _ocrDraftRange[url];
+  if (res.status === 'ready') {
+    delete _showMoreOcr[url];
+  }
   _cards[url] = {
     url,
     documentId: res.documentId || '',
@@ -632,6 +712,7 @@ async function trackOCRJob(seq, url, title, prevCard, jobId, abortCtrl) {
     jobId,
     (snap) => {
       if (!_ocr || _ocr.seq !== seq || _ocr.url !== url) return;
+      const prevBg = _ocr.background;
       _ocr.phase = snap.phase || 'ocr';
       _ocr.background = !!snap.background || snap.phase === 'continuing';
       _ocr.currentPage = snap.currentPage || 0;
@@ -640,13 +721,25 @@ async function trackOCRJob(seq, url, title, prevCard, jobId, abortCtrl) {
       _ocr.totalRecognizedPages = snap.totalRecognizedPages || _ocr.totalRecognizedPages || 0;
       _ocr.percent = snap.percent || 0;
       _ocr.etaSec = snap.etaSec || 0;
+      let resultChanged = false;
       if (snap.result && snap.result.documentId) {
-        applyOcrResult(url, title, _cards[url] || prevCard, snap.result);
-        if (snap.result.documentId !== savedDocId || (snap.result.recognizedPages || '') !== savedPages) {
+        const nextPages = snap.result.recognizedPages || '';
+        const prevCardNow = _cards[url];
+        resultChanged = !prevCardNow ||
+          prevCardNow.state !== 'ready' ||
+          prevCardNow.documentId !== snap.result.documentId ||
+          (prevCardNow.recognizedPages || '') !== nextPages ||
+          (prevCardNow.charCount || 0) !== (snap.result.charCount || 0) ||
+          (prevCardNow.serverStatus || '') !== (snap.result.status || 'partial');
+        applyOcrResult(url, title, prevCardNow || prevCard, snap.result);
+        if (snap.result.documentId !== savedDocId || nextPages !== savedPages) {
           savedDocId = snap.result.documentId;
-          savedPages = snap.result.recognizedPages || '';
+          savedPages = nextPages;
           saveCards();
         }
+      }
+      if (!resultChanged && prevBg && _ocr.background && patchBackgroundProgress(url)) {
+        return;
       }
       render();
     },
