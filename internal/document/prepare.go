@@ -39,25 +39,39 @@ type Service struct {
 	app, user    string
 	st           Store
 	extractor    extract.Extractor
-	embedder     retrieval.Embedder // nil 时仅构建词法索引
-	pipe         *pkgdoc.Pipeline   // 摄入管线（提取编排 + 公网策略终审）
-	ocrInstalled func() bool        // 可选：检测本地 OCR 组件是否已安装（供 no_text 返回引导元信息）
+	embedder     retrieval.Embedder                                   // nil 时仅构建词法索引
+	pipe         *pkgdoc.Pipeline                                     // 摄入管线（提取编排 + 公网策略终审）
+	ocrInstalled func() bool                                          // 可选：检测本地 OCR 组件是否已安装（供 no_text 返回引导元信息）
+	fetchBytes   func(ctx context.Context, rawURL string) ([]byte, error) // 可选：远程扫描件 no_text 时探测页数与缓存指纹
+	probeInfo    func(ctx context.Context, pdfPath string) (extract.PDFInfo, error)
 }
 
 // NewService 构建文档准备服务。extractor 为 PDF 提取器（未来格式经同一接缝注入）。
 func NewService(st Store, ex extract.Extractor, app, user string) *Service {
+	var fetchBytes func(ctx context.Context, rawURL string) ([]byte, error)
+	if pex, ok := ex.(*extract.PDFExtractor); ok && pex != nil && pex.Fetch != nil {
+		fetchBytes = pex.Fetch.FetchBytes
+	}
 	return &Service{
 		app: app, user: user, st: st, extractor: ex,
 		pipe: pkgdoc.New(
 			pkgdoc.WithExtractor(ex),
 			pkgdoc.WithFetchPolicy(fetchhttp.DefaultFetchPolicy()),
 		),
+		fetchBytes: fetchBytes,
+		probeInfo:  extract.ProbePDFInfoFile,
 	}
 }
 
 // WithOCRInstalledFunc 注入 OCR 组件安装状态探测函数（用于 no_text 响应附带引导元信息）。
 func (s *Service) WithOCRInstalledFunc(fn func() bool) *Service {
 	s.ocrInstalled = fn
+	return s
+}
+
+// WithFetchBytesFunc 注入远程 PDF 字节下载函数（供远程扫描件 no_text 探测页数与缓存指纹）。
+func (s *Service) WithFetchBytesFunc(fn func(ctx context.Context, rawURL string) ([]byte, error)) *Service {
+	s.fetchBytes = fn
 	return s
 }
 
@@ -117,6 +131,9 @@ func (s *Service) Prepare(ctx context.Context, rawURL, title string) (*PrepareRe
 		}
 		slog.Warn("[Absorb] document prepare failed",
 			"url", url, "status", base.Status, "dur", time.Since(start).Round(time.Millisecond), "msg", base.Message)
+		if base.Status == extract.StatusNoText {
+			s.attachScanMeta(ctx, url, &base)
+		}
 		return &base, nil
 	}
 	d := bundle.Doc
@@ -164,16 +181,36 @@ func (s *Service) prepareLocalFile(ctx context.Context, url, title string, start
 		res.Marks, res.Diagnostics, url, title, start, base)
 }
 
-// attachScanMeta 在本地 PDF 命中 no_text 时补充总页数、OCR 组件状态与已有缓存页范围，
-// 便于扩展端直接渲染扫描件选页引导卡片。
+// attachScanMeta 在 PDF 命中 no_text 时补充总页数、OCR 组件状态与已有缓存页范围，
+// 便于扩展端直接渲染扫描件选页引导卡片（同时覆盖本地 file:// 与远程 http(s)://）。
 func (s *Service) attachScanMeta(ctx context.Context, rawURL string, res *PrepareResult) {
 	fileHash := ""
-	if path, err := extract.LocalFilePath(rawURL); err == nil {
-		if fi, err := os.Stat(path); err == nil {
-			fileHash = fmt.Sprintf("local:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+	probe := s.probeInfo
+	if probe == nil {
+		probe = extract.ProbePDFInfoFile
+	}
+	if u, perr := neturl.Parse(rawURL); perr == nil && u.Scheme == "file" {
+		if path, err := extract.LocalFilePath(rawURL); err == nil {
+			if fi, err := os.Stat(path); err == nil {
+				fileHash = fmt.Sprintf("local:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+			}
+			if info, ierr := probe(ctx, path); ierr == nil && info.Pages > 0 {
+				res.TotalPages = info.Pages
+			}
 		}
-		if info, ierr := extract.ProbePDFInfoFile(ctx, path); ierr == nil && info.Pages > 0 {
-			res.TotalPages = info.Pages
+	} else if perr == nil && (u.Scheme == "http" || u.Scheme == "https") && s.fetchBytes != nil {
+		if data, derr := s.fetchBytes(ctx, rawURL); derr == nil && len(data) > 0 {
+			sum := sha256.Sum256(data)
+			fileHash = "sha256:" + hex.EncodeToString(sum[:])
+			if tmpDir, terr := os.MkdirTemp("", "absorb-scan-meta-*"); terr == nil {
+				defer os.RemoveAll(tmpDir)
+				tmpPath := tmpDir + string(os.PathSeparator) + "source.pdf"
+				if werr := os.WriteFile(tmpPath, data, 0o600); werr == nil {
+					if info, ierr := probe(ctx, tmpPath); ierr == nil && info.Pages > 0 {
+						res.TotalPages = info.Pages
+					}
+				}
+			}
 		}
 	}
 	if s.ocrInstalled != nil {
@@ -197,11 +234,19 @@ func (s *Service) attachScanMeta(ctx context.Context, rawURL string, res *Prepar
 // 守卫 → 正文库 + documents 锚点 + 索引 → 组装 ready 结果（含动态建议提问）。
 func (s *Service) persist(ctx context.Context, content, contentType, finalURL string, truncated bool,
 	marks []extract.HeadingMark, diagnostics string, url, title string, start time.Time, base PrepareResult) (*PrepareResult, error) {
+	return s.persistWithOptions(ctx, content, contentType, finalURL, truncated, marks, diagnostics, url, title, start, base, false)
+}
+
+// persistWithOptions 同 persist，支持 skipEmbed=true 仅刷正文与 FTS5 词法索引
+// （供后台 OCR 增量检查点使用，避免频繁全量重算云端向量）。
+func (s *Service) persistWithOptions(ctx context.Context, content, contentType, finalURL string, truncated bool,
+	marks []extract.HeadingMark, diagnostics string, url, title string, start time.Time, base PrepareResult, skipEmbed bool) (*PrepareResult, error) {
 	text := content
 	if strings.TrimSpace(text) == "" {
 		base.Status, base.Message = extract.StatusNoText, "未提取到文本内容（可能是扫描件或图片型 PDF）"
 		slog.Warn("[Absorb] document prepare empty text",
 			"url", url, "dur", time.Since(start).Round(time.Millisecond))
+		s.attachScanMeta(ctx, url, &base)
 		return &base, nil
 	}
 
@@ -235,7 +280,11 @@ func (s *Service) persist(ctx context.Context, content, contentType, finalURL st
 		return nil, fmt.Errorf("保存文档正文失败: %w", err)
 	}
 	// 构建检索索引（派生数据，失败仅标记 failed，不影响本次准备结果）。
-	s.BuildIndex(ctx, base.DocumentID, dc)
+	if skipEmbed {
+		s.BuildLexicalIndex(ctx, base.DocumentID, dc)
+	} else {
+		s.BuildIndex(ctx, base.DocumentID, dc)
+	}
 	slog.Info("[Absorb] document prepared",
 		"url", url, "status", status, "type", contentType, "chars", charCount,
 		"bytes", dc.ByteSize, "dur", time.Since(start).Round(time.Millisecond), "extractor", diagnostics)

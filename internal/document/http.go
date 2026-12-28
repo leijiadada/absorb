@@ -33,6 +33,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /api/page/prepare", corsPreflight)
 	if a.ocr != nil {
 		mux.HandleFunc("POST /api/page/prepare/ocr", a.submitOCR)
+		mux.HandleFunc("GET /api/page/prepare/jobs", a.getActiveOCRJob)
 		mux.HandleFunc("GET /api/page/prepare/jobs/{id}", a.getOCRJob)
 		mux.HandleFunc("GET /api/page/prepare/jobs/{id}/events", a.streamOCRJob)
 		mux.HandleFunc("POST /api/page/prepare/jobs/{id}/cancel", a.cancelOCRJob)
@@ -93,6 +94,17 @@ func (a *API) submitOCR(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, snap)
+}
+
+func (a *API) getActiveOCRJob(w http.ResponseWriter, req *http.Request) {
+	setCORS(w)
+	u := req.URL.Query().Get("url")
+	snap, ok := a.ocr.ActiveByURL(u)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"active": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"active": true, "job": snap})
 }
 
 func (a *API) getOCRJob(w http.ResponseWriter, req *http.Request) {

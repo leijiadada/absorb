@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -154,6 +155,18 @@ func (d *docTextIndex) pageOf(offset int) int {
 	return sort.Search(len(d.pages), func(i int) bool { return d.pages[i] > offset })
 }
 
+// pageOfChunk 按片段首个非空白字符偏移定位物理页码，跳过前导空白与未识别页的 \f 占位符。
+func (d *docTextIndex) pageOfChunk(startOffset int, content string) int {
+	lead := 0
+	for _, r := range content {
+		if !unicode.IsSpace(r) {
+			break
+		}
+		lead++
+	}
+	return d.pageOf(startOffset + lead)
+}
+
 // pageText 取第 p 页（1-based）文本；越界返回 false。
 func (d *docTextIndex) pageText(p int) (string, bool) {
 	if p < 1 || p > len(d.pages) {
@@ -242,7 +255,7 @@ func NewSearchDocumentTool() tool.CallableTool {
 		if len(st.documentIDs) == 1 && len(final) > 0 {
 			if idx, err := st.textIndex(ctx); err == nil && idx.paginated {
 				for i := range final {
-					final[i].Page = idx.pageOf(final[i].StartOffset)
+					final[i].Page = idx.pageOfChunk(final[i].StartOffset, final[i].Content)
 				}
 			}
 		}
@@ -361,6 +374,11 @@ func (st *searchState) readPages(ctx context.Context, in searchDocumentInput) (s
 			fmt.Fprintf(&b, "（已到文档末尾，共 %d 页）\n", len(idx.pages))
 			break
 		}
+		if strings.TrimSpace(txt) == "" {
+			fmt.Fprintf(&b, "—— 第 %d 页 ——\n（该页暂无文本内容，可能为空白页或尚未进行 OCR 识别）\n\n", p)
+			stats.pagesReturned++
+			continue
+		}
 		rs := []rune(txt)
 		remain := readBudgetRunes - runes
 		if remain <= 0 {
@@ -422,7 +440,8 @@ func renderHits(hits []storage.DocumentChunkHit) string {
 		hitsOfDoc := groups[docID]
 		fmt.Fprintf(&b, "【资料 %d】%s（%d 条片段）\n", i+1, titles[docID], len(hitsOfDoc))
 		for _, h := range hitsOfDoc {
-			content := []rune(h.Content)
+			trimmed := strings.TrimSpace(h.Content)
+			content := []rune(trimmed)
 			if len(content) > hitContentRunes {
 				content = content[:hitContentRunes]
 			}
@@ -435,7 +454,7 @@ func renderHits(hits []storage.DocumentChunkHit) string {
 			} else if h.Page > 0 {
 				fmt.Fprintf(&b, "  · p%d\n", h.Page)
 			}
-			b.WriteString("  " + strings.TrimSpace(string(content)) + "\n")
+			b.WriteString("  " + string(content) + "\n")
 		}
 		b.WriteString("\n")
 	}

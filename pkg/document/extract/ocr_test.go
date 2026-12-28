@@ -235,3 +235,19 @@ func TestRapidOCRPoolLifecycle(t *testing.T) {
 		t.Fatalf("expected worker to be reclaimed after idle timeout")
 	}
 }
+
+func TestRapidOCRPoolSetThreads(t *testing.T) {
+	pool := NewRapidOCRPool(RapidOCRPoolConfig{NumThreads: 4})
+	defer pool.Close()
+	if got := pool.Threads(); got != 4 {
+		t.Fatalf("initial threads = %d, want 4", got)
+	}
+	pool.SetThreads(2)
+	if got := pool.Threads(); got != 2 {
+		t.Fatalf("after SetThreads(2) = %d, want 2", got)
+	}
+	pool.SetThreads(0)
+	if got := pool.Threads(); got < 1 {
+		t.Fatalf("after SetThreads(0) = %d, want >= 1", got)
+	}
+}

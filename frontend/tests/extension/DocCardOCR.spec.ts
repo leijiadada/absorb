@@ -3,8 +3,8 @@ import { flushPromises } from '@vue/test-utils'
 
 const api = vi.hoisted(() => ({
   prepareDocument: vi.fn(), getOCRStatus: vi.fn(), startOCRInstall: vi.fn(),
-  cancelOCRInstall: vi.fn(), submitDocumentOCR: vi.fn(), cancelDocumentOCR: vi.fn(),
-  streamDocumentOCR: vi.fn(),
+  cancelOCRInstall: vi.fn(), submitDocumentOCR: vi.fn(), getActiveDocumentOCR: vi.fn(),
+  cancelDocumentOCR: vi.fn(), streamDocumentOCR: vi.fn(),
 }))
 vi.mock('../../../extension/sidepanel/js/extension-api.js', () => api)
 
@@ -31,6 +31,7 @@ beforeEach(async () => {
   })
   api.prepareDocument.mockResolvedValue({ status: 'no_text', totalPages: 329, ocrInstalled: true })
   api.getOCRStatus.mockResolvedValue({ installed: true })
+  api.getActiveDocumentOCR.mockResolvedValue(null)
   api.submitDocumentOCR.mockResolvedValue({ jobId: 'job-1' })
   api.cancelDocumentOCR.mockResolvedValue({ phase: 'canceled' })
   api.streamDocumentOCR.mockImplementation((_id, onEvent, signal) => new Promise((resolve, reject) => {
@@ -48,12 +49,12 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 async function start() {
-  button('识别所选页').click()
+  button('开始识别').click()
   await flushPromises()
 }
 
-function done(pages = '1-20') {
-  const snapshot = { phase: 'done', result: { documentId: 'document-uuid', status: 'partial', charCount: 12000, totalPages: 329, recognizedPages: pages, suggestions: ['网络协议是什么？', '分层有什么作用？'] } }
+function done(pages = '1-20', status = 'partial') {
+  const snapshot = { phase: 'done', result: { documentId: 'document-uuid', status, charCount: 12000, totalPages: 329, recognizedPages: pages, suggestions: ['网络协议是什么？', '分层有什么作用？'] } }
   notify(snapshot)
   finish(snapshot)
 }
@@ -72,8 +73,62 @@ describe('扫描件 OCR 文档卡交互', () => {
     expect(await doccard.readyDocumentId(url)).toBe('document-uuid')
     button('网络协议是什么？→').click()
     expect(ask).toHaveBeenCalledWith('网络协议是什么？')
-    button('识别更多页').click()
+    button('继续识别剩余页').click()
     expect(document.querySelector<HTMLInputElement>('.db-ocr-input')!.value).toBe('21-40')
+  })
+
+  it('优先段完成后立即解锁提问并展示后台补扫进度条与暂停控制', async () => {
+    await start()
+    notify({
+      phase: 'continuing',
+      background: true,
+      donePages: 20,
+      totalTargetPages: 329,
+      totalRecognizedPages: 20,
+      percent: 6,
+      etaSec: 120,
+      result: { documentId: 'doc-bg-uuid', status: 'partial', charCount: 12000, totalPages: 329, recognizedPages: '1-20', suggestions: ['网络协议是什么？', '分层有什么作用？'] },
+    })
+    await flushPromises()
+    expect(await doccard.readyDocumentId(url)).toBe('doc-bg-uuid')
+    expect(document.body.textContent).toContain('后台补扫中 · 已完成 20/329 页')
+    button('网络协议是什么？→').click()
+    expect(ask).toHaveBeenCalledWith('网络协议是什么？')
+
+    // 点暂停：取消后台任务但保留已识别文档与文档 ID
+    api.cancelDocumentOCR.mockResolvedValueOnce({
+      phase: 'canceled',
+      result: { documentId: 'doc-bg-uuid', status: 'partial', charCount: 15000, totalPages: 329, recognizedPages: '1-25' },
+    })
+    button('暂停').click()
+    await flushPromises()
+    expect(api.cancelDocumentOCR).toHaveBeenCalledWith('job-1')
+    expect(await doccard.readyDocumentId(url)).toBe('doc-bg-uuid')
+    expect(document.body.textContent).toContain('已暂停后台识别')
+    expect(document.body.textContent).toContain('1-25')
+    expect(button('继续识别剩余页')).toBeTruthy()
+  })
+
+  it('后台补扫中支持同文档插队优先识别指定页', async () => {
+    await start()
+    notify({
+      phase: 'continuing',
+      background: true,
+      donePages: 20,
+      totalTargetPages: 329,
+      totalRecognizedPages: 20,
+      percent: 6,
+      result: { documentId: 'doc-bg-uuid', status: 'partial', charCount: 12000, totalPages: 329, recognizedPages: '1-20' },
+    })
+    await flushPromises()
+    button('优先识别其他页').click()
+    const input = document.querySelector<HTMLInputElement>('.db-ocr-input')!
+    input.value = '80-95'
+    input.dispatchEvent(new Event('input'))
+    api.submitDocumentOCR.mockResolvedValueOnce({ jobId: 'job-2' })
+    button('优先识别').click()
+    await flushPromises()
+    expect(api.submitDocumentOCR).toHaveBeenLastCalledWith(url, 'TCP/IP', '80-95')
   })
 
   it('取消后恢复选页入口，保留草稿并可重新启动', async () => {
@@ -94,7 +149,7 @@ describe('扫描件 OCR 文档卡交互', () => {
     await start()
     done(pages)
     await flushPromises()
-    button('识别更多页').click()
+    button('继续识别剩余页').click()
     expect(document.querySelector<HTMLInputElement>('.db-ocr-input')!.value).toBe(expected)
   })
 
@@ -102,13 +157,13 @@ describe('扫描件 OCR 文档卡交互', () => {
     await start()
     done()
     await flushPromises()
-    button('识别更多页').click()
+    button('继续识别剩余页').click()
     await start()
     button('取消').click()
     await flushPromises()
     expect(await doccard.readyDocumentId(url)).toBe('document-uuid')
     expect(document.body.textContent).toContain('1-20')
-    expect(button('识别更多页')).toBeTruthy()
+    expect(button('继续识别剩余页')).toBeTruthy()
   })
 
   it('提交失败显示阶段并恢复选页入口', async () => {
@@ -116,7 +171,7 @@ describe('扫描件 OCR 文档卡交互', () => {
     await start()
     expect(document.body.textContent).toContain('提交 OCR 识别任务失败')
     expect(document.querySelector('.db-progress')).toBeNull()
-    expect(button('识别所选页')).toBeTruthy()
+    expect(button('开始识别')).toBeTruthy()
   })
 
   it('增量识别进度流失败后保留已有文档并显示错误', async () => {
@@ -124,7 +179,7 @@ describe('扫描件 OCR 文档卡交互', () => {
     done()
     await flushPromises()
     api.streamDocumentOCR.mockRejectedValue(new Error('任务已提交，读取 OCR 进度流中断；恢复 OCR 任务进度失败'))
-    button('识别更多页').click()
+    button('继续识别剩余页').click()
     await start()
     expect(await doccard.readyDocumentId(url)).toBe('document-uuid')
     expect(document.body.textContent).toContain('读取 OCR 进度流中断')

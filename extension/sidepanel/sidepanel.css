@@ -2523,3 +2523,50 @@ button {
   transform-origin: left center;
   transition: transform .2s var(--ease);
 }
+
+/* 后台自动续扫轻量状态条（挂载于已就绪面板内，不阻塞问答） */
+.db-bg-card {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.db-bg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.db-bg-text {
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.db-bg-pause {
+  flex-shrink: 0;
+  padding: 2px 10px;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background .15s var(--ease);
+}
+
+.db-bg-pause:hover { background: var(--primary-soft); }
+.db-bg-pause:disabled { opacity: .5; cursor: default; }
+
+.db-bg-card .db-progress {
+  margin-top: 6px;
+  height: 4px;
+}
+
+.db-bg-card .db-hint {
+  margin-top: 5px;
+  font-size: 11px;
+}

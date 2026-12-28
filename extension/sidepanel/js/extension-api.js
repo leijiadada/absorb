@@ -138,6 +138,17 @@ export async function submitDocumentOCR(url, title, pageRange, forceOcr = false)
   });
 }
 
+// 查询指定 URL 当前是否已有活跃中的 OCR 任务（侧边栏关闭重开或切回时自动恢复后台进度）
+export async function getActiveDocumentOCR(url) {
+  if (!url) return null;
+  try {
+    const data = await ocrJSON('active_lookup', '/api/page/prepare/jobs?url=' + encodeURIComponent(url));
+    return data && data.active && data.job ? data.job : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function cancelDocumentOCR(jobId) {
   if (!jobId) return null;
   return ocrJSON('cancel', '/api/page/prepare/jobs/' + encodeURIComponent(jobId) + '/cancel', {

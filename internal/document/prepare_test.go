@@ -7,6 +7,8 @@ package document
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -265,5 +267,80 @@ func TestPagePrepareHTTP(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 204 {
 		t.Fatalf("OPTIONS status = %d, want 204", resp.StatusCode)
+	}
+}
+
+func TestPrepareRemoteNoTextAttachesScanMeta(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	// 使用公网 IP 字面量绕过离线 DNS 依赖，同时真实走过公网 SSRF 校验链路
+	const remoteScanURL = "https://93.184.216.34/scan.pdf"
+	rawPDF := []byte("%PDF-1.4\n%remote-scan-sample\n")
+	sum := sha256.Sum256(rawPDF)
+	fileHash := "sha256:" + hex.EncodeToString(sum[:])
+
+	ps := st.(OCRPageStore)
+	if err := ps.SaveDocumentOCRPages(ctx, "app", "user", remoteScanURL, []*storage.DocumentOCRPage{
+		{URL: remoteScanURL, PageNo: 1, FileHash: fileHash, OCRVersion: currentOCRVersion, Text: "p1"},
+		{URL: remoteScanURL, PageNo: 2, FileHash: fileHash, OCRVersion: currentOCRVersion, Text: "p2"},
+		{URL: remoteScanURL, PageNo: 3, FileHash: "sha256:stale", OCRVersion: currentOCRVersion, Text: "stale"},
+	}); err != nil {
+		t.Fatalf("SaveDocumentOCRPages: %v", err)
+	}
+
+	fx := &fakeExtractor{err: &extract.Error{Status: extract.StatusNoText, Message: "扫描件"}}
+	svc := NewService(st, fx, "app", "user").
+		WithOCRInstalledFunc(func() bool { return false }).
+		WithFetchBytesFunc(func(_ context.Context, _ string) ([]byte, error) { return rawPDF, nil })
+	svc.probeInfo = func(_ context.Context, _ string) (extract.PDFInfo, error) {
+		return extract.PDFInfo{Pages: 100}, nil
+	}
+
+	res, err := svc.Prepare(ctx, remoteScanURL, "远程扫描书")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if res.Status != extract.StatusNoText {
+		t.Fatalf("status = %s, want no_text", res.Status)
+	}
+	if res.TotalPages != 100 {
+		t.Fatalf("totalPages = %d, want 100", res.TotalPages)
+	}
+	if res.OCRInstalled == nil || *res.OCRInstalled {
+		t.Fatalf("ocrInstalled = %v, want false", res.OCRInstalled)
+	}
+	if res.RecognizedPages != "1-2" {
+		t.Fatalf("recognizedPages = %q, want 1-2", res.RecognizedPages)
+	}
+
+	// 空文本经 persist 兜底判为 no_text 时同样补全扫描元信息
+	fxEmpty := &fakeExtractor{res: &extract.Result{Content: "   \n  ", ContentType: "application/pdf"}}
+	svcEmpty := NewService(st, fxEmpty, "app", "user").
+		WithOCRInstalledFunc(func() bool { return false }).
+		WithFetchBytesFunc(func(_ context.Context, _ string) ([]byte, error) { return rawPDF, nil })
+	svcEmpty.probeInfo = func(_ context.Context, _ string) (extract.PDFInfo, error) {
+		return extract.PDFInfo{Pages: 100}, nil
+	}
+	resEmpty, err := svcEmpty.Prepare(ctx, remoteScanURL, "远程扫描书")
+	if err != nil {
+		t.Fatalf("Prepare empty: %v", err)
+	}
+	if resEmpty.Status != extract.StatusNoText || resEmpty.TotalPages != 100 || resEmpty.RecognizedPages != "1-2" {
+		t.Fatalf("empty no_text scan meta mismatch: %+v", resEmpty)
+	}
+
+	// 下载探测失败时仍安全返回 no_text 与 ocrInstalled，不报错不匹配旧缓存
+	svcFail := NewService(st, fx, "app", "user").
+		WithOCRInstalledFunc(func() bool { return true }).
+		WithFetchBytesFunc(func(_ context.Context, _ string) ([]byte, error) { return nil, errors.New("network") })
+	res2, err := svcFail.Prepare(ctx, remoteScanURL, "远程扫描书")
+	if err != nil {
+		t.Fatalf("Prepare fail-probe: %v", err)
+	}
+	if res2.Status != extract.StatusNoText || res2.TotalPages != 0 || res2.RecognizedPages != "" {
+		t.Fatalf("unexpected fallback result: %+v", res2)
+	}
+	if res2.OCRInstalled == nil || !*res2.OCRInstalled {
+		t.Fatalf("ocrInstalled = %v, want true", res2.OCRInstalled)
 	}
 }

@@ -51,12 +51,13 @@ type RapidOCRPoolConfig struct {
 type RapidOCRPool struct {
 	cfg RapidOCRPoolConfig
 
-	mu        sync.Mutex
-	worker    *rapidOCRProcess
-	workerBin string
-	pagesUsed int
-	idleTimer *time.Timer
-	closed    bool
+	mu            sync.Mutex
+	worker        *rapidOCRProcess
+	workerBin     string
+	workerThreads int
+	pagesUsed     int
+	idleTimer     *time.Timer
+	closed        bool
 }
 
 // NewRapidOCRPool 构建常驻 RapidOCR 子进程池（不立即拉起进程，首次 Recognize 时懒启动）。
@@ -79,6 +80,24 @@ func NewRapidOCRPool(cfg RapidOCRPoolConfig) *RapidOCRPool {
 	return &RapidOCRPool{cfg: cfg}
 }
 
+// SetThreads 动态调整识别线程数（<=0 恢复默认值）；仅当线程数实际变化时，
+// 下一次 Recognize 才会重启常驻子进程以应用新 --numThread，避免频繁重建。
+func (p *RapidOCRPool) SetThreads(n int) {
+	if n <= 0 {
+		n = defaultOCRThreads()
+	}
+	p.mu.Lock()
+	p.cfg.NumThreads = n
+	p.mu.Unlock()
+}
+
+// Threads 返回当前配置的目标线程数。
+func (p *RapidOCRPool) Threads() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cfg.NumThreads
+}
+
 // Recognize 识别单张图片。空白页（code=101）返回 nil, nil。
 func (p *RapidOCRPool) Recognize(ctx context.Context, imagePath string) ([]OCRBlock, error) {
 	if ctx == nil {
@@ -99,10 +118,11 @@ func (p *RapidOCRPool) Recognize(ctx context.Context, imagePath string) ([]OCRBl
 		return nil, errors.New("ocr: RapidOCR 组件未安装")
 	}
 
-	// 二进制路径变更（升级/重装）或已达单进程页数上限时主动回收重启
-	if p.worker != nil && (p.workerBin != bin || p.pagesUsed >= p.cfg.MaxPagesPerProcess) {
+	// 二进制路径变更（升级/重装）、线程数切换（前台/后台节流）或达单进程页数上限时主动回收重启
+	if p.worker != nil && (p.workerBin != bin || p.workerThreads != p.cfg.NumThreads || p.pagesUsed >= p.cfg.MaxPagesPerProcess) {
 		_ = p.worker.close()
 		p.worker = nil
+		p.workerThreads = 0
 		p.pagesUsed = 0
 	}
 	if p.worker == nil {
@@ -112,6 +132,7 @@ func (p *RapidOCRPool) Recognize(ctx context.Context, imagePath string) ([]OCRBl
 		}
 		p.worker = proc
 		p.workerBin = bin
+		p.workerThreads = p.cfg.NumThreads
 		p.pagesUsed = 0
 	}
 

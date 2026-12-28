@@ -15,9 +15,11 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,22 +30,25 @@ import (
 )
 
 const (
-	currentOCRVersion = 2 // 排除 URL 水印，重新识别旧版误判为 text_layer 的页。
-	defaultOCRBatch   = 8
-	maxRetainedJobs   = 64
-	retainedJobTTL    = 30 * time.Minute
+	currentOCRVersion        = 2 // 排除 URL 水印，重新识别旧版误判为 text_layer 的页。
+	defaultOCRBatch          = 8
+	defaultPriorityAllPages  = 20 // 传 "all" 时先将前 20 页作优先段立即可用，再后台续扫剩余页
+	defaultCheckpointPages   = 20 // 后台续扫每累积完成 20 页刷新一次正文与 FTS5 词法索引
+	maxRetainedJobs          = 64
+	retainedJobTTL           = 30 * time.Minute
 )
 
 // 异步 OCR 任务阶段枚举。
 const (
-	JobPhaseQueued    = "queued"
-	JobPhaseProbing   = "probing"
-	JobPhaseRendering = "rendering"
-	JobPhaseOCR       = "ocr"
-	JobPhaseIndexing  = "indexing"
-	JobPhaseDone      = "done"
-	JobPhaseFailed    = "failed"
-	JobPhaseCanceled  = "canceled"
+	JobPhaseQueued     = "queued"
+	JobPhaseProbing    = "probing"
+	JobPhaseRendering  = "rendering"
+	JobPhaseOCR        = "ocr"
+	JobPhaseIndexing   = "indexing"
+	JobPhaseContinuing = "continuing" // 优先段已落库可用，正在后台降线程自动续扫剩余页
+	JobPhaseDone       = "done"
+	JobPhaseFailed     = "failed"
+	JobPhaseCanceled   = "canceled"
 )
 
 var (
@@ -67,9 +72,10 @@ type OCRRunConfig struct {
 
 // OCRDeps OCRRunner 外部依赖与可测试接缝。
 type OCRDeps struct {
-	BinResolver func() string
-	ConfigFn    func() OCRRunConfig
-	FetchBytes  func(ctx context.Context, rawURL string) ([]byte, error)
+	BinResolver     func() string
+	ConfigFn        func() OCRRunConfig
+	FetchBytes      func(ctx context.Context, rawURL string) ([]byte, error)
+	CheckpointPages int // 后台续扫检查点页数间隔（<=0 默认 defaultCheckpointPages）
 
 	// 以下为可选测试注入钩子，nil 时使用 extract 包生产实现。
 	ProbeInfo   func(ctx context.Context, pdfPath string) (extract.PDFInfo, error)
@@ -78,30 +84,42 @@ type OCRDeps struct {
 	PageOCR     extract.PageOCR
 }
 
+// threadTuner 可选线程动态调整接口（RapidOCRPool 实现，供前台/后台降线程节流）。
+type threadTuner interface {
+	SetThreads(n int)
+}
+
 // OCRJobRequest 提交异步 OCR 任务的入参。
 type OCRJobRequest struct {
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	PageRange string `json:"pageRange"` // 如 "1-20"、"1,3,17-19" 或 "all"
-	ForceOCR  bool   `json:"forceOcr,omitempty"`
+	URL          string `json:"url"`
+	Title        string `json:"title"`
+	PageRange    string `json:"pageRange"` // 如 "1-20"、"10-50"、"1,3,17-19" 或 "all"
+	ForceOCR     bool   `json:"forceOcr,omitempty"`
+	AutoContinue *bool  `json:"autoContinue,omitempty"` // 缺省/true=优先段完成后后台降线程自动续扫全本；false=仅扫指定页范围
+}
+
+func (r OCRJobRequest) shouldAutoContinue() bool {
+	return r.AutoContinue == nil || *r.AutoContinue
 }
 
 // OCRJobSnapshot 任务实时状态快照（供 GET 轮询与 SSE 事件帧共用）。
 type OCRJobSnapshot struct {
-	JobID            string         `json:"jobId"`
-	URL              string         `json:"url"`
-	Title            string         `json:"title,omitempty"`
-	PageRange        string         `json:"pageRange"`
-	Phase            string         `json:"phase"`
-	TotalPDFPages    int            `json:"totalPdfPages,omitempty"`
-	CurrentPage      int            `json:"currentPage,omitempty"`
-	DonePages        int            `json:"donePages"`
-	TotalTargetPages int            `json:"totalTargetPages"`
-	CachedPages      int            `json:"cachedPages,omitempty"`
-	Percent          int            `json:"percent"`
-	ETASec           int            `json:"etaSec,omitempty"`
-	Result           *PrepareResult `json:"result,omitempty"`
-	Error            string         `json:"error,omitempty"`
+	JobID                string         `json:"jobId"`
+	URL                  string         `json:"url"`
+	Title                string         `json:"title,omitempty"`
+	PageRange            string         `json:"pageRange"`
+	Phase                string         `json:"phase"`
+	Background           bool           `json:"background,omitempty"`
+	TotalPDFPages        int            `json:"totalPdfPages,omitempty"`
+	CurrentPage          int            `json:"currentPage,omitempty"`
+	DonePages            int            `json:"donePages"`
+	TotalTargetPages     int            `json:"totalTargetPages"`
+	TotalRecognizedPages int            `json:"totalRecognizedPages,omitempty"`
+	CachedPages          int            `json:"cachedPages,omitempty"`
+	Percent              int            `json:"percent"`
+	ETASec               int            `json:"etaSec,omitempty"`
+	Result               *PrepareResult `json:"result,omitempty"`
+	Error                string         `json:"error,omitempty"`
 }
 
 // IsTerminal 是否已进入终态（done / failed / canceled）。
@@ -110,11 +128,13 @@ func (s OCRJobSnapshot) IsTerminal() bool {
 }
 
 type ocrJob struct {
-	mu       sync.Mutex
-	snap     OCRJobSnapshot
-	cancel   context.CancelFunc
-	finished time.Time
-	subs     map[chan OCRJobSnapshot]struct{}
+	mu        sync.Mutex
+	snap      OCRJobSnapshot
+	cancel    context.CancelFunc
+	done      chan struct{}
+	preempted atomic.Bool
+	finished  time.Time
+	subs      map[chan OCRJobSnapshot]struct{}
 }
 
 func (j *ocrJob) snapshot() OCRJobSnapshot {
@@ -173,14 +193,17 @@ func (j *ocrJob) subscribe() (OCRJobSnapshot, chan OCRJobSnapshot, func()) {
 }
 
 // OCRRunner 管理扫描件 PDF 异步 OCR 任务队列与常驻 RapidOCR 子进程池。
+// 同一时刻仅允许一个活跃任务运行；提交新任务时自动取消并等待旧任务退出
+// （支持同文档插队与跨文档抢占，避免并发争池或旧任务覆写新落库结果）。
 type OCRRunner struct {
 	svc       *Service
 	deps      OCRDeps
 	ownedPool *extract.RapidOCRPool
 	engine    extract.PageOCR
 
-	mu   sync.Mutex
-	jobs map[string]*ocrJob
+	mu        sync.Mutex
+	jobs      map[string]*ocrJob
+	activeJob *ocrJob
 }
 
 // NewOCRRunner 构建异步 OCR 编排器。
@@ -228,6 +251,8 @@ func (r *OCRRunner) Close() error {
 }
 
 // Submit 校验请求并启动后台 OCR 任务，立即返回初始快照。
+// 若已有活跃任务在运行（同文档插队或另一文档后台续扫），先取消旧任务，
+// 新任务在后台协程内等待旧任务彻底退出后再开始执行，确保单池独占且落库无竞态。
 func (r *OCRRunner) Submit(req OCRJobRequest) (*OCRJobSnapshot, error) {
 	rawURL := strings.TrimSpace(req.URL)
 	if rawURL == "" {
@@ -250,6 +275,7 @@ func (r *OCRRunner) Submit(req OCRJobRequest) (*OCRJobSnapshot, error) {
 	id := uuid.NewString()
 	job := &ocrJob{
 		cancel: cancel,
+		done:   make(chan struct{}),
 		snap: OCRJobSnapshot{
 			JobID:     id,
 			URL:       rawURL,
@@ -259,21 +285,81 @@ func (r *OCRRunner) Submit(req OCRJobRequest) (*OCRJobSnapshot, error) {
 		},
 	}
 
+	var prev *ocrJob
 	r.mu.Lock()
 	r.pruneJobsLocked()
+	if r.activeJob != nil {
+		old := r.activeJob
+		old.mu.Lock()
+		oldTerminal := old.snap.IsTerminal()
+		oldURL := old.snap.URL
+		oldCancel := old.cancel
+		old.mu.Unlock()
+		if !oldTerminal {
+			if oldURL == rawURL {
+				old.preempted.Store(true)
+			}
+			if oldCancel != nil {
+				oldCancel()
+			}
+			prev = old
+		}
+	}
 	r.jobs[id] = job
+	r.activeJob = job
 	r.mu.Unlock()
 
 	req.URL = rawURL
 	req.Title = strings.TrimSpace(req.Title)
 	req.PageRange = pageRange
 	go func() {
+		defer close(job.done)
 		defer cancel()
+		defer func() {
+			r.mu.Lock()
+			if r.activeJob == job {
+				r.activeJob = nil
+			}
+			r.mu.Unlock()
+		}()
+		if prev != nil {
+			select {
+			case <-prev.done:
+			case <-ctx.Done():
+				job.update(func(s *OCRJobSnapshot) {
+					if !s.IsTerminal() {
+						s.Phase = JobPhaseCanceled
+						s.Background = false
+						s.ETASec = 0
+					}
+				})
+				return
+			}
+		}
 		r.runJob(ctx, job, req)
 	}()
 
 	snap := job.snapshot()
 	return &snap, nil
+}
+
+// ActiveByURL 返回指定 URL 当前运行中（非终态）的活跃任务快照，供扩展端重开面板后自动重连进度。
+func (r *OCRRunner) ActiveByURL(rawURL string) (*OCRJobSnapshot, bool) {
+	target := strings.TrimSpace(rawURL)
+	if target == "" {
+		return nil, false
+	}
+	r.mu.Lock()
+	job := r.activeJob
+	r.mu.Unlock()
+	if job == nil {
+		return nil, false
+	}
+	snap := job.snapshot()
+	if snap.IsTerminal() || snap.URL != target {
+		return nil, false
+	}
+	return &snap, true
 }
 
 // Get 返回指定任务最新快照。
@@ -314,14 +400,24 @@ func (r *OCRRunner) Cancel(jobID string) (*OCRJobSnapshot, bool) {
 	job.mu.Unlock()
 	if !terminal && cancel != nil {
 		cancel()
-		job.update(func(s *OCRJobSnapshot) {
-			if !s.IsTerminal() {
-				s.Phase = JobPhaseCanceled
-				s.ETASec = 0
-			}
-		})
 	}
 	snap := job.snapshot()
+	if !snap.IsTerminal() {
+		// 等待最多 200ms 让 runJob 收尾并附带最新已落库结果；超时仍立即返回 canceled 快照不卡接口
+		select {
+		case <-job.done:
+			snap = job.snapshot()
+		case <-time.After(200 * time.Millisecond):
+			job.update(func(s *OCRJobSnapshot) {
+				if !s.IsTerminal() {
+					s.Phase = JobPhaseCanceled
+					s.Background = false
+					s.ETASec = 0
+				}
+			})
+			snap = job.snapshot()
+		}
+	}
 	return &snap, true
 }
 
@@ -338,17 +434,19 @@ func (r *OCRRunner) validateURL(rawURL string) error {
 
 func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) {
 	start := time.Now()
-	fail := func(err error) {
+	fail := func(err error, bg bool) {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 			job.update(func(s *OCRJobSnapshot) {
 				s.Phase = JobPhaseCanceled
+				s.Background = false
 				s.ETASec = 0
 			})
 			return
 		}
-		slog.Warn("[Absorb] ocr job failed", "job", job.snap.JobID, "url", req.URL, "err", err)
+		slog.Warn("[Absorb] ocr job failed", "job", job.snap.JobID, "url", req.URL, "background", bg, "err", err)
 		job.update(func(s *OCRJobSnapshot) {
 			s.Phase = JobPhaseFailed
+			s.Background = false
 			s.Error = err.Error()
 			s.ETASec = 0
 		})
@@ -358,7 +456,7 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 
 	tmpDir, err := os.MkdirTemp("", "absorb-ocr-job-*")
 	if err != nil {
-		fail(fmt.Errorf("创建临时目录失败: %w", err))
+		fail(fmt.Errorf("创建临时目录失败: %w", err), false)
 		return
 	}
 	defer os.RemoveAll(tmpDir)
@@ -366,23 +464,18 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 	// 1. 解析 PDF 本地路径与源指纹（本地文件直传路径不吃堆内存；远程下载落盘临时文件）
 	pdfPath, fileHash, err := r.preparePDFFile(ctx, req.URL, tmpDir)
 	if err != nil {
-		fail(err)
+		fail(err, false)
 		return
 	}
 
 	// 2. 探测页数、尺寸与打开密码状态
 	info, err := r.probeInfo(ctx, pdfPath)
 	if err != nil {
-		fail(err)
+		fail(err, false)
 		return
 	}
 	if info.Encrypted {
-		fail(errors.New("文档受密码保护或已加密，暂不支持 OCR 提取"))
-		return
-	}
-	targetPages, err := extract.ParsePageRange(req.PageRange, info.Pages)
-	if err != nil {
-		fail(err)
+		fail(errors.New("文档受密码保护或已加密，暂不支持 OCR 提取"), false)
 		return
 	}
 
@@ -399,6 +492,239 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 		}
 	}
 
+	// 4. 规划优先段与后台自动续扫段（优先段 → 向后顺扫 → 回扫前段补全）
+	priorityPages, err := resolvePriorityPages(req.PageRange, info.Pages, cachedMap, req.shouldAutoContinue())
+	if err != nil {
+		fail(err, false)
+		return
+	}
+	var tailPages, headPages []int
+	if req.shouldAutoContinue() {
+		tailPages, headPages = planAutoContinuePages(priorityPages, info.Pages, cachedMap, req.ForceOCR)
+	}
+
+	cfg := r.runConfig()
+	effDPI := extract.EffectiveDPI(cfg.DPI, info.WidthPt, info.HeightPt, cfg.MaxSidePx)
+	fgThreads, bgThreads := resolveOCRThreads(cfg.Threads)
+
+	// 5. 阶段一（前台优先段）：全速识别并立即落库建索引（含 Embedding），让用户第一时间可提问
+	r.setEngineThreads(fgThreads)
+	_, err = r.processStagePages(ctx, job, req, info, pdfPath, fileHash, effDPI, cfg.BatchSize, tmpDir,
+		priorityPages, cachedMap, pageStore, hasPageStore, false, 0, nil)
+	if err != nil {
+		fail(err, false)
+		return
+	}
+
+	job.update(func(s *OCRJobSnapshot) {
+		s.Phase = JobPhaseIndexing
+		s.ETASec = 0
+	})
+	prioRes, err := r.persistCachedPages(ctx, req, info, cachedMap, start, false)
+	if err != nil {
+		fail(err, false)
+		return
+	}
+
+	remainingTotal := len(tailPages) + len(headPages)
+	if remainingTotal == 0 {
+		job.update(func(s *OCRJobSnapshot) {
+			s.Phase = JobPhaseDone
+			s.Background = false
+			s.Percent = 100
+			s.DonePages = len(priorityPages)
+			s.TotalTargetPages = len(priorityPages)
+			s.TotalRecognizedPages = len(cachedMap)
+			s.ETASec = 0
+			s.Result = prioRes
+		})
+		return
+	}
+
+	// 6. 阶段二 + 三（后台自动续扫：先向后顺扫，再回扫前段补齐整本）
+	// 立即下发优先段结果解锁提问，同时切低线程节流继续后台补全。
+	job.update(func(s *OCRJobSnapshot) {
+		s.Phase = JobPhaseContinuing
+		s.Background = true
+		s.DonePages = len(cachedMap)
+		s.TotalTargetPages = info.Pages
+		s.TotalRecognizedPages = len(cachedMap)
+		s.Percent = calcPercent(len(cachedMap), info.Pages)
+		s.ETASec = 0
+		s.Result = prioRes
+	})
+
+	r.setEngineThreads(bgThreads)
+	checkpointInterval := r.deps.CheckpointPages
+	if checkpointInterval <= 0 {
+		checkpointInterval = defaultCheckpointPages
+	}
+	dirtySincePersist := 0
+	flushCheckpoint := func(flushCtx context.Context, skipEmbed bool) (*PrepareResult, error) {
+		res, perr := r.persistCachedPages(flushCtx, req, info, cachedMap, start, skipEmbed)
+		if perr != nil {
+			return nil, perr
+		}
+		dirtySincePersist = 0
+		return res, nil
+	}
+	onPageDone := func(added int) {
+		dirtySincePersist += added
+		if dirtySincePersist >= checkpointInterval {
+			if cpRes, cerr := flushCheckpoint(ctx, true); cerr == nil {
+				job.update(func(s *OCRJobSnapshot) {
+					s.Result = cpRes
+					s.TotalRecognizedPages = len(cachedMap)
+				})
+			} else if ctx.Err() == nil {
+				slog.Warn("[Absorb] background ocr checkpoint persist failed", "url", req.URL, "err", cerr)
+			}
+		}
+	}
+
+	bgSegments := [][]int{tailPages, headPages}
+	for _, seg := range bgSegments {
+		if len(seg) == 0 {
+			continue
+		}
+		_, berr := r.processStagePages(ctx, job, req, info, pdfPath, fileHash, effDPI, cfg.BatchSize, tmpDir,
+			seg, cachedMap, pageStore, hasPageStore, true, info.Pages, onPageDone)
+		if berr != nil {
+			// 被用户暂停或跨文档抢占时，若距上次检查点有新增页，快速做一次词法收尾落库（同文档插队无需多刷一次）
+			if (ctx.Err() != nil || errors.Is(berr, context.Canceled)) && dirtySincePersist > 0 && !job.preempted.Load() {
+				flushCtx, flushCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				if partialRes, ferr := flushCheckpoint(flushCtx, true); ferr == nil {
+					job.update(func(s *OCRJobSnapshot) {
+						s.Result = partialRes
+						s.TotalRecognizedPages = len(cachedMap)
+					})
+				}
+				flushCancel()
+			}
+			fail(berr, true)
+			return
+		}
+	}
+
+	// 整本识别完成：补齐最终全文落库 + 完整 Embedding，状态由 partial 升为 ready
+	finalRes, err := flushCheckpoint(ctx, false)
+	if err != nil {
+		fail(err, true)
+		return
+	}
+	job.update(func(s *OCRJobSnapshot) {
+		s.Phase = JobPhaseDone
+		s.Background = false
+		s.DonePages = info.Pages
+		s.TotalTargetPages = info.Pages
+		s.TotalRecognizedPages = len(cachedMap)
+		s.Percent = 100
+		s.ETASec = 0
+		s.Result = finalRes
+	})
+}
+
+// resolvePriorityPages 解析优先段目标页；当开启自动续扫且 pageRange="all" 时，
+// 仅把前 defaultPriorityAllPages 个未缓存页作为优先段快速入库，其余归入后台续扫。
+func resolvePriorityPages(pageRange string, totalPages int, cachedMap map[int]*storage.DocumentOCRPage, autoContinue bool) ([]int, error) {
+	if autoContinue && strings.EqualFold(strings.TrimSpace(pageRange), "all") {
+		var uncached []int
+		for p := 1; p <= totalPages; p++ {
+			if _, ok := cachedMap[p]; !ok {
+				uncached = append(uncached, p)
+				if len(uncached) >= defaultPriorityAllPages {
+					break
+				}
+			}
+		}
+		if len(uncached) > 0 {
+			return uncached, nil
+		}
+		// 全部已缓存：走标准全本解析直接复用缓存
+	}
+	return extract.ParsePageRange(pageRange, totalPages)
+}
+
+// planAutoContinuePages 基于优先段规划后台自动续扫顺序：
+// 先向后顺扫（max(priority)+1 .. totalPages），再回扫前面跳过或未覆盖的页（1 .. max(priority)-1）。
+func planAutoContinuePages(priorityPages []int, totalPages int, cachedMap map[int]*storage.DocumentOCRPage, forceOCR bool) (tailPages, headPages []int) {
+	if totalPages <= 0 || len(priorityPages) == 0 {
+		return nil, nil
+	}
+	prioSet := make(map[int]struct{}, len(priorityPages))
+	maxPrio := 0
+	for _, p := range priorityPages {
+		prioSet[p] = struct{}{}
+		if p > maxPrio {
+			maxPrio = p
+		}
+	}
+	skip := func(p int) bool {
+		if _, inPrio := prioSet[p]; inPrio {
+			return true
+		}
+		if !forceOCR {
+			if _, ok := cachedMap[p]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	for p := maxPrio + 1; p <= totalPages; p++ {
+		if !skip(p) {
+			tailPages = append(tailPages, p)
+		}
+	}
+	for p := 1; p < maxPrio; p++ {
+		if !skip(p) {
+			headPages = append(headPages, p)
+		}
+	}
+	return tailPages, headPages
+}
+
+func resolveOCRThreads(configured int) (fg, bg int) {
+	fg = configured
+	if fg <= 0 {
+		fg = runtime.NumCPU() / 2
+		if fg < 1 {
+			fg = 1
+		}
+		if fg > 4 {
+			fg = 4
+		}
+	}
+	bg = fg / 2
+	if bg < 1 {
+		bg = 1
+	}
+	return fg, bg
+}
+
+func (r *OCRRunner) setEngineThreads(n int) {
+	if tuner, ok := r.engine.(threadTuner); ok {
+		tuner.SetThreads(n)
+	}
+}
+
+// processStagePages 对单阶段有序页列表执行：缓存复用 → 文本层分流 → 分批渲染与 RapidOCR 识别。
+// background=true 时进度以整本总页数 totalBookPages 为分母，并保持 Phase=JobPhaseContinuing。
+func (r *OCRRunner) processStagePages(
+	ctx context.Context,
+	job *ocrJob,
+	req OCRJobRequest,
+	info extract.PDFInfo,
+	pdfPath, fileHash string,
+	effDPI, batchSize int,
+	tmpDir string,
+	targetPages []int,
+	cachedMap map[int]*storage.DocumentOCRPage,
+	pageStore OCRPageStore,
+	hasPageStore bool,
+	background bool,
+	totalBookPages int,
+	onPageDone func(added int),
+) (int, error) {
 	var todoPages []int
 	cachedHit := 0
 	for _, p := range targetPages {
@@ -412,24 +738,33 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 	}
 
 	doneCount := cachedHit
-	job.update(func(s *OCRJobSnapshot) {
-		s.TotalPDFPages = info.Pages
-		s.TotalTargetPages = len(targetPages)
-		s.CachedPages = cachedHit
-		s.DonePages = doneCount
-		s.Percent = calcPercent(doneCount, len(targetPages))
-	})
+	progressCounts := func() (done, total int) {
+		if background {
+			return len(cachedMap), totalBookPages
+		}
+		return doneCount, len(targetPages)
+	}
+	if !background {
+		job.update(func(s *OCRJobSnapshot) {
+			s.TotalPDFPages = info.Pages
+			s.TotalTargetPages = len(targetPages)
+			s.CachedPages = cachedHit
+			s.DonePages = doneCount
+			s.TotalRecognizedPages = len(cachedMap)
+			s.Percent = calcPercent(doneCount, len(targetPages))
+		})
+	}
 
-	// 4. 混合型 PDF 按页分流：先抽文本层，仅对空白/乱码页走 OCR
+	// 混合型 PDF 按页分流：先抽文本层，仅对空白/乱码页走 OCR
 	var ocrTargets []int
+	newlyAdded := 0
 	if req.ForceOCR {
 		ocrTargets = todoPages
 	} else if len(todoPages) > 0 {
 		var textLayerBatch []*storage.DocumentOCRPage
 		for _, span := range extract.GroupContiguousPages(todoPages) {
 			if ctx.Err() != nil {
-				fail(ctx.Err())
-				return
+				return newlyAdded, ctx.Err()
 			}
 			got, terr := r.extractText(ctx, pdfPath, span[0], span[1])
 			if terr != nil {
@@ -456,38 +791,44 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 				cachedMap[p] = row
 				textLayerBatch = append(textLayerBatch, row)
 				doneCount++
+				newlyAdded++
 			}
 		}
 		if hasPageStore && len(textLayerBatch) > 0 {
 			_ = pageStore.SaveDocumentOCRPages(ctx, r.svc.app, r.svc.user, req.URL, textLayerBatch)
 		}
+		done, total := progressCounts()
 		job.update(func(s *OCRJobSnapshot) {
-			s.DonePages = doneCount
-			s.Percent = calcPercent(doneCount, len(targetPages))
+			s.DonePages = done
+			s.TotalTargetPages = total
+			s.TotalRecognizedPages = len(cachedMap)
+			s.Percent = calcPercent(done, total)
 		})
+		if onPageDone != nil && len(textLayerBatch) > 0 {
+			onPageDone(len(textLayerBatch))
+		}
 	}
 
-	// 5. 分批渲染 + RapidOCR 逐页识别 + 每批即时落缓存（取消/中断可断点续传）
-	cfg := r.runConfig()
-	effDPI := extract.EffectiveDPI(cfg.DPI, info.WidthPt, info.HeightPt, cfg.MaxSidePx)
+	// 分批渲染 + RapidOCR 逐页识别 + 每批即时落缓存（取消/中断可断点续传）
 	ocrStart := time.Now()
 	ocrCompleted := 0
-
 	if len(ocrTargets) > 0 {
-		batches := extract.SplitPageBatches(extract.GroupContiguousPages(ocrTargets), cfg.BatchSize)
+		batches := extract.SplitPageBatches(extract.GroupContiguousPages(ocrTargets), batchSize)
 		for _, span := range batches {
 			if ctx.Err() != nil {
-				fail(ctx.Err())
-				return
+				return newlyAdded, ctx.Err()
 			}
 			job.update(func(s *OCRJobSnapshot) {
-				s.Phase = JobPhaseRendering
+				if background {
+					s.Phase = JobPhaseContinuing
+				} else {
+					s.Phase = JobPhaseRendering
+				}
 				s.CurrentPage = span[0]
 			})
 			rendered, rerr := r.renderBatch(ctx, pdfPath, effDPI, span[0], span[1], tmpDir)
 			if rerr != nil {
-				fail(rerr)
-				return
+				return newlyAdded, rerr
 			}
 
 			var batchRows []*storage.DocumentOCRPage
@@ -496,11 +837,14 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 					if hasPageStore && len(batchRows) > 0 {
 						_ = pageStore.SaveDocumentOCRPages(context.Background(), r.svc.app, r.svc.user, req.URL, batchRows)
 					}
-					fail(ctx.Err())
-					return
+					return newlyAdded, ctx.Err()
 				}
 				job.update(func(s *OCRJobSnapshot) {
-					s.Phase = JobPhaseOCR
+					if background {
+						s.Phase = JobPhaseContinuing
+					} else {
+						s.Phase = JobPhaseOCR
+					}
 					s.CurrentPage = rp.Page
 				})
 				blocks, oerr := r.engine.Recognize(ctx, rp.Path)
@@ -509,8 +853,7 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 					if hasPageStore && len(batchRows) > 0 {
 						_ = pageStore.SaveDocumentOCRPages(context.Background(), r.svc.app, r.svc.user, req.URL, batchRows)
 					}
-					fail(oerr)
-					return
+					return newlyAdded, oerr
 				}
 				layout := extract.AssembleOCRLayout(blocks)
 				row := &storage.DocumentOCRPage{
@@ -526,6 +869,7 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 				batchRows = append(batchRows, row)
 				doneCount++
 				ocrCompleted++
+				newlyAdded++
 
 				eta := 0
 				remainingOCR := len(ocrTargets) - ocrCompleted
@@ -536,9 +880,12 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 						eta = 1
 					}
 				}
+				done, total := progressCounts()
 				job.update(func(s *OCRJobSnapshot) {
-					s.DonePages = doneCount
-					s.Percent = calcPercent(doneCount, len(targetPages))
+					s.DonePages = done
+					s.TotalTargetPages = total
+					s.TotalRecognizedPages = len(cachedMap)
+					s.Percent = calcPercent(done, total)
 					s.ETASec = eta
 				})
 			}
@@ -548,29 +895,44 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 					slog.Warn("[Absorb] save ocr page cache failed", "url", req.URL, "err", serr)
 				}
 			}
+			if onPageDone != nil && len(batchRows) > 0 {
+				onPageDone(len(batchRows))
+			}
 		}
 	}
+	return newlyAdded, nil
+}
 
-	// 6. 合并该文档全部已识别页（含历史补扫页）→ 后处理 → 落库 + FTS5 + Embedding
-	job.update(func(s *OCRJobSnapshot) {
-		s.Phase = JobPhaseIndexing
-		s.ETASec = 0
-	})
-
+// persistCachedPages 将该文档全部已识别页按物理页码对齐拼接并落库建索引。
+func (r *OCRRunner) persistCachedPages(
+	ctx context.Context,
+	req OCRJobRequest,
+	info extract.PDFInfo,
+	cachedMap map[int]*storage.DocumentOCRPage,
+	start time.Time,
+	skipEmbed bool,
+) (*PrepareResult, error) {
 	allPageNos := make([]int, 0, len(cachedMap))
 	for p := range cachedMap {
-		allPageNos = append(allPageNos, p)
+		if p >= 1 {
+			allPageNos = append(allPageNos, p)
+		}
 	}
 	sort.Ints(allPageNos)
 
-	pageTexts := make([]string, 0, len(allPageNos))
+	// 按物理页码构建完整分页槽位（1..totalSlots），未识别页保留空串占位，
+	// 确保 \f 分页序与原 PDF 物理页码 1:1 对齐（避免跳过前页或跳页补扫导致下游页码错位）。
+	totalSlots := info.Pages
+	if len(allPageNos) > 0 && allPageNos[len(allPageNos)-1] > totalSlots {
+		totalSlots = allPageNos[len(allPageNos)-1]
+	}
+	pageTexts := make([]string, totalSlots)
 	for _, p := range allPageNos {
-		pageTexts = append(pageTexts, cachedMap[p].Text)
+		pageTexts[p-1] = cachedMap[p].Text
 	}
 	joined := strings.Join(pageTexts, "\f")
 	if strings.TrimSpace(joined) == "" {
-		fail(errors.New("所选页范围未识别出有效文字（可能是纯空白页或纯图片无文字页）"))
-		return
+		return nil, errors.New("所选页范围未识别出有效文字（可能是纯空白页或纯图片无文字页）")
 	}
 
 	truncated := len(allPageNos) < info.Pages
@@ -584,22 +946,15 @@ func (r *OCRRunner) runJob(ctx context.Context, job *ocrJob, req OCRJobRequest) 
 		URL:        req.URL,
 		Title:      title,
 	}
-	prepRes, err := r.svc.persist(ctx, res.Content, res.ContentType, res.FinalURL, res.Truncated,
-		res.Marks, res.Diagnostics, req.URL, title, start, base)
+	prepRes, err := r.svc.persistWithOptions(ctx, res.Content, res.ContentType, res.FinalURL, res.Truncated,
+		res.Marks, res.Diagnostics, req.URL, title, start, base, skipEmbed)
 	if err != nil {
-		fail(err)
-		return
+		return nil, err
 	}
 	prepRes.TotalPages = info.Pages
 	prepRes.RecognizedPages = extract.FormatPageRanges(allPageNos)
 	prepRes.OCRUsed = true
-
-	job.update(func(s *OCRJobSnapshot) {
-		s.Phase = JobPhaseDone
-		s.Percent = 100
-		s.ETASec = 0
-		s.Result = prepRes
-	})
+	return prepRes, nil
 }
 
 func (r *OCRRunner) preparePDFFile(ctx context.Context, rawURL, tmpDir string) (pdfPath, fileHash string, err error) {

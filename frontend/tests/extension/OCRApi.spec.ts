@@ -4,7 +4,7 @@ vi.mock('../../../extension/sidepanel/js/net.js', () => ({
   resolveBridgeCreds: creds,
   authHeaders: (token: string, extra = {}) => ({ ...extra, Authorization: `Bearer ${token}` }),
 }))
-import { getOCRStatus, submitDocumentOCR, streamDocumentOCR } from '../../../extension/sidepanel/js/extension-api.js'
+import { getOCRStatus, submitDocumentOCR, getActiveDocumentOCR, streamDocumentOCR } from '../../../extension/sidepanel/js/extension-api.js'
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -93,5 +93,17 @@ describe('OCR 请求阶段与进度流恢复', () => {
     vi.stubGlobal('fetch', fetchMock)
     await expect(streamDocumentOCR('job-1', undefined, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('按 URL 查询活跃任务：活跃返回 job，无活跃或异常静默返回 null', async () => {
+    const activeJob = { jobId: 'job-bg', phase: 'continuing', background: true }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ active: true, job: activeJob }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ active: false }) })
+      .mockRejectedValueOnce(new TypeError('offline'))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(getActiveDocumentOCR('https://example.com/a.pdf')).resolves.toEqual(activeJob)
+    await expect(getActiveDocumentOCR('https://example.com/a.pdf')).resolves.toBeNull()
+    await expect(getActiveDocumentOCR('https://example.com/a.pdf')).resolves.toBeNull()
   })
 })

@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,14 +23,28 @@ import (
 	"absorb-agent/pkg/document/extract"
 )
 
+func boolPtr(b bool) *bool { return &b }
+
 type fakePageOCR struct {
-	calls atomic.Int32
-	delay time.Duration
-	fn    func(imagePath string) ([]extract.OCRBlock, error)
+	calls   atomic.Int32
+	delay   time.Duration
+	fn      func(imagePath string) ([]extract.OCRBlock, error)
+	mu      sync.Mutex
+	threads []int
+	order   []string
+}
+
+func (f *fakePageOCR) SetThreads(n int) {
+	f.mu.Lock()
+	f.threads = append(f.threads, n)
+	f.mu.Unlock()
 }
 
 func (f *fakePageOCR) Recognize(ctx context.Context, imagePath string) ([]extract.OCRBlock, error) {
 	f.calls.Add(1)
+	f.mu.Lock()
+	f.order = append(f.order, filepath.Base(imagePath))
+	f.mu.Unlock()
 	if f.delay > 0 {
 		select {
 		case <-ctx.Done():
@@ -111,9 +127,9 @@ func TestOCRRunnerIncrementalMergeAndSSE(t *testing.T) {
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
-	// 1. 第一次识别 1-3 页（其中第 2 页走文本层，仅 1、3 页走 OCR）
+	// 1. 第一次识别 1-3 页（autoContinue=false 验证单段混合型 PDF 分流与手动增量补扫）
 	submit := func(pageRange string) OCRJobSnapshot {
-		body, _ := json.Marshal(OCRJobRequest{URL: fileURL, Title: "扫描样书", PageRange: pageRange})
+		body, _ := json.Marshal(OCRJobRequest{URL: fileURL, Title: "扫描样书", PageRange: pageRange, AutoContinue: boolPtr(false)})
 		resp, err := http.Post(ts.URL+"/api/page/prepare/ocr", "application/json", bytes.NewReader(body))
 		if err != nil {
 			t.Fatalf("POST /api/page/prepare/ocr: %v", err)
@@ -244,4 +260,271 @@ func TestOCRScanMetaIgnoresStaleCache(t *testing.T) {
 	if res.RecognizedPages != "3" {
 		t.Fatalf("recognized pages = %q, want 3", res.RecognizedPages)
 	}
+}
+
+func TestOCRRunnerNonContiguousPageAlignment(t *testing.T) {
+	st := newTestSQLiteStore(t)
+	svc := NewService(st, nil, "app", "u1")
+	_, fileURL := makeFakeLocalPDF(t)
+
+	ocrEngine := &fakePageOCR{
+		fn: func(imagePath string) ([]extract.OCRBlock, error) {
+			return []extract.OCRBlock{{
+				Box:   [][2]float64{{40, 40}, {500, 40}, {500, 70}, {40, 70}},
+				Text:  "物理页内容:" + filepath.Base(imagePath),
+				Score: 0.96,
+			}}, nil
+		},
+	}
+	runner := NewOCRRunner(svc, OCRDeps{
+		PageOCR: ocrEngine,
+		ProbeInfo: func(_ context.Context, _ string) (extract.PDFInfo, error) {
+			return extract.PDFInfo{Pages: 10, Title: "跳页样书"}, nil
+		},
+		ExtractText: func(_ context.Context, _ string, first, last int) (map[int]string, error) {
+			return map[int]string{}, nil
+		},
+		RenderBatch: func(_ context.Context, _ string, _ int, first, last int, tmpDir string) ([]extract.RenderedPage, error) {
+			var res []extract.RenderedPage
+			for p := first; p <= last; p++ {
+				img := filepath.Join(tmpDir, fmt.Sprintf("p-%d.jpg", p))
+				_ = os.WriteFile(img, []byte("jpg"), 0o600)
+				res = append(res, extract.RenderedPage{Page: p, Path: img})
+			}
+			return res, nil
+		},
+	})
+	defer runner.Close()
+
+	runRange := func(rng string) OCRJobSnapshot {
+		snap, err := runner.Submit(OCRJobRequest{URL: fileURL, Title: "跳页样书", PageRange: rng, AutoContinue: boolPtr(false)})
+		if err != nil {
+			t.Fatalf("Submit(%s): %v", rng, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, ok := runner.Get(snap.JobID)
+			if ok && cur.IsTerminal() {
+				return *cur
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("job %s (%s) timed out", snap.JobID, rng)
+		return OCRJobSnapshot{}
+	}
+
+	// 先跳扫 5-6 页，再补扫第 9 页
+	done1 := runRange("5-6")
+	if done1.Phase != JobPhaseDone || done1.Result == nil || done1.Result.RecognizedPages != "5-6" {
+		t.Fatalf("first scan unexpected: %+v", done1)
+	}
+	done2 := runRange("9")
+	if done2.Phase != JobPhaseDone || done2.Result == nil || done2.Result.RecognizedPages != "5-6,9" {
+		t.Fatalf("second scan unexpected: %+v", done2)
+	}
+
+	dc, err := st.(storage.Storage).LoadDocumentContent(context.Background(), "app", "u1", fileURL)
+	if err != nil || dc == nil {
+		t.Fatalf("LoadDocumentContent: (%v, %v)", dc, err)
+	}
+	pages := strings.Split(dc.ContentText, "\f")
+	if len(pages) != 10 {
+		t.Fatalf("len(pages) = %d, want 10 (physical PDF page count)", len(pages))
+	}
+	for _, emptyIdx := range []int{0, 1, 2, 3, 6, 7, 9} {
+		if strings.TrimSpace(pages[emptyIdx]) != "" {
+			t.Fatalf("unscanned page %d should be empty, got %q", emptyIdx+1, pages[emptyIdx])
+		}
+	}
+	if !strings.Contains(pages[4], "p-5.jpg") || !strings.Contains(pages[5], "p-6.jpg") || !strings.Contains(pages[8], "p-9.jpg") {
+		t.Fatalf("aligned pages mismatch: p5=%q p6=%q p9=%q", pages[4], pages[5], pages[8])
+	}
+}
+
+type countingEmbedder struct {
+	calls atomic.Int32
+}
+
+func (c *countingEmbedder) Model() string { return "test-embed" }
+func (c *countingEmbedder) EmbedDocuments(_ context.Context, texts []string) ([][]float32, error) {
+	c.calls.Add(1)
+	out := make([][]float32, len(texts))
+	for i := range texts {
+		out[i] = []float32{0.1, 0.2}
+	}
+	return out, nil
+}
+func (c *countingEmbedder) EmbedQuery(_ context.Context, _ string) ([]float32, error) {
+	return []float32{0.1, 0.2}, nil
+}
+
+func TestOCRRunnerAutoContinueThreadsCheckpointsAndPreemption(t *testing.T) {
+	st := newTestSQLiteStore(t)
+	emb := &countingEmbedder{}
+	svc := NewService(st, nil, "app", "u1").WithEmbedder(emb)
+	_, fileURL := makeFakeLocalPDF(t)
+
+	ocrEngine := &fakePageOCR{
+		fn: func(imagePath string) ([]extract.OCRBlock, error) {
+			return []extract.OCRBlock{{
+				Box:   [][2]float64{{40, 40}, {500, 40}, {500, 70}, {40, 70}},
+				Text:  "正文 " + filepath.Base(imagePath),
+				Score: 0.95,
+			}}, nil
+		},
+	}
+	runner := NewOCRRunner(svc, OCRDeps{
+		PageOCR:         ocrEngine,
+		CheckpointPages: 2, // 每 2 页做一次词法检查点，验证不触发额外 Embedding
+		ConfigFn: func() OCRRunConfig {
+			return OCRRunConfig{Threads: 4, BatchSize: 2}
+		},
+		ProbeInfo: func(_ context.Context, _ string) (extract.PDFInfo, error) {
+			return extract.PDFInfo{Pages: 8, Title: "自动续扫样书"}, nil
+		},
+		ExtractText: func(_ context.Context, _ string, first, last int) (map[int]string, error) {
+			return map[int]string{}, nil
+		},
+		RenderBatch: func(_ context.Context, _ string, _ int, first, last int, tmpDir string) ([]extract.RenderedPage, error) {
+			var res []extract.RenderedPage
+			for p := first; p <= last; p++ {
+				img := filepath.Join(tmpDir, fmt.Sprintf("p-%d.jpg", p))
+				_ = os.WriteFile(img, []byte("jpg"), 0o600)
+				res = append(res, extract.RenderedPage{Page: p, Path: img})
+			}
+			return res, nil
+		},
+	})
+	defer runner.Close()
+
+	mux := http.NewServeMux()
+	NewAPI(svc).WithOCRRunner(runner).Register(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	// 提交优先段 4-5（默认 autoContinue=true）：应按 4,5 → 6,7,8 → 1,2,3 顺序扫完全本
+	body, _ := json.Marshal(OCRJobRequest{URL: fileURL, Title: "自动续扫样书", PageRange: "4-5"})
+	resp, err := http.Post(ts.URL+"/api/page/prepare/ocr", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST submit: %v", err)
+	}
+	var initSnap OCRJobSnapshot
+	_ = json.NewDecoder(resp.Body).Decode(&initSnap)
+	resp.Body.Close()
+
+	sseResp, err := http.Get(ts.URL + "/api/page/prepare/jobs/" + initSnap.JobID + "/events")
+	if err != nil {
+		t.Fatalf("GET events: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	var sawContinuingWithDoc bool
+	var last OCRJobSnapshot
+	sc := bufio.NewScanner(sseResp.Body)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var snap OCRJobSnapshot
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &snap); err != nil {
+			t.Fatalf("bad sse: %v", err)
+		}
+		if snap.Phase == JobPhaseContinuing && snap.Background && snap.Result != nil && snap.Result.DocumentID != "" {
+			sawContinuingWithDoc = true
+		}
+		last = snap
+	}
+
+	if !sawContinuingWithDoc {
+		t.Fatalf("expected continuing snapshot with ready documentId before job done")
+	}
+	if last.Phase != JobPhaseDone || last.Result == nil || last.Result.Status != extract.StatusReady || last.Result.RecognizedPages != "1-8" {
+		t.Fatalf("final snapshot mismatch: %+v (result=%+v)", last, last.Result)
+	}
+
+	wantOrder := []string{"p-4.jpg", "p-5.jpg", "p-6.jpg", "p-7.jpg", "p-8.jpg", "p-1.jpg", "p-2.jpg", "p-3.jpg"}
+	if !reflect.DeepEqual(ocrEngine.order, wantOrder) {
+		t.Fatalf("scan order = %v, want %v", ocrEngine.order, wantOrder)
+	}
+	wantThreads := []int{4, 2}
+	if !reflect.DeepEqual(ocrEngine.threads, wantThreads) {
+		t.Fatalf("thread transitions = %v, want %v (fg=4 -> bg=2)", ocrEngine.threads, wantThreads)
+	}
+	// Embedding 只应在优先段完成(1) + 全本终态(1) 共调用 2 次，中间 2 页检查点不得触发云端向量化
+	if emb.calls.Load() != 2 {
+		t.Fatalf("embedder calls = %d, want 2 (priority + final only)", emb.calls.Load())
+	}
+
+	// 验证同文档插队抢占 + GET /api/page/prepare/jobs?url=...
+	slowEngine := &fakePageOCR{delay: 80 * time.Millisecond}
+	_, fileURL2 := makeFakeLocalPDF(t)
+	runner2 := NewOCRRunner(svc, OCRDeps{
+		PageOCR: slowEngine,
+		ConfigFn: func() OCRRunConfig {
+			return OCRRunConfig{Threads: 4, BatchSize: 2}
+		},
+		ProbeInfo: func(_ context.Context, _ string) (extract.PDFInfo, error) {
+			return extract.PDFInfo{Pages: 6, Title: "插队样书"}, nil
+		},
+		ExtractText: func(_ context.Context, _ string, first, last int) (map[int]string, error) {
+			return map[int]string{}, nil
+		},
+		RenderBatch: func(_ context.Context, _ string, _ int, first, last int, tmpDir string) ([]extract.RenderedPage, error) {
+			var res []extract.RenderedPage
+			for p := first; p <= last; p++ {
+				img := filepath.Join(tmpDir, fmt.Sprintf("p-%d.jpg", p))
+				_ = os.WriteFile(img, []byte("jpg"), 0o600)
+				res = append(res, extract.RenderedPage{Page: p, Path: img})
+			}
+			return res, nil
+		},
+	})
+	defer runner2.Close()
+
+	mux2 := http.NewServeMux()
+	NewAPI(svc).WithOCRRunner(runner2).Register(mux2)
+	ts2 := httptest.NewServer(mux2)
+	defer ts2.Close()
+
+	j1, err := runner2.Submit(OCRJobRequest{URL: fileURL2, Title: "插队样书", PageRange: "1-2"})
+	if err != nil {
+		t.Fatalf("Submit j1: %v", err)
+	}
+	// 查活跃接口应返回 j1
+	activeResp, err := http.Get(ts2.URL + "/api/page/prepare/jobs?url=" + fileURL2)
+	if err != nil {
+		t.Fatalf("GET active job: %v", err)
+	}
+	var activePayload struct {
+		Active bool            `json:"active"`
+		Job    *OCRJobSnapshot `json:"job"`
+	}
+	_ = json.NewDecoder(activeResp.Body).Decode(&activePayload)
+	activeResp.Body.Close()
+	if !activePayload.Active || activePayload.Job == nil || activePayload.Job.JobID != j1.JobID {
+		t.Fatalf("active lookup mismatch: %+v", activePayload)
+	}
+
+	// 插队提交 5-6：旧任务 j1 应被取消，j2 最终扫完全本 1-6
+	j2, err := runner2.Submit(OCRJobRequest{URL: fileURL2, Title: "插队样书", PageRange: "5-6"})
+	if err != nil {
+		t.Fatalf("Submit j2: %v", err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, ok := runner2.Get(j2.JobID)
+		if ok && cur.IsTerminal() {
+			if cur.Phase != JobPhaseDone || cur.Result == nil || cur.Result.RecognizedPages != "1-6" {
+				t.Fatalf("preempting job j2 unexpected: %+v", cur)
+			}
+			prev, _ := runner2.Get(j1.JobID)
+			if prev == nil || prev.Phase != JobPhaseCanceled {
+				t.Fatalf("old job j1 should be canceled, got: %+v", prev)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("j2 timed out")
 }

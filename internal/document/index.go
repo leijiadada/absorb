@@ -29,6 +29,16 @@ func (s *Service) WithEmbedder(e retrieval.Embedder) *Service {
 // 词法域与向量域独立判定幂等：词法已就绪时仅原地刷新 section_path，
 // 并在向量缺失、失败或切换模型时复用现有 chunks 仅补建向量。
 func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage.DocumentContent) {
+	s.buildIndex(ctx, documentID, dc, false)
+}
+
+// BuildLexicalIndex 仅构建/更新 FTS5 词法索引并跳过云端向量化（用于后台 OCR
+// 增量检查点落库，避免大书续扫期间对已有内容反复调用 Embedding API）。
+func (s *Service) BuildLexicalIndex(ctx context.Context, documentID string, dc *storage.DocumentContent) {
+	s.buildIndex(ctx, documentID, dc, true)
+}
+
+func (s *Service) buildIndex(ctx context.Context, documentID string, dc *storage.DocumentContent, skipEmbed bool) {
 	if documentID == "" || dc == nil || strings.TrimSpace(dc.ContentText) == "" {
 		return
 	}
@@ -40,7 +50,7 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 		// 词法已就绪：若新落了 heading_marks，原地刷新 section_path，不重建 chunk 或向量。
 		s.refreshSectionPaths(ctx, documentID, dc)
 		// 是否需要补向量只由向量域决定
-		if s.embedder == nil {
+		if skipEmbed || s.embedder == nil {
 			return
 		}
 		if st.VectorStatus == storage.VectorStatusReady &&
@@ -81,7 +91,9 @@ func (s *Service) BuildIndex(ctx context.Context, documentID string, dc *storage
 	}
 	slog.Info("[Absorb] document index built",
 		"doc", documentID, "chunks", len(chunks), "chars", dc.CharCount, "dur", time.Since(start).Round(time.Millisecond))
-	s.embedChunks(ctx, documentID, chunks)
+	if !skipEmbed {
+		s.embedChunks(ctx, documentID, chunks)
+	}
 }
 
 // embedChunks 批量生成 chunk 向量并落库；chunks 为 nil 时复用库内现有 chunks。
