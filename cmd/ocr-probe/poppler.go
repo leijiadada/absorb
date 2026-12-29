@@ -222,7 +222,7 @@ func renderPageRange(ctx context.Context, bin, pdfPath string, dpi int, format s
 	}
 	prefix := filepath.Join(tmpDir, fmt.Sprintf("p_%d_%d", first, last))
 	var args []string
-	ext := ".png"
+	var ext string
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "jpeg-gray", "jpg-gray":
 		args = []string{"-jpeg", "-gray"}

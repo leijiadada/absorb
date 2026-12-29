@@ -9,9 +9,13 @@ extend-exclude = [
     "frontend/tests/extension/fixtures/page-md", # page.md 抓取快照
     "extension/sidepanel/vendor",                # 第三方 min.js
     "go.sum",                                    # 模块校验和
+    "docs/research/wps-integration/artifacts",   # EPUB/XHTML 抓取分析产物
 ]
 
 [default.extend-words]
 # unparseable 与 unparsable 均为正确拼写，upgrade.go 日志文案与 upgrade_test.go 测试名使用前者
 "Unparseable" = "Unparseable"
 "unparseable" = "unparseable"
+# EPUB Open Packaging Format（.opf 文件）
+"OPF" = "OPF"
+"opf" = "opf"

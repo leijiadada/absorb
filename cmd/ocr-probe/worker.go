@@ -261,7 +261,8 @@ func (w *RapidOCRWorker) Close() error {
 	_ = w.stdin.Close()
 
 	select {
-	case <-w.waitDone:
+	case err := <-w.waitDone:
+		_ = err
 		return nil
 	case <-time.After(2 * time.Second):
 		return w.killLocked()

@@ -110,7 +110,7 @@ func main() {
 		exitErr(err)
 	}
 	effDPI := effectiveDPI(*dpi, info.WidthPt, info.HeightPt, *maxSidePx)
-	fmt.Printf("[probe] totalPages=%d size=%.1fx%.1fpt encrypted=%t title=%q\n",
+	fmt.Printf("[probe] totalPages=%d size=%.1fx%.1f pt encrypted=%t title=%q\n",
 		info.Pages, info.WidthPt, info.HeightPt, info.Encrypted, info.Title)
 	if info.Encrypted {
 		exitErr(errors.New("PDF 已加密/受密码保护，终止识别（验证加密拦截生效）"))

@@ -36,7 +36,7 @@ func processPeakMemoryMB(pid int) float64 {
 	if err != nil {
 		return 0
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 
 	var pmc processMemoryCounters
 	pmc.cb = uint32(unsafe.Sizeof(pmc))

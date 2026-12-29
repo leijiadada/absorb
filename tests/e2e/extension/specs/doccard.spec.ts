@@ -147,7 +147,7 @@ test.describe('文档卡（PDF 解读）', () => {
     await expect(sidepanel.locator('#docCard .db-badge-green')).toHaveText('已就绪');
     // 就绪自动展开：建议提问小节整段不渲染（文档信息 + 操作仍在）
     await expect(sidepanel.locator('#docCard .db-suggest')).toHaveCount(0);
-    await expect(sidepanel.locator('#docCard .db-act-btn')).toHaveCount(1);
+    await expect(sidepanel.locator('#docCard .db-link-btn')).toHaveCount(1);
   });
 
   test('失败态（needs_auth）渲染原因文案，重试后转已就绪', async ({ context, serviceWorker }) => {
