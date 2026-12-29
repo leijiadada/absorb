@@ -66,8 +66,7 @@ func NewFetchPageTool(proxyFn func() string, timeoutFn func() time.Duration, max
 	return fn, nil
 }
 
-// fetchViaService 调用公共获取服务并把结果/错误适配为模型可读输出。
-// 错误消息文案与既有行为保持一致（FetchError.Message 沿用原话术）。
+// fetchViaService 调用 FetchPageService 并将结果与错误适配为模型可读输出。
 func fetchViaService(ctx context.Context, svc *FetchPageService, url string) fetchPageOutput {
 	doc, err := svc.Fetch(ctx, url)
 	if err != nil {

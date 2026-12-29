@@ -185,7 +185,7 @@ func TestPutRejectsBadBody(t *testing.T) {
 // TestBridgeExtraRoutes 端到端：bridge.Deps.Extra 整组注册后镜像端点经桥可达，
 // 堵 main.go 装配盲区（单测不覆盖路由装配）。
 func TestBridgeExtraRoutes(t *testing.T) {
-	b := bridge.New(0, "test", bridge.Deps{Extra: NewHTTP(newTestStore(t), "app", "user").Register})
+	b := bridge.New(0, "test", "", bridge.Deps{Extra: NewHTTP(newTestStore(t), "app", "user").Register})
 	b.Start()
 	defer b.Stop()
 	if err := b.StartErr(); err != nil {

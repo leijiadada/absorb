@@ -4,6 +4,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { bridgeRuntimeStub, healthBridgeResponse, withHealthFetch } from './fixtures/chrome-stub'
 import { fetchWithRetry, classifyNetError, callAgent, getBridgePort } from '../../../extension/sidepanel/js/net.js'
+import { setHost } from '../../../extension/sidepanel/js/host/index.js'
+import { createExtensionHost } from '../../../extension/sidepanel/js/host/extension-host.js'
+
+setHost(createExtensionHost())
 
 function abortError() {
   return new DOMException('The operation was aborted', 'AbortError')

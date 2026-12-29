@@ -16,8 +16,7 @@ import (
 // 非空时经该 HTTP 代理出网（国内直连 GitHub 等站点会被阻断），地址非法时告警并本次直连。
 func ProxyResolver(proxyFn func() string) func(*http.Request) (*url.URL, error) {
 	return func(req *http.Request) (*url.URL, error) {
-		// proxyFn 允许为 nil（如 local embedding 走 127.0.0.1 无需手动代理），
-		// 视为未配置，走系统代理回退链路。
+		// proxyFn 为 nil 时视为未配置，直接走系统代理与环境变量回退链路。
 		p := ""
 		if proxyFn != nil {
 			p = strings.TrimSpace(proxyFn())

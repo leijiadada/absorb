@@ -1,6 +1,6 @@
 // Absorb 阅读助手 - 国际化文案
 // 职责：集中管理 sidepanel 全部面向用户文案，按浏览器语言切换中英文。
-// manifest 元数据与右键菜单 title 走 chrome.i18n 原生机制（_locales/ 目录），
+// manifest 元数据与右键菜单 title 走宿主原生 i18n 机制（_locales/ 目录），
 // 与此处的 key 分开维护，命名尽量对齐。加语言：新增语言表对象并接入 selectTable。
 
 const zh = {
@@ -17,44 +17,15 @@ const zh = {
     streamBroken: '网络中断，回答不完整',
     testConnFailed: '无法连接，请检查服务是否启动',
     testConnError: '服务返回异常（{status}）',
-    knowledge: {
-      saveFailed: '保存失败，请稍后重试。内容已保留，可直接重试。',
-    },
     screenshotUnsupported: '当前页面不支持截图，请改用上传或粘贴图片。',
     screenshotFailed: '截图失败，请重试或改用上传图片。',
   },
-  // 知识保存面板（M2 吸收闭环）
+  // 个人知识关联卡片
   knowledge: {
-    entry: '把这次理解留下来',
-    title: '吸收这次理解',
-    subtitle: '将值得保留的内容变成自己的知识',
-    titleLabel: '标题',
-    titleHint: '· AI 建议，可修改',
-    quoteLabel: '原文摘录',
-    quoteHint: '· 保留证据',
-    summaryLabel: 'AI 提炼',
-    summaryHint: '· 可编辑',
-    understandingLabel: '我的理解',
-    understandingHint: '· 选填',
-    understandingPlaceholder: '这对我有什么启发？与我的项目或已有认识有什么关系？',
-    draftDegraded: 'AI 提炼暂不可用，已留空，可手写后保存',
-    noQuoteNote: '本轮没有划词摘录，将以对话轮次作为来源记录',
-    sourceLabel: '来源：',
     sourceOpen: '当前文章 · 打开原文',
-    cancel: '取消',
-    save: '保存到我的知识',
-    saving: '保存中…',
-    saved: '✓ 已保存',
-    savedDup: '已保存过',
-    savedDupNote: '这条理解此前已保存过，以下是当前记录。如需更新，请重新总结后再保存。',
-    savedMeta: '保存于刚刚',
-    close: '关闭',
-    done: '完成',
-    saveFailed: '保存失败。内容已保留，可直接重试。',
-    titleRequired: '标题不能为空，请填写后再保存。',
     assocTitle: '与你之前的理解有关（{n}）',
     assocYouThink: '你认为：',
-    assocYouSaved: '你保存过：',
+    assocYouSaved: '此前记录：',
     assocCompare: '比较新旧理解',
     assocComparePrompt: '这篇内容与我之前对「{title}」的理解有什么不同？',
   },
@@ -74,10 +45,16 @@ const zh = {
     'model.unavailable': '服务暂不可用，请稍后重试',
     'agent.internal': '服务内部错误，请稍后重试',
   },
-  // 过程提示（进行态）
+  // 过程提示（进行态与完成态）
   process: {
     thinking: '思考中…',
+    thinkingFor: '思考中… {sec}s',
     thinkingDone: '思考过程',
+    thinkingDoneSec: '思考过程（{sec}s）',
+    stepsDone: '已思考并查阅 {count} 步（{sec}s）',
+    stepsDoneNoSec: '已思考并查阅 {count} 步',
+    stepThinking: '思考',
+    stepInterrupted: '已中断',
     testing: '测试中…',
   },
   // ask_user 提问卡片（官方 HITL：模型提问即终止本轮，回答经 /api/ask/answer 续答；
@@ -131,7 +108,9 @@ const zh = {
     badgeReady: '已就绪',
     badgeNeedAuth: '需要登录',
     badgeTooLarge: '文件过大',
-    badgeNoText: '无可读文本',
+    badgeNoText: '扫描件 / 无文本层',
+    badgeOcrRunning: 'OCR 识别中',
+    badgeOcrDownloading: '下载组件中',
     badgeEncrypted: '已加密',
     badgeInvalidUrl: '链接无效',
     badgeError: '读取失败',
@@ -149,20 +128,59 @@ const zh = {
     reread: '重新读取',
     errorGeneric: '读取失败，请稍后重试。',
     errorTimeout: '读取超时，请检查网络后重试。',
+    // 扫描件 OCR 交互文案
+    scanDesc: '该 PDF 未包含可读文本层（可能是扫描件），可通过本地离线 OCR 按页识别正文。',
+    scanDescPages: '该 PDF 共 {total} 页，未包含可读文本层（扫描件），可选择页范围进行本地离线 OCR 识别。',
+    ocrRangeLabel: '页范围',
+    ocrRangePlaceholder: '如 1-20 或 10-50',
+    ocrRangeHint: '按 PDF 顶栏物理页码填写，扫完后将自动在后台补全整本。',
+    ocrRunRange: '开始识别',
+    ocrRunJump: '优先识别',
+    ocrMorePages: '优先识别其他页',
+    ocrResumePages: '继续识别剩余页',
+    ocrCancel: '取消',
+    ocrPause: '暂停',
+    ocrBgRunning: '后台补扫中 · 已完成 {done}/{total} 页',
+    ocrBgBadge: '补扫 {done}/{total}',
+    ocrPaused: '已暂停后台识别（已识别页已保留，可继续提问或随时续扫）。',
+    ocrNeedDownloadHint: '首次使用将按组件清单下载本地离线 OCR 组件，不消耗模型 Token。',
+    ocrDiagramHint: '本地离线 OCR 适合正文检索与问答；复杂图表、公式或代码框建议直接用侧栏截图提问。',
+    ocrDownloading: '正在下载本地 OCR 组件… {pct}%',
+    ocrInstalling: '正在校验并安装本地 OCR 组件…',
+    ocrPhaseProbing: '正在检查扫描件页面信息…',
+    ocrPhaseRendering: '正在渲染第 {page} 页…',
+    ocrPhaseRunning: '正在离线识别第 {done}/{total} 页…',
+    ocrPhaseIndexing: '识别完成，正在构建检索索引…',
+    ocrEta: '预计剩余约 {sec} 秒',
+    ocrCanceled: '已取消 OCR 识别（已完成页已缓存，下次可继续）。',
+    ocrStage_status: '检查 OCR 组件状态失败',
+    ocrTaskFailed: 'OCR 任务执行失败',
+    ocrStage_install: '启动 OCR 组件安装失败',
+    ocrStage_submit: '提交 OCR 识别任务失败',
+    ocrStage_submit_response: '读取 OCR 提交结果失败，任务可能已经创建',
+    ocrStage_cancel: '取消 OCR 任务失败',
+    ocrStage_cancel_install: '取消 OCR 组件安装失败',
+    ocrStage_progress_connect: '任务已提交，连接 OCR 进度流失败',
+    ocrStage_progress_read: '任务已提交，读取 OCR 进度流中断',
+    ocrStage_progress_poll: '恢复 OCR 任务进度失败',
+    ocrConnectionFailed: '无法连接桌面端或连接已中断，请确认桌面端运行后重试。',
+    ocrNotInstalled: '本地 OCR 组件尚未安装。',
+    ocrStatusError: '获取本地 OCR 组件状态失败。',
+    ocrInstallError: '下载本地 OCR 组件失败，请检查网络或代理后重试。',
   },
-  // 本地文件访问引导卡（B4）：扩展拿不到本地文件地址且未授权时显示
+  // 本地文件访问引导卡：扩展拿不到本地文件地址且未授权时显示
   fileaccess: {
     title: '需要开启本地文件访问',
     desc: '读取本地 PDF 需要授权扩展访问文件网址。当前无法获取本地文件地址。',
     btn: '去设置',
     hint: '打开「允许访问文件网址」开关后回到此面板，会自动继续。',
   },
-  // 网页建议 chips（doc-suggestions §4.4）：普通网页空态区，pageMd 标题组句
+  // 网页建议 chips：普通网页空态区，从 pageMd 标题组句
   webchips: {
     title: '你可能想了解',
     question: '文中〈{title}〉这部分讲了什么？',
   },
-  // 文档工具栏（PR4：输入框上方单行条 + 展开面板）
+  // 文档工具栏
   docbar: {
     chars: '{chars} 字',
     expand: '展开文档信息',
@@ -172,7 +190,10 @@ const zh = {
     infoTitle: '文档信息',
     rowName: '文件名称',
     rowChars: '正文提取',
+    rowPages: '已识别页',
     rowStatus: '内容状态',
+    pagesCoverage: '第 {pages} 页（共 {total} 页）',
+    pagesAll: '全部 {total} 页',
     statusReady: '已提取',
     statusPartial: '部分提取（完整性以解析结果为准）',
   },
@@ -185,10 +206,12 @@ const zh = {
     reconnect: '重连',
     newSession: '新会话',
     continue: '继续',
+    scrollBottom: '回到底部',
   },
   // 代码块复制
   copy: {
     copy: '复制',
+    copyMsg: '复制全文',
     copied: '✓ 已复制',
   },
   // 图表全屏查看器
@@ -237,6 +260,13 @@ const zh = {
     refOpenLink: '打开链接',
     imageRefLost: '图片需重新粘贴',
   },
+  wps: {
+    selectionPlaceholder: '选中文字后，点击「Absorb → 解释选区」',
+    understandFullPrompt: '请理解这篇文档的核心内容',
+    busyTip: '当前有回答正在生成或提交中，请稍后再试',
+    fullDocumentFailed: '无法读取当前文档，请确认文档仍处于打开状态后重试',
+    cancelUnconfirmed: '已停止本地生成，但后端取消尚未确认',
+  },
 };
 
 const en = {
@@ -252,43 +282,14 @@ const en = {
     streamBroken: 'Network interrupted — the answer is incomplete',
     testConnFailed: 'Cannot connect. Check that the service is running',
     testConnError: 'The service returned an error ({status})',
-    knowledge: {
-      saveFailed: 'Save failed. Please try again later. Your content is kept for retry.',
-    },
     screenshotUnsupported: 'Screenshots are not supported on this page. Use upload or paste instead.',
     screenshotFailed: 'Screenshot failed. Retry, or use upload instead.',
   },
   knowledge: {
-    entry: 'Keep this insight',
-    title: 'Absorb this insight',
-    subtitle: 'Turn what is worth keeping into your own knowledge',
-    titleLabel: 'Title',
-    titleHint: '· AI suggested, editable',
-    quoteLabel: 'Quote',
-    quoteHint: '· evidence kept',
-    summaryLabel: 'AI summary',
-    summaryHint: '· editable',
-    understandingLabel: 'My understanding',
-    understandingHint: '· optional',
-    understandingPlaceholder: 'What does this inspire? How does it relate to my work or what I already know?',
-    draftDegraded: 'AI summary unavailable — left empty, you can write your own',
-    noQuoteNote: 'No quote in this round; this conversation turn will be recorded as the source',
-    sourceLabel: 'Source: ',
     sourceOpen: 'current article · open original',
-    cancel: 'Cancel',
-    save: 'Save to my knowledge',
-    saving: 'Saving…',
-    saved: '✓ Saved',
-    savedDup: 'Already saved',
-    savedDupNote: 'This insight was saved before. Here is the current record. To update it, summarize again and save as new.',
-    savedMeta: 'Saved just now',
-    close: 'Close',
-    done: 'Done',
-    saveFailed: 'Save failed. Your content is kept — retry anytime.',
-    titleRequired: 'Title cannot be empty. Fill it in before saving.',
     assocTitle: 'Related to your past understanding ({n})',
     assocYouThink: 'You noted: ',
-    assocYouSaved: 'You saved: ',
+    assocYouSaved: 'Previously noted: ',
     assocCompare: 'Compare past & new',
     assocComparePrompt: 'How does this differ from my past understanding of "{title}"?',
   },
@@ -309,7 +310,13 @@ const en = {
   },
   process: {
     thinking: 'Thinking…',
+    thinkingFor: 'Thinking… {sec}s',
     thinkingDone: 'Thought process',
+    thinkingDoneSec: 'Thought process ({sec}s)',
+    stepsDone: 'Thought & checked {count} steps ({sec}s)',
+    stepsDoneNoSec: 'Thought & checked {count} steps',
+    stepThinking: 'Thinking',
+    stepInterrupted: 'Interrupted',
     testing: 'Testing…',
   },
   ask: {
@@ -357,7 +364,9 @@ const en = {
     badgeReady: 'Ready',
     badgeNeedAuth: 'Sign-in required',
     badgeTooLarge: 'File too large',
-    badgeNoText: 'No readable text',
+    badgeNoText: 'Scanned / No text',
+    badgeOcrRunning: 'Running OCR',
+    badgeOcrDownloading: 'Downloading OCR',
     badgeEncrypted: 'Encrypted',
     badgeInvalidUrl: 'Invalid URL',
     badgeError: 'Read failed',
@@ -375,8 +384,46 @@ const en = {
     reread: 'Read again',
     errorGeneric: 'Read failed. Please try again later.',
     errorTimeout: 'Read timed out. Check your network and retry.',
+    scanDesc: 'This PDF has no readable text layer (likely a scan). You can extract pages using local offline OCR.',
+    scanDescPages: 'This {total}-page PDF has no text layer (scanned). Choose a page range to run local offline OCR.',
+    ocrRangeLabel: 'Pages',
+    ocrRangePlaceholder: 'e.g. 1-20 or 10-50',
+    ocrRangeHint: 'Use the PDF viewer page numbers; remaining pages continue in the background automatically.',
+    ocrRunRange: 'Start OCR',
+    ocrRunJump: 'Prioritize OCR',
+    ocrMorePages: 'Prioritize other pages',
+    ocrResumePages: 'Resume remaining pages',
+    ocrCancel: 'Cancel',
+    ocrPause: 'Pause',
+    ocrBgRunning: 'Scanning remaining pages · {done}/{total}',
+    ocrBgBadge: 'OCR {done}/{total}',
+    ocrPaused: 'Background OCR paused (recognized pages are kept and ready for Q&A).',
+    ocrNeedDownloadHint: 'First-time use downloads the offline OCR component specified in the manifest (no LLM tokens used).',
+    ocrDiagramHint: 'Offline OCR is best for prose and search; use sidebar screenshots for complex diagrams, formulas, or code.',
+    ocrDownloading: 'Downloading local OCR component… {pct}%',
+    ocrInstalling: 'Verifying and installing OCR component…',
+    ocrPhaseProbing: 'Inspecting scanned PDF pages…',
+    ocrPhaseRendering: 'Rendering page {page}…',
+    ocrPhaseRunning: 'Running offline OCR ({done}/{total} pages)…',
+    ocrPhaseIndexing: 'OCR complete, building search index…',
+    ocrEta: '~{sec}s remaining',
+    ocrCanceled: 'OCR canceled (completed pages were cached for next time).',
+    ocrStage_status: 'Failed to check the OCR component',
+    ocrTaskFailed: 'OCR task execution failed',
+    ocrStage_install: 'Failed to start OCR component installation',
+    ocrStage_submit: 'Failed to submit the OCR task',
+    ocrStage_submit_response: 'Failed to read the OCR submission response; the task may have been created',
+    ocrStage_cancel: 'Failed to cancel the OCR task',
+    ocrStage_cancel_install: 'Failed to cancel OCR component installation',
+    ocrStage_progress_connect: 'Task submitted, but the OCR progress stream could not connect',
+    ocrStage_progress_read: 'Task submitted, but reading the OCR progress stream was interrupted',
+    ocrStage_progress_poll: 'Failed to recover OCR task progress',
+    ocrConnectionFailed: 'The desktop app could not be reached or the connection was interrupted. Check that it is running and retry.',
+    ocrNotInstalled: 'Local OCR component is not installed.',
+    ocrStatusError: 'Failed to check local OCR component status.',
+    ocrInstallError: 'Failed to download local OCR component. Check network/proxy and retry.',
   },
-  // Local file access guide card (B4): shown when the extension cannot obtain
+  // Local file access guide card: shown when the extension cannot obtain
   // the local file address and access is not granted yet
   fileaccess: {
     title: 'Local file access required',
@@ -384,13 +431,12 @@ const en = {
     btn: 'Open settings',
     hint: 'Turn on "Allow access to file URLs", then come back to this panel to continue automatically.',
   },
-  // Web suggestion chips (doc-suggestions §4.4): empty-state on plain pages,
-  // questions composed from pageMd headings
+  // Web suggestion chips: empty-state on plain pages, composed from pageMd headings
   webchips: {
     title: 'You may want to know',
     question: 'What does the section "{title}" cover?',
   },
-  // Document toolbar (PR4: single-row bar above the input + expandable panel)
+  // Document toolbar
   docbar: {
     chars: '{chars} chars',
     expand: 'Expand document info',
@@ -400,7 +446,10 @@ const en = {
     infoTitle: 'Document info',
     rowName: 'File name',
     rowChars: 'Text extracted',
+    rowPages: 'OCR pages',
     rowStatus: 'Content status',
+    pagesCoverage: 'Pages {pages} of {total}',
+    pagesAll: 'All {total} pages',
     statusReady: 'Extracted',
     statusPartial: 'Partially extracted (completeness depends on parsing)',
   },
@@ -412,9 +461,11 @@ const en = {
     reconnect: 'Reconnect',
     newSession: 'New session',
     continue: 'Continue',
+    scrollBottom: 'Scroll to bottom',
   },
   copy: {
     copy: 'Copy',
+    copyMsg: 'Copy response',
     copied: '✓ Copied',
   },
   lightbox: {
@@ -461,14 +512,25 @@ const en = {
     refOpenLink: 'Open link',
     imageRefLost: 'Image needs re-pasting',
   },
+  wps: {
+    selectionPlaceholder: 'Select text, then choose Absorb → Explain Selection',
+    understandFullPrompt: 'Please explain the core content of this document.',
+    busyTip: 'An answer is being generated or submitted. Please try again later.',
+    fullDocumentFailed: 'Unable to read the current document. Make sure it is still open and retry.',
+    cancelUnconfirmed: 'Stopped locally, but the backend cancellation is not confirmed yet',
+  },
 };
 
-// 跟随浏览器语言：zh 开头（zh-CN/zh-TW…）用中文，其余用英文。
-// chrome.i18n 仅扩展上下文可用；普通页面（开发桩页）无此 API，回退 zh-CN
-const uiLang = (typeof chrome !== 'undefined' && chrome.i18n && chrome.i18n.getUILanguage)
-  ? chrome.i18n.getUILanguage()
-  : 'zh-CN';
-const messages = /^zh/i.test(uiLang) ? zh : en;
+let uiLang = 'zh-CN';
+let messages = zh;
+
+export function initI18n(lang) {
+  if (typeof lang === 'string' && lang.trim()) {
+    uiLang = lang;
+    messages = /^zh/i.test(uiLang) ? zh : en;
+  }
+  return uiLang;
+}
 
 export { messages, uiLang };
 
@@ -488,7 +550,7 @@ export function t(key, params = {}) {
 // data-i18n → textContent；data-i18n-placeholder → 写回 data-placeholder
 // （contenteditable 占位由 CSS attr(data-placeholder) 渲染）；
 // data-i18n-tip → 写回 data-tip（自定义 CSS 气泡文案）；
-// data-i18n-aria → aria-label（图标按钮的无障碍名，不再借道原生 title）
+// data-i18n-aria → aria-label（图标按钮的无障碍名）
 export function applyDomI18n(root = document) {
   document.documentElement.lang = uiLang;
   root.querySelectorAll('[data-i18n]').forEach((el) => {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<JsPlugin>
+  <ApiVersion>1.0.0</ApiVersion>
+  <Name>AbsorbWpsPoc</Name>
+  <Description>Absorb for WPS P0 技术预研：选区/全文读取、任务窗格、桥接与最小问答</Description>
+</JsPlugin>

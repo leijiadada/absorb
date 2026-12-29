@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,12 +23,15 @@ import (
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/desktop"
 	"absorb-agent/internal/extension"
+	"absorb-agent/internal/knowledge"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/netproxy"
 	"absorb-agent/internal/obs"
+	"absorb-agent/internal/ocr"
 	"absorb-agent/internal/store"
 	"absorb-agent/internal/store/storage"
 	"absorb-agent/internal/upgrade"
+	"absorb-agent/internal/wpsaddon"
 )
 
 // App 桌面 UI 绑定层：状态/设置/模型/目录打开/升级。
@@ -39,28 +44,38 @@ type App struct {
 	memGate   *chat.MemoryGate // 记忆运行时开关：SaveSettings 翻转即热切换
 	saveMu    sync.Mutex       // SaveSettings 读-改-写串行化
 	r         runner.Runner
-	ps        chat.PromptStrategy
 	sess      *store.SessionService
 	reg       *chat.RunRegistry
 	bridge    *bridge.Bridge
-	upg       *upgrade.Service // 升级服务（配置关闭时为 nil；由 wiring 层装配）
+	ksvc      *knowledge.Service // 个人知识服务（与扩展侧共享同一实例）
+	wpsAddon  *wpsaddon.Server   // 桌面内嵌 WPS 加载项静态托管（无资源时为 nil）
+	upg       *upgrade.Service   // 升级服务（配置关闭时为 nil；由 wiring 层装配）
+	ocrMgr    *ocr.Manager       // 本地离线 OCR 组件管理器（与 HTTP 桥共享同一实例）
 	startedAt time.Time
 	quitting  atomic.Bool // 托盘「退出」置位：OnBeforeClose 据此放行真实退出（否则转隐藏到托盘）
 }
 
 // NewApp 组装桌面端绑定层。upg 为升级服务（nil = 升级功能关闭）。
-func NewApp(cfgH *conf.Handle, cfgPath, dataRoot string, r runner.Runner, ps chat.PromptStrategy,
-	sess *store.SessionService, reg *chat.RunRegistry, br *bridge.Bridge, memGate *chat.MemoryGate,
-	upg *upgrade.Service) *App {
+func NewApp(cfgH *conf.Handle, cfgPath, dataRoot string, r runner.Runner,
+	sess *store.SessionService, reg *chat.RunRegistry, br *bridge.Bridge, ksvc *knowledge.Service,
+	memGate *chat.MemoryGate, upg *upgrade.Service) *App {
 	return &App{
 		cfgH: cfgH, cfgPath: cfgPath, dataRoot: dataRoot, memGate: memGate,
-		r: r, ps: ps, sess: sess, reg: reg, bridge: br, upg: upg,
+		r: r, sess: sess, reg: reg, bridge: br, ksvc: ksvc, upg: upg,
 		startedAt: time.Now(),
 	}
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	if a.ksvc != nil {
+		// 后台沉淀或扩展侧变更时即时通知桌面端知识库视图刷新（非阻塞）
+		a.ksvc.AddOnChange(func(ev knowledge.KnowledgeEvent) {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "knowledge:changed", ev)
+			}
+		})
+	}
 	go desktop.RunTray(appIconPNG, desktop.ShowMainWindow, a.QuitApp)
 	a.startUpdateCheck(ctx)
 }
@@ -99,8 +114,13 @@ func (a *App) onSecondInstance(data options.SecondInstanceData) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	desktop.QuitTray()
+	if a.wpsAddon != nil {
+		a.wpsAddon.Stop()
+	}
 	a.bridge.Stop()
 	removeBridgePort(a.dataRoot, a.bridge.Port())
+	bridge.RemoveTokenFile(a.dataRoot)
 	obs.Close() // flush 剩余 span（幂等；未开启为 no-op）
 }
 
@@ -153,9 +173,8 @@ func displayModelName(mc *store.ModelConfig) string {
 	return mc.ModelID
 }
 
-// GetTokenStats token 用量统计（状态页"Token 用量"卡片，telemetry 第二批）：
-// 今日/全期合计/按入口（chat/draft/summary）分布/今日缓存命中率。
-// 统计是旁路信息：查询失败记日志并返回空结构（前端按零值展示），不阻塞页面。
+// GetTokenStats 返回 token 用量统计（今日/全期合计/按入口分布/今日缓存命中率）。
+// 查询失败记日志并返回空结构，不阻塞页面。
 func (a *App) GetTokenStats() storage.TokenUsageStatsResult {
 	res, err := a.sess.TokenUsageStats(a.opCtx())
 	if err != nil {
@@ -209,12 +228,49 @@ func (a *App) SaveSettings(s Settings) error {
 	if err != nil {
 		return fmt.Errorf("序列化配置失败: %w", err)
 	}
-	if err := os.WriteFile(a.cfgPath, b, 0o600); err != nil {
+	if err := writeFileAtomic(a.cfgPath, b, 0o600); err != nil {
 		return err
 	}
 	a.cfgH.Set(next)
 	if memChanged && a.memGate != nil {
 		a.memGate.Set(next.Memory.Enabled)
+	}
+	return nil
+}
+
+// writeFileAtomic 原子落盘配置文件：写临时文件后重命名替换（Windows 目标已存在时
+// 走 .bak 备份切换并失败回滚），避免掉电或异常退出导致 config.yaml 被写坏。
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err == nil {
+		return nil
+	}
+	bak := path + ".bak"
+	_ = os.Remove(bak)
+	backedUp := false
+	if err := os.Rename(path, bak); err == nil {
+		backedUp = true
+	} else if !os.IsNotExist(err) {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		if backedUp {
+			_ = os.Rename(bak, path)
+		}
+		_ = os.Remove(tmp)
+		return err
+	}
+	if backedUp {
+		_ = os.Remove(bak)
 	}
 	return nil
 }
@@ -319,8 +375,8 @@ type ModelConfigView struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
-// ModelConfigInput 添加/编辑/测试共用的表单输入。编辑时 Key 留空=保留原值。
-// 温度不在表单暴露（UI 对齐 Trae 精简），编辑时保留库中存量值。
+// ModelConfigInput 添加/编辑/测试共用的表单输入。编辑时 Key 留空=保留原值，
+// 温度不在表单暴露，编辑时保留库中存量值。
 type ModelConfigInput struct {
 	ID           string `json:"id"`
 	Provider     string `json:"provider"`
@@ -400,6 +456,9 @@ func (in ModelConfigInput) validate() (*store.ModelConfig, error) {
 	thinking := in.Thinking
 	if thinking < 0 || thinking > 2 {
 		thinking = 0
+	}
+	if in.MaxTokens != nil && *in.MaxTokens <= 0 {
+		return nil, fmt.Errorf("最大输出 token 需为正整数，留空使用默认")
 	}
 	if in.ToolRounds != nil && *in.ToolRounds < 1 {
 		return nil, fmt.Errorf("工具调用轮数需为正整数，留空使用默认")
@@ -547,4 +606,167 @@ func (a *App) ExportExtension() extension.ExportResult {
 // OpenExtensionsPage 打开本机浏览器的扩展管理页。
 func (a *App) OpenExtensionsPage() extension.ExportResult {
 	return extension.OpenExtensionsPage()
+}
+
+// ---------- 个人知识库（桌面端速查与轻量纠偏） ----------
+
+// KnowledgeDetail 知识条目详情（含不可变来源证据列表）。
+type KnowledgeDetail struct {
+	Item    *storage.KnowledgeItem     `json:"item"`
+	Sources []*storage.KnowledgeSource `json:"sources"`
+}
+
+// KnowledgeUpdateInput 桌面端知识编辑载荷：仅允许修改标题与个人理解，
+// 不接收 aiSummary，接口层锁死「AI 提炼严格只读」。
+type KnowledgeUpdateInput struct {
+	ID                string `json:"id"`
+	Title             string `json:"title"`
+	UserUnderstanding string `json:"userUnderstanding"`
+}
+
+// ListKnowledge 按状态列出个人知识条目（""=全部，"active"=在册，"archived"=已归档）。
+func (a *App) ListKnowledge(status string) ([]*storage.KnowledgeItem, error) {
+	if a.ksvc == nil {
+		return []*storage.KnowledgeItem{}, nil
+	}
+	items, err := a.ksvc.List(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(status))
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []*storage.KnowledgeItem{}, nil
+	}
+	return items, nil
+}
+
+// GetKnowledge 读取单条知识详情及全部只读来源证据。
+func (a *App) GetKnowledge(id string) (*KnowledgeDetail, error) {
+	if a.ksvc == nil {
+		return nil, fmt.Errorf("知识库服务未就绪")
+	}
+	item, sources, err := a.ksvc.Get(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(id))
+	if err != nil {
+		return nil, err
+	}
+	if sources == nil {
+		sources = []*storage.KnowledgeSource{}
+	}
+	return &KnowledgeDetail{Item: item, Sources: sources}, nil
+}
+
+// UpdateKnowledge 更新标题与个人理解；服务端保留既有 aiSummary 不变。
+func (a *App) UpdateKnowledge(in KnowledgeUpdateInput) (*storage.KnowledgeItem, error) {
+	if a.ksvc == nil {
+		return nil, fmt.Errorf("知识库服务未就绪")
+	}
+	id := strings.TrimSpace(in.ID)
+	cur, _, err := a.ksvc.Get(a.opCtx(), chat.AppName, chat.UserID, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.ksvc.Update(a.opCtx(), chat.AppName, chat.UserID, id,
+		strings.TrimSpace(in.Title), cur.AISummary, strings.TrimSpace(in.UserUnderstanding)); err != nil {
+		return nil, err
+	}
+	updated, _, err := a.ksvc.Get(a.opCtx(), chat.AppName, chat.UserID, id)
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// SetKnowledgeStatus 归档或恢复知识条目（"active" | "archived"）。
+func (a *App) SetKnowledgeStatus(id, status string) error {
+	if a.ksvc == nil {
+		return fmt.Errorf("知识库服务未就绪")
+	}
+	return a.ksvc.SetStatus(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(id), strings.TrimSpace(status))
+}
+
+// DeleteKnowledge 永久删除知识条目及关联来源（幂等）。
+func (a *App) DeleteKnowledge(id string) error {
+	if a.ksvc == nil {
+		return fmt.Errorf("知识库服务未就绪")
+	}
+	return a.ksvc.Delete(a.opCtx(), chat.AppName, chat.UserID, strings.TrimSpace(id))
+}
+
+// OpenExternalURL 在系统默认浏览器打开外部网页链接（仅放行 http/https）。
+func (a *App) OpenExternalURL(rawURL string) error {
+	u, err := neturl.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("仅支持打开 http/https 链接")
+	}
+	if a.ctx == nil {
+		return nil
+	}
+	runtime.BrowserOpenURL(a.ctx, u.String())
+	return nil
+}
+
+// ---------- 本地离线 OCR 组件管理（桌面端设置页绑定） ----------
+
+// GetOCRStatus 返回本地 RapidOCR 组件状态（未安装/下载中/已安装/错误）。
+func (a *App) GetOCRStatus() ocr.Status {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}
+	}
+	return a.ocrMgr.Status()
+}
+
+// GetOCRDownloadInfo 返回清单中当前平台的组件下载大小。
+func (a *App) GetOCRDownloadInfo() (ocr.DownloadInfo, error) {
+	if a.ocrMgr == nil {
+		return ocr.DownloadInfo{}, errors.New("OCR 组件管理器未就绪")
+	}
+	return a.ocrMgr.DownloadInfo(a.opCtx())
+}
+
+// InstallOCR 启动本地 RapidOCR 组件异步按需下载安装。
+func (a *App) InstallOCR() (ocr.Status, error) {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}, errors.New("OCR 组件管理器未就绪")
+	}
+	return a.ocrMgr.StartInstall()
+}
+
+// ImportOCRZip 打开原生文件选择器导入离线 RapidOCR .zip 包（兜底无网/防火墙环境）。
+func (a *App) ImportOCRZip() (ocr.Status, error) {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}, errors.New("OCR 组件管理器未就绪")
+	}
+	if a.ctx == nil {
+		return a.ocrMgr.Status(), errors.New("桌面窗口未就绪")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择本地 RapidOCR 离线压缩包（.zip）",
+		Filters: []runtime.FileFilter{{
+			DisplayName: "ZIP 压缩包 (*.zip)",
+			Pattern:     "*.zip",
+		}},
+	})
+	if err != nil {
+		return a.ocrMgr.Status(), err
+	}
+	if strings.TrimSpace(path) == "" {
+		// 用户取消选择文件
+		return a.ocrMgr.Status(), nil
+	}
+	return a.ocrMgr.InstallFromZip(a.opCtx(), path, "")
+}
+
+// CancelOCRInstall 取消正在进行的 OCR 组件下载/安装。
+func (a *App) CancelOCRInstall() ocr.Status {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}
+	}
+	return a.ocrMgr.CancelInstall()
+}
+
+// UninstallOCR 卸载托管安装的本地 OCR 组件释放磁盘空间。
+func (a *App) UninstallOCR() (ocr.Status, error) {
+	if a.ocrMgr == nil {
+		return ocr.Status{State: ocr.StateNotInstalled}, nil
+	}
+	return a.ocrMgr.Uninstall()
 }

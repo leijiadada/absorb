@@ -1,27 +1,7 @@
-// Command syncversion 把构建版本同步到各产物的版本元数据。
+// Command syncversion 将构建版本同步到各产物的版本元数据，仅定点替换版本值以保持其余内容不变。
 //
-// 背景：版本号曾散落在 5 处（Makefile VERSION / wails.json / extension/manifest.json /
-// frontend/package.json / ldflags），靠手工同步必然漏。真机升级时就暴露出PE 版本资源
-// 停在 0.1.0 而实际构建是 0.1.1-test 的问题（Windows 文件属性与任何读
-// VersionInfo.ProductVersion 的工具都会看到旧版本）。
-//
-// 本命令由 Makefile 的 sync-version 目标在构建前调用（见 Makefile），以 Makefile 的
-// VERSION 为唯一权威：
-//
-//	wails.json                info.productVersion → 原样
-//	frontend/package.json     version             → 原样
-//	extension/manifest.json   version             → 四段映射（Chrome 只接受 1-4 段整数）
-//	build/windows/info.json   file_version / product_version / FileVersion → 四段映射
-//	                           ProductVersion      → 原样
-//
-// 最后一项容易被漏掉：该文件被 git 跟踪且**优先级高于 wails.json**——Wails 的 Windows
-// 版本资源直接用它，不同步就会让所有产物的 PE 版本永远停在旧值（真机验证过：
-// wails.json 已是 0.1.1-test，装出来的 exe 的 ProductVersion 仍是 0.1.0）。
-// 其中的 fixed.* 必须是 x.x.x.x 纯数字（goversioninfo 要求），故用四段映射；
-// info.*.ProductVersion 是展示串，保留原始 semver。
-//
-// 只做定点文本替换，文件其余内容逐字节保持不变（不重排 JSON key、不改格式），
-// 因此同步不会产生无关 diff。
+// 注意：build/windows/info.json 在 Wails 打包时优先级高于 wails.json；其 fixed.* 字段与
+// extension/manifest.json 均要求四段纯数字版本（goversioninfo / Chrome 约束），展示字段保留原始 semver。
 package main
 
 import (

@@ -1,6 +1,4 @@
-// Reranker 精排接缝（M3）：对召回候选按「查询-文档相关性」重排。
-// 与 Embedder 同模式：接口在检索链路消费，实现走 llama-server /v1/rerank
-// （--reranking 模式，bge-reranker-v2-m3 等 sequence-classification GGUF）。
+// Reranker 精排接口与 /v1/rerank 客户端实现，对召回候选按查询相关性重排。
 package retrieval
 
 import (
@@ -26,17 +24,10 @@ type Reranker interface {
 	Rerank(ctx context.Context, query string, docs []string) ([]float64, error)
 }
 
-// 共享实例（与 SharedEmbedder 同模式）：装配层启动时 Set 一次，检索链路取用；
-// 未设置 = 禁用精排（RRF 融合序直接进多样性层）。
-// defaultRerankTopN 精排候选数默认值：F4b 验证口径（融合 top16 ∪ 向量 top40）
-// 的融合榜 head 宽度。config.yaml 未显式配置 rerank_top_n 时取此值，避免
-// 新安装/配置丢失静默降级到旧的 8 而与已验证水位脱钩。
+// defaultRerankTopN 默认精排候选数（config 未显式配置 rerank_top_n 时采用）。
 const defaultRerankTopN = 16
 
-// defaultRerankLexSeed 词法种子默认数（F11 A 档，2026-11-20 两书两轮全线过
-// 转正线后协议所有者裁决：配置化双档，默认 A=25，可配 50=B 档；0 视为未配置
-// 走默认——与 rerank_top_n 的 0=默认语义一致）。词法盲区桶审计（C=5）与
-// F11 评测先验见 design/5.md。
+// defaultRerankLexSeed 精排池默认词法种子数（0 视为未配置，采用此默认值）。
 const defaultRerankLexSeed = 25
 
 // rerankMissingScore 未返回分数的文档位置的哨兵值（排序时必然沉底）。
@@ -84,33 +75,30 @@ func SetSharedRerankLexSeed(n int) {
 	}
 }
 
-// SharedRerankLexSeed 返回精排池词法种子数（0 = 不并词法种子，F4b 形态）。
+// SharedRerankLexSeed 返回精排池词法种子数（0 表示不并入词法种子）。
 func SharedRerankLexSeed() int {
 	sharedRerankMu.RLock()
 	defer sharedRerankMu.RUnlock()
 	return sharedRerankLexSeed
 }
 
-// LlamaRerankClient /v1/rerank 端点客户端：local sidecar（llama-server）与
-// 云 API（硅基流动等，同款 Jina/Cohere 风格请求）共用——差别只在 baseURL、
-// model 与鉴权（local apiKey 为空，云传 Bearer Key）。
+// LlamaRerankClient 兼容 /v1/rerank（Jina/Cohere 风格）的精排 HTTP 客户端。
 type LlamaRerankClient struct {
 	baseURL string
 	model   string
 	apiKey  string
-	proxyFn func() string // 云模式出网代理（local 直连忽略）
+	proxyFn func() string
 	hc      *http.Client
 }
 
-// NewLlamaRerankClient 构建 rerank 客户端。baseURL 形如 http://127.0.0.1:8937/v1
-// 或 https://api.siliconflow.cn/v1；apiKey 为空 = 不带鉴权（local）。
+// NewLlamaRerankClient 构建 /v1/rerank 客户端；apiKey 为空时不附带 Authorization 头。
 func NewLlamaRerankClient(baseURL, model, apiKey string, proxyFn func() string) *LlamaRerankClient {
 	return &LlamaRerankClient{
 		baseURL: trimSlash(baseURL),
 		model:   model,
 		apiKey:  apiKey,
 		proxyFn: proxyFn,
-		hc:      netproxy.NewOutboundClient(120*time.Second, netproxy.WithProxy(proxyFn)), // CPU 精排一批可达数十秒
+		hc:      netproxy.NewOutboundClient(120*time.Second, netproxy.WithProxy(proxyFn)),
 	}
 }
 
@@ -236,25 +224,18 @@ func RerankCandidates(ctx context.Context, fused []storage.DocumentChunkHit, que
 	return append(out, fused[topN:]...), true
 }
 
-// RerankSeedTopN 扩池精排（F4b，design/5.md 2026-11-18 转正）的向量种子数：
-// autopsy 机制先验——P3 词汇不匹配桶锚点块的向量排名上限 36 + 名次漂移余量；
-// 业界常见区间（50 条）内保守取 40。
+// RerankSeedTopN 扩池精排默认并入的向量种子数。
 const RerankSeedTopN = 40
 
-// RerankPoolSpec 精排池三路种子配置（F11 起）：池 = 融合榜 topN ∪ 向量种子
-// VecSeed ∪ 词法种子 LexSeed，按块去重（融合序→向量序→词法序）。
+// RerankPoolSpec 精排池三路种子配置：融合榜 topN ∪ 向量种子 ∪ 词法种子，按块去重。
 type RerankPoolSpec struct {
-	TopN    int // 融合榜 head 宽度（F4b=16；<=0 取融合榜全长）
-	VecSeed int // 向量种子数（F4b=40；0 = 不并入）
-	LexSeed int // 词法种子数（0 = 不并入——F4b 形态；F11 A 档 25 / B 档 50）
+	TopN    int // 融合榜 head 宽度（<=0 取融合榜全长）
+	VecSeed int // 向量种子数（0 表示不并入）
+	LexSeed int // 词法种子数（0 表示不并入）
 }
 
-// RerankPoolCandidates 扩池精排（F4b 三路种子，F11 增词法路）：池 = 融合榜
-// topN ∪ 向量种子 ∪ 词法种子，按块去重（融合序在前、向量序次之、词法序缀后），
-// 整池重排；池外融合尾保持原融合序缀后。融合榜本身不触碰（F4a 教训：union
-// 逐块名次不减≠融合名次不减）。精排失败/未配置降级原融合榜，语义与
-// RerankCandidates 一致。词法路先验：词法盲区桶审计 C=5 + F11 两书两轮
-// （design/5.md 2026-11-20）。
+// RerankPoolCandidates 合并融合榜 topN、向量种子与词法种子（按块去重）后整池精排，
+// 池外融合尾部保持原序缀后；精排未配置或失败时降级返回原融合榜。
 func RerankPoolCandidates(ctx context.Context, fused, vecSeeds, lexSeeds []storage.DocumentChunkHit, query string, r Reranker, spec RerankPoolSpec) ([]storage.DocumentChunkHit, bool) {
 	if r == nil || len(fused) == 0 {
 		return fused, false

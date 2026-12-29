@@ -11,12 +11,9 @@ import (
 // 结构只进元数据层——切块后按中点规则赋 SectionPath（AssignSectionPaths）。
 type HeadingMark = extract.HeadingMark
 
-// 稳定面①②③数据契约（design/document-lib-design.md §2.1）。
-// 冻结承诺：只加字段、不删字段、不改字段语义；新字段必须零值安全
-// （nil/0 不改变旧行为），新能力走新增 Option 或新方法。
+// 核心数据契约：字段只增不删，新增字段保持零值安全。
 
-// Input 一份待处理文档（稳定面①）。Bytes 为主路径；URL 非空且 Bytes 为空
-// 时由管线经 Fetcher 代抓，未注入 Fetcher 返回 ErrNoFetcher。
+// Input 一份待处理文档。Bytes 为主路径；URL 非空且 Bytes 为空时经 Fetcher 代抓。
 type Input struct {
 	Title string            // 展示标题（可空，缺失时由管线从内容推断）
 	MIME  string            // 空=按字节嗅探
@@ -52,9 +49,8 @@ type Section struct {
 	CharTo   int    // 正文 rune 偏移终点（不含）
 }
 
-// Chunk 检索切片：一套结构走三段——摄入输出 = 落库行 = 检索候选
-// （稳定面②与 Scored 复用同一结构）。[CharFrom,CharTo) 满足
-// 正文[o.CharFrom:o.CharTo] == o.Text（rune 偏移口径）。
+// Chunk 检索切片：摄入输出与检索候选共用同一结构。
+// 不变量：[]rune(正文)[CharFrom:CharTo] == []rune(Text)。
 type Chunk struct {
 	DocID       string // 文档归属：摄入产物入库时由接入端赋值；检索候选必填
 	ID          string // 块稳定标识（宿主形态 "docID#index"）；融合定位与并列锚定用
@@ -68,7 +64,7 @@ type Chunk struct {
 	Title       string // 接入端在候选/命中上回填的所属文档标题（摄入产物为空）
 }
 
-// Bundle 摄入输出（稳定面②）：接入端据此入库的唯一事实源。
+// Bundle 摄入输出：接入端入库的事实源。
 type Bundle struct {
 	Doc      DocMeta
 	Text     string // 完整正文（Chunks 的父文本；接入端落 content_text 列）
@@ -83,9 +79,7 @@ type Bundle struct {
 	Diagnostics string
 }
 
-// Sink 流式输出口（稳定面①）：入库动作发生在回调里；回调出错即中止管线
-// 且不再回调。事务边界（已落库部分的回滚/补偿）由 Sink 实现负责，
-// 库不重放、不续传。
+// Sink 流式输出口：回调出错即中止管线且不再回调，事务边界由实现方负责。
 type Sink interface {
 	OnMeta(ctx context.Context, m DocMeta) error
 	OnSection(ctx context.Context, s Section) error
@@ -99,7 +93,7 @@ const (
 	MatchedVector  = "vector"  // 仅向量路
 )
 
-// Query 检索请求（稳定面③）。
+// Query 检索请求。
 type Query struct {
 	Text   string
 	TopK   int      // 返回条数上限，默认 8
@@ -108,7 +102,7 @@ type Query struct {
 	DocIDs []string // 显式文档白名单，适合小集合；与 Scope 同填时取交集
 }
 
-// Hit 检索命中：按最终分排序输出（稳定面③）。
+// Hit 检索命中，按最终相关性排序输出。
 type Hit struct {
 	DocID       string
 	ChunkID     string
@@ -137,7 +131,7 @@ type Scored struct {
 	Score float64
 }
 
-// FetchRequest 抓取输入契约（稳定面④的实现侧入口）。
+// FetchRequest 抓取输入契约。
 type FetchRequest struct {
 	URL      string
 	MaxBytes int64 // 0=用库默认（20MB）

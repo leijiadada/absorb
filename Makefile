@@ -4,7 +4,7 @@ APP       := absorb-agent-desktop
 APP_CLI   := absorb-agent-cli
 BIN_DIR   := build/bin
 # 命令行可覆盖: make installer VERSION=0.2.1
-VERSION   ?= 0.3.0
+VERSION   ?= 0.4.0
 # 评测入口可覆盖: make eval SET=knowledge-relevance RUNS=2
 SET       ?= understanding-basic
 RUNS      ?= 3
@@ -29,21 +29,24 @@ ISCC ?= $(shell powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/
 EXE_PATH  := $(BIN_DIR)/$(APP).exe
 
 .DEFAULT_GOAL := build
-.PHONY: build build-cli build-eval build-web pack-assets sync-version ensure-iscc installer genicon release test test-go test-web test-visual test-extension-e2e vet lint govuln eval fmt run run-cli clean
+.PHONY: build build-cli build-eval build-web pack-assets pack-wps sync-version ensure-iscc installer genicon release test test-go test-web test-visual test-extension-e2e vet lint govuln eval fmt run run-cli clean
 
 NM_STAMP := frontend/node_modules/.absorb-install-stamp
 $(NM_STAMP): frontend/package.json frontend/package-lock.json
 	@$(PS) "cd frontend; npm ci; if (\$$LASTEXITCODE -ne 0) { exit 1 }; New-Item -ItemType File -Path 'node_modules\.absorb-install-stamp' -Force | Out-Null"
 
-E2E_STAMP := e2e/node_modules/.absorb-install-stamp
-$(E2E_STAMP): e2e/package.json e2e/package-lock.json
-	@$(PS) "cd e2e; npm ci; if (\$$LASTEXITCODE -ne 0) { exit 1 }; New-Item -ItemType File -Path 'node_modules\.absorb-install-stamp' -Force | Out-Null"
+E2E_STAMP := tests/e2e/node_modules/.absorb-install-stamp
+$(E2E_STAMP): tests/e2e/package.json tests/e2e/package-lock.json
+	@$(PS) "cd tests/e2e; npm ci; if (\$$LASTEXITCODE -ne 0) { exit 1 }; New-Item -ItemType File -Path 'node_modules\.absorb-install-stamp' -Force | Out-Null"
 
 build-web: $(NM_STAMP) ## 构建前端 dist
 	$(PS) "cd frontend; npm run build; if (\$$LASTEXITCODE -ne 0) { exit 1 }"
 
 pack-assets: build-web ## 打包内嵌资源：扩展 bundle zip（依赖前端 dist）
 	@powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-extension.ps1
+
+pack-wps: ## 构建 WPS 加载项并复制到 build/bin/wps-addon（桌面方案 B / 安装包旁路）
+	@powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-wps.ps1
 
 # 版本元数据同步：VERSION 是唯一权威，构建前写入各产物（wails.json 的 PE 版本资源 /
 # package.json / 扩展 manifest 的四段版本）。必须排在 pack-assets 之前——manifest 的
@@ -60,7 +63,7 @@ build-cli: sync-version pack-assets ## 构建 CLI 控制台版 exe（手动 go b
 ensure-iscc: ## 检测并自动安装 Inno Setup（固定 7.1.0，含中文语言包，已装则跳过）
 	@$(PS) "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/ensure-iscc.ps1 -Ensure$(if $(ISCC), -IsccOverride '$(ISCC)')"
 
-installer: build | ensure-iscc ## 生成 Inno Setup 安装程序（ISCC 环境不就绪则中止）
+installer: build pack-wps | ensure-iscc ## 生成 Inno Setup 安装程序（ISCC 环境不就绪则中止）
 	@$(PS) "\$$iscc = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/ensure-iscc.ps1 -Resolve$(if $(ISCC), -IsccOverride '$(ISCC)'); if (-not \$$iscc) { Write-Host 'ISCC.exe (Inno Setup) not found. Run: make ensure-iscc'; exit 1 }; & \$$iscc /DMyAppVersion=$(VERSION) installer/setup.iss"
 
 test-go: pack-assets ## 运行 Go 单元测试（禁用缓存，失败即停）
@@ -73,7 +76,7 @@ test-web: $(NM_STAMP) ## 运行前端与扩展单元测试（vitest，tests/desk
 	$(PS) "cd frontend; npx vitest run; if (\$$LASTEXITCODE -ne 0) { exit 1 }"
 
 test-extension-e2e: $(E2E_STAMP) ## 扩展 E2E（Playwright 真实 Chromium；有头调试：先设 ABSORB_E2E_HEADED=1）
-	$(PS) "cd e2e; npx playwright test -c extension/playwright.config.ts"
+	$(PS) "cd tests/e2e; npx playwright test -c extension/playwright.config.ts"
 
 test-visual: ## 运行 Visual Explanation 纯 JS 单测（node --test，tests/visual，零依赖免 npm install）
 	$(PS) "node --test 'tests/visual/*.test.mjs'; if (\$$LASTEXITCODE -ne 0) { exit 1 }"

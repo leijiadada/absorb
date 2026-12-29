@@ -1,9 +1,9 @@
 // Package upgrade 应用自升级：检查更新 → 通知 → 下载 → 校验 → 停机保全 → 拉起安装。
 //
-// 设计约束（详见 design/upgrade.md）：
+// 设计约束：
 //   - 本包只 import 标准库，不依赖任何 internal 业务包（chat/store/bridge/conf）；
 //     配置、存储、UI 一律由外部经接口注入，依赖方向只有 app → upgrade。
-//   - 数据迁移不在本包执行：迁移由新版本启动时在 store 侧完成（见 design/migration.md），
+//   - 数据迁移不在本包执行：迁移由新版本启动时在 store 侧完成，
 //     本包只在安装前调用 PreApplyHook 做备份保全。
 //   - 绝不静默安装未确认产物：Apply 必须由用户动作或 CLI --yes 触发。
 package upgrade
@@ -139,14 +139,17 @@ func WithPreApply(h PreApplyHook) Option { return func(s *Service) { s.preApply 
 func WithDownloadDir(dir string) Option { return func(s *Service) { s.dl.Dir = dir } }
 
 // WithHTTPClient 注入 HTTP 客户端（feed 与下载共用；wiring 层用于接系统代理）。
+// 浅拷贝客户端并叠加 httpsRedirects 守卫，确保注入代理客户端不会关闭 HTTPS 重定向防护。
 func WithHTTPClient(c *http.Client) Option {
 	return func(s *Service) {
-		if f, ok := s.fetcher.(*HTTPFetcher); ok && c != nil {
-			f.Client = c
+		if c == nil {
+			return
 		}
-		if c != nil {
-			s.dl.Client = c
+		wrapped := wrapHTTPSClient(c)
+		if f, ok := s.fetcher.(*HTTPFetcher); ok {
+			f.Client = wrapped
 		}
+		s.dl.Client = wrapped
 	}
 }
 

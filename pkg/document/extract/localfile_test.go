@@ -70,3 +70,26 @@ func TestLocalFilePath(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalFilePathWindowsUNCBypass 跨平台验证 Windows 语义下的 UNC/SMB 绕过防护：
+// file://///host/share、file:///%5C%5Chost/share、设备路径等必须全部拒绝。
+func TestLocalFilePathWindowsUNCBypass(t *testing.T) {
+	got, err := localFilePathForOS("file:///D:/lj/book.pdf", "windows")
+	if err != nil || got != `D:\lj\book.pdf` {
+		t.Fatalf("valid windows file URL = (%q, %v), want D:\\lj\\book.pdf", got, err)
+	}
+	for raw, why := range map[string]string{
+		"file://///host/share/a.pdf":     "multi-slash UNC",
+		"file:////host/share/a.pdf":      "quad-slash UNC",
+		"file:///%5C%5Chost/share/a.pdf": "encoded backslash UNC",
+		"file:///%5C%5C%3F%5CC:/a.pdf":   "device path",
+		"file:///C:/dir/%5Csub/a.pdf":    "embedded backslash",
+		"file:///relative/a.pdf":         "missing drive letter",
+		"file:///1:/bad/a.pdf":           "non-alpha drive",
+		"file://server/share/a.pdf":      "host UNC",
+	} {
+		if p, err := localFilePathForOS(raw, "windows"); err == nil {
+			t.Fatalf("windows should reject %q (%s), got %q", raw, why, p)
+		}
+	}
+}

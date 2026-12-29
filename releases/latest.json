@@ -2,7 +2,7 @@
   "version": "0.3.0",
   "channel": "stable",
   "published_at": "2026-12-08T02:53:49Z",
-  "minimum_version": "0.1.0",
+  "minimum_version": "0.4.0",
   "notes_url": "https://github.com/leijiadada/absorb/releases",
   "artifacts": [
     {

@@ -16,7 +16,7 @@ func NewModelID() string {
 	return hex.EncodeToString(b)
 }
 
-// triFromBool 旧两态思考开关 → 三态（true=1 开、false=2 关；三态的 0=跟随默认仅新表单产生）。
+// triFromBool 将布尔思考开关转为三态（true=1 开，false=2 关；0=跟随默认）。
 func triFromBool(b bool) int {
 	if b {
 		return 1

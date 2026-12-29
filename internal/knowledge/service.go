@@ -7,24 +7,40 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
+	"trpc.group/trpc-go/trpc-agent-go/session"
 
+	"absorb-agent/internal/log"
 	"absorb-agent/internal/store/storage"
 )
 
-// Service 知识持久化业务服务（M1）。在 storage 契约之上补充业务语义：
-// dedup_key 计算与幂等创建、入参校验（来源 ≥ 1）、状态枚举、存在性校验。
-// 桥接层（M1 第三步）依赖本模块而非直接操作 storage。
-type Service struct {
-	st storage.Storage
-	// ks 关键词生成源（M3.1 检索）：nil 时 SearchRelevant 惰性取规则源；
-	// 评测/确定性测试经 SetKeywordSource 注入固定源。
-	ks       KeywordSource
-	onChange func(KnowledgeEvent) // 变更事件出口（SetOnChange 注册；nil=关闭）
+// Store 知识持久化业务所需的最小存储契约：OKF 知识域方法 + 显式跨领域依赖
+// （来源文档锚定 UpsertDocument、来源会话存在性校验 GetSession）。
+type Store interface {
+	storage.KnowledgeStore
+	UpsertDocument(ctx context.Context, app, user, url, title string) (*storage.Document, error)
+	GetSession(ctx context.Context, key session.Key, opts ...session.Option) (*session.Session, error)
 }
 
-func NewService(st storage.Storage) *Service {
+// Service 知识持久化业务服务，提供幂等创建、入参校验、状态流转与变更事件通知。
+type Service struct {
+	st Store
+	// ks 关键词生成源；nil 时 SearchRelevant 惰性使用规则源。
+	ks         KeywordSource
+	picker     IndexPicker // OKF 精炼目录选择器（非 nil 时优先走目录检索，失败自动降级词法）
+	onChangeMu sync.RWMutex
+	onChanges  []func(KnowledgeEvent) // 变更事件出口列表（支持 HTTP SSE + 桌面 Wails 并发订阅）
+}
+
+// SetIndexPicker 注入 OKF 目录选择器（nil 表示仅使用规则词法检索）。
+func (s *Service) SetIndexPicker(p IndexPicker) *Service {
+	s.picker = p
+	return s
+}
+
+func NewService(st Store) *Service {
 	return &Service{st: st}
 }
 
@@ -53,14 +69,11 @@ type CreateInput struct {
 	UserUnderstanding string
 	OriginSessionID   string
 	OriginEventID     string
-	Sources           []SourceInput // ≥ 1：M1 知识均来自阅读，必须有原始引用
+	Sources           []SourceInput // ≥ 1，至少包含一条来源
 }
 
-// Create 创建知识条目。幂等：同一回答事件（Origin 二元组相同）重复提交
-// 返回既有条目与 created=false，不产生重复记录。
-// M2.5 增强：L1 来源会话校验（不创建缺少依据的记录）；带 URL 的来源按 URL
-// upsert documents 锚点回填 source_document_id；conversation 来源强制清空
-// quote（服务端不变量，防客户端旧逻辑/误用把非原文文本写进证据字段）。
+// Create 幂等创建知识条目（按 Origin 二元组去重，命中既有条目时 created=false）。
+// 校验来源会话存在，按来源 URL 维护 documents 锚点，并对 conversation 来源强制清空 quote。
 func (s *Service) Create(ctx context.Context, app, user string, in CreateInput) (*storage.KnowledgeItem, bool, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" {
@@ -177,6 +190,79 @@ func (s *Service) Update(ctx context.Context, app, user, id, title, aiSummary, u
 	return nil
 }
 
+// Merge 自动沉淀合并更新：在单事务内原子更新条目文本并追加新来源（同 type+URL+quote 自动去重），
+// 原有来源不可变地保留，最后发一次 EventUpdated。
+func (s *Service) Merge(ctx context.Context, app, user, id, title, aiSummary, userUnderstanding string, sources []SourceInput) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Errorf("%w: title is required", ErrValidation)
+	}
+	if _, _, err := s.Get(ctx, app, user, id); err != nil {
+		return err
+	}
+	var built []*storage.KnowledgeSource
+	if len(sources) > 0 {
+		var err error
+		built, err = s.buildSources(ctx, app, user, id, sources)
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.st.MergeKnowledge(ctx, app, user, id, title, aiSummary, userUnderstanding, built); err != nil {
+		return err
+	}
+	if item, _, gerr := s.Get(ctx, app, user, id); gerr == nil {
+		s.emit(KnowledgeEvent{Kind: EventUpdated, Item: item})
+	}
+	return nil
+}
+
+// buildSources 将 SourceInput 转为存储行并按 URL 维护 documents 锚点。
+func (s *Service) buildSources(ctx context.Context, app, user, itemID string, in []SourceInput) ([]*storage.KnowledgeSource, error) {
+	docIDs := make(map[string]string)
+	for _, src := range in {
+		u := strings.TrimSpace(src.SourceURL)
+		if u == "" {
+			continue
+		}
+		if _, ok := docIDs[u]; ok {
+			continue
+		}
+		doc, err := s.st.UpsertDocument(ctx, app, user, u, strings.TrimSpace(src.SourceTitle))
+		if err != nil {
+			return nil, err
+		}
+		docIDs[u] = doc.ID
+	}
+	sources := make([]*storage.KnowledgeSource, 0, len(in))
+	for i, src := range in {
+		typ := src.SourceType
+		if typ == "" {
+			typ = storage.KnowledgeSourceQuote
+		}
+		quote := strings.TrimSpace(src.QuoteText)
+		if typ == storage.KnowledgeSourceConversation {
+			quote = "" // 服务端不变量：对话来源不携带任何"伪摘录"
+		} else if quote == "" {
+			return nil, fmt.Errorf("%w: source[%d].quote is required", ErrValidation, i)
+		}
+		sources = append(sources, &storage.KnowledgeSource{
+			ID:               newID(),
+			ItemID:           itemID,
+			AppName:          app,
+			UserID:           user,
+			SourceType:       typ,
+			SourceTitle:      src.SourceTitle,
+			SourceURL:        src.SourceURL,
+			QuoteText:        quote,
+			SourceSessionID:  src.SourceSessionID,
+			SourceEventID:    src.SourceEventID,
+			SourceDocumentID: docIDs[strings.TrimSpace(src.SourceURL)],
+		})
+	}
+	return sources, nil
+}
+
 // SetStatus 归档 / 重新打开。
 func (s *Service) SetStatus(ctx context.Context, app, user, id, status string) error {
 	if status != storage.KnowledgeStatusActive && status != storage.KnowledgeStatusArchived {
@@ -209,6 +295,26 @@ func (s *Service) Delete(ctx context.Context, app, user, id string) error {
 	}
 	s.emit(KnowledgeEvent{Kind: EventDeleted, Item: item})
 	return nil
+}
+
+// RecordRecall 记录条目被生成前召回（旁路统计：失败仅记告警，不阻断主问答）。
+func (s *Service) RecordRecall(ctx context.Context, app, user string, itemIDs []string) {
+	if s == nil || s.st == nil || len(itemIDs) == 0 {
+		return
+	}
+	if err := s.st.RecordKnowledgeRecall(ctx, app, user, itemIDs); err != nil {
+		log.Warnf("[Absorb] record knowledge recall failed: %v", err)
+	}
+}
+
+// RecordCompare 记录用户在关联卡片中主动点击「比较新旧理解」（旁路强正反馈，失败仅记告警）。
+func (s *Service) RecordCompare(ctx context.Context, app, user, itemID string) {
+	if s == nil || s.st == nil || strings.TrimSpace(itemID) == "" {
+		return
+	}
+	if err := s.st.RecordKnowledgeCompare(ctx, app, user, itemID); err != nil {
+		log.Warnf("[Absorb] record knowledge compare failed (id=%s): %v", itemID, err)
+	}
 }
 
 // dedupKey 幂等锚点：sha256(origin_session_id ‖ origin_event_id)。

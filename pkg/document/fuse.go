@@ -17,10 +17,8 @@ type fusedChunk struct {
 	vector  bool
 }
 
-// fuseRRF 融合两路候选（各按自身相关度降序传入），返回按 RRF 分降序的前
-// limit 条。同块（Chunk.ID 定位）双路命中分数叠加，内容保留首见的一份。
-// 插入排序只在严格大于时交换 → 并列分保持插入序（词法先于向量），
-// 与宿主参考实现（internal/retrieval.FuseRRF）逐位一致。
+// fuseRRF 融合两路候选（各按自身相关度降序传入），返回按 RRF 分降序的前 limit 条。
+// 同块（Chunk.ID）双路命中分数叠加，并列分保持插入序（词法先于向量）。
 func fuseRRF(lexical, vector []Scored, limit int) []fusedChunk {
 	index := make(map[string]int, len(lexical)+len(vector))
 	fused := make([]fusedChunk, 0, len(lexical)+len(vector))

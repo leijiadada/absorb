@@ -1,15 +1,5 @@
-// suggestions.go 动态建议提问（design/doc-suggestions-design.md）：文档卡就绪
-// 态的建议问题由文档自身结构生成，替代写死的 3 问。
-//
-// 双通道素材（按可用性自动降级，新格式无需新增提问逻辑）：
-//   - 通道 A（书型格式）：heading_marks Level≤2 一级/二级章节，按书长
-//     25%/55%/85% 位置均匀抽样最多 3 章——模板「书中〈X〉…」；
-//   - 通道 B（一切切块产物）：chunk section_path 去重（首现顺序）取末级标题
-//     抽最多 3 个小节——模板「文中〈X〉…」。
-//
-// 通道 A 优先，产出不足走 B；都空返回空（扩展端不渲染建议提问小节）。
-// 问题语言跟随文档：服务端中文模板直接组句（与 prepare/knowledge 服务端
-// 文案同先例），扩展端原样显示、点击原样发送。
+// suggestions.go 基于文档结构生成建议提问：优先从 heading_marks（Level≤2）按位置抽样，
+// 不足时降级读取 chunk 的 section_path 末级标题；素材不足则返回 nil。
 package document
 
 import (
@@ -63,9 +53,8 @@ func buildSuggestions(ctx context.Context, app, user, documentID string, dc *sto
 	return out
 }
 
-// suggestFromMarks 通道 A：Level≤2 章节按书长位置抽样，各位置取「该位置所在
-// 的最后一个章」（sort.Search 二分），去重后按书序输出成句问题。
-// total 为书长 rune 数（与 marks.Offset 同口径）；≤0 时以末章 Offset 兜底。
+// suggestFromMarks 通道 A：Level≤2 章节按书长位置抽样，去重后按书序输出成句问题。
+// total 为正文 rune 数；≤0 时以末章 Offset 兜底。
 func suggestFromMarks(marks []extract.HeadingMark, total int) []string {
 	levels := make([]extract.HeadingMark, 0, len(marks))
 	for _, m := range marks {

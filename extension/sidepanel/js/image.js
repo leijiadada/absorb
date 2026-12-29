@@ -70,14 +70,14 @@ export function runCropLayer(mode) {
     const cleanup = () => { controller.abort(); host.remove(); window.__absorbCropCancel = null; };
     const finish = (rect) => { cleanup(); resolve(rect); };
     window.__absorbCropCancel = () => finish(null); // 注册全局取消钩子，供侧栏/新截图取消本实例
+    let sel = null;
+    let confirm_ = null;
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') finish(null);
-      else if (e.key === 'Enter' && mode === 'region' && sel) confirm_();
+      else if (e.key === 'Enter' && mode === 'region' && sel && confirm_) confirm_();
     }, { signal: controller.signal });
     // 右键取消截图（并抑制页面右键菜单）
     document.addEventListener('contextmenu', (e) => { e.preventDefault(); finish(null); }, { signal: controller.signal });
-
-    let sel = null;
 
     if (mode === 'element') {
       let hl = null;
@@ -110,7 +110,7 @@ export function runCropLayer(mode) {
         sel.style.width = w + 'px'; sel.style.height = h + 'px';
         sel.dataset.size = Math.round(w) + '×' + Math.round(h);
       };
-      const confirm_ = () => {
+      confirm_ = () => {
         if (!sel) return finish(null);
         const r = sel.getBoundingClientRect();
         finish({ x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight });
@@ -198,11 +198,7 @@ function cropImage(full, rect) {
   });
 }
 
-// 按来源分流的压缩预设（方案 C）：区域/元素截图（共用同一条 cropImage 路径）文字
-// 信息密集，质量优先 0.9；视口截图布局参考为主，0.8 控体积；上传尊重原图，仅超宽
-// 缩到 1600；页面正文配图（W9）随问发送，1280/0.8 控体积。小图不放大由
-// compressImage 内部保证（w > maxW 才缩）。
-// 导出供 vitest 防漂移断言（frontend/tests/extension/Image.spec.ts）。
+// 按来源分流的压缩预设（小图不放大由 compressImage 内部保证）
 export const COMPRESS_PRESET = {
   crop:     { maxW: 1280, quality: 0.9 },
   viewport: { maxW: 1280, quality: 0.8 },
@@ -321,10 +317,7 @@ export function renderAttachments() {
   for (const img of chips) box.appendChild(buildAttachmentChip(img));
 }
 
-// ComposerAsset 唯一新增入口（8.md §2.4）：截图/上传/粘贴全部经此入库。
-// partial: { source, dataUrl, mime, w, h, alt?, sourceUrl? }；id 与缩略图在此统一生成。
-// 方案 D：同步生成 192px 缩略（compressImage 小图不放大）随消息持久化供历史气泡预览
-// ——原图不写 storage（发送后即弃），仅缩略 dataURL 进 chrome.storage。
+// 输入区图片资产唯一新增入口：生成 id 与 192px 持久化缩略图（原图不落 storage）
 export async function addComposerAsset(partial) {
   let thumb;
   try {
@@ -352,8 +345,7 @@ export async function addComposerAsset(partial) {
   placeCaretAtEnd(els.questionInput);
 }
 
-// ComposerAsset 唯一移除入口：附件删除与正文内联引用删除都走这里。
-// 双向同步（F5）：预览区删图 → 正文内联引用一并移除，杜绝"引用在请求无"
+// 输入区图片资产唯一移除入口：同步清除正文内联引用，避免出现悬空引用
 export function removeComposerAsset(id) {
   const i = composerAssets.findIndex((m) => m.id === id);
   if (i < 0) return;
@@ -481,8 +473,15 @@ export async function addPastedImages(items) {
   for (const item of items) {
     try {
       const raw = item.dataUrl || (item.url ? await fetchAsDataUrl(item.url) : await fileToDataUrl(item.file));
+      // 远程图片异步下载期间若用户已发送或删掉占位符，放弃入库避免变成不可见幽灵附件
+      if (item.inline && item.id && !els.questionInput.querySelector(`.composer-image-ref[data-image-id="${item.id}"]`)) {
+        continue;
+      }
       const { maxW, quality } = COMPRESS_PRESET.upload;
       const comp = await compressImage(raw, maxW, quality);
+      if (item.inline && item.id && !els.questionInput.querySelector(`.composer-image-ref[data-image-id="${item.id}"]`)) {
+        continue;
+      }
       await addComposerAsset({ ...comp, source: 'clipboard', id: item.id, alt: item.alt || '', sourceUrl: item.url || null, inline: item.inline || false });
     } catch (e) {
       console.error('[Absorb] 粘贴图片入库失败:', e);
@@ -565,9 +564,8 @@ function onDocClick(e) {
   if (_menuEl && !_menuEl.contains(e.target) && e.target !== els.imageBtn) closeMenu();
 }
 
-// ---------- 内联引用悬浮操作条（F5b） ----------
-// 单例 fixed 工具条挂 body：#questionInput 有 overflow 裁剪，absolute 工具条会被
-// 吞掉（chip 靠近首行时），fixed 定位逃逸裁剪。仅远程下载图有 sourceUrl。
+// ---------- 内联引用悬浮操作条 ----------
+// 单例 fixed 工具条挂 body：#questionInput 有 overflow 裁剪，absolute 会被吞掉。
 let _refBar = null;
 let _refBarTimer = 0;
 
@@ -649,8 +647,7 @@ export function initImageUI() {
     if (ref && ref.dataset.imageId) removeComposerAsset(ref.dataset.imageId);
   });
 
-  // 内联引用悬浮操作条（F5b）：hover 到有 sourceUrl 的引用 chip 展示"打开链接"，
-  // 移开延时关闭（从 chip 移向工具条的间隙不闪断）
+  // hover 到带 sourceUrl 的引用 chip 展示"打开链接"，移开延时关闭防间隙闪断
   els.questionInput.addEventListener('mouseover', (e) => {
     const ref = e.target.closest('.composer-image-ref');
     if (ref && ref.dataset.sourceUrl) {
@@ -662,9 +659,7 @@ export function initImageUI() {
   });
   els.questionInput.addEventListener('mouseleave', closeRefBarSoon);
 
-  // 输入框删除同步（F5 反向）：Backspace/× 删除内联引用节点是 contenteditable=false
-  // 整块删除，浏览器原生无事件 → MutationObserver 感知后删除对应资产。
-  // 资产已不在（预览区删除触发的引用清理回流到这里）时跳过，避免往复循环
+  // Backspace 整块删除 contenteditable=false 引用节点无原生事件，用 MutationObserver 同步清理资产
   new MutationObserver((muts) => {
     for (const m of muts) {
       for (const n of m.removedNodes) {

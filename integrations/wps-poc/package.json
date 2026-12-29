@@ -1,0 +1,19 @@
+{
+	"name": "absorb-wps-poc",
+	"addonType": "wps",
+	"version": "0.1.1",
+	"description": "Absorb × WPS Writer 技术预研 PoC（独立工程，不污染 Absorb 核心）",
+	"private": true,
+	"scripts": {
+		"dev": "vite --port 3890",
+		"build": "vite build",
+		"debug": "wpsjs debug",
+		"publish": "wpsjs publish",
+		"unpublish": "wpsjs unpublish"
+	},
+	"devDependencies": {
+		"vite": "^5.3.1",
+		"wps-jsapi-declare": "^2.2.0",
+		"wpsjs": "^2.2.3"
+	}
+}

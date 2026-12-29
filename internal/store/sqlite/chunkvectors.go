@@ -12,8 +12,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 文档 chunk 向量（M3 语义召回）：float32 BLOB 编解码 + 文档级原子替换 +
-// 查询期全量加载（内存暴力余弦，万级 chunk 足够，无需向量索引）。
+// 文档 chunk 向量：float32 BLOB 编解码、文档级原子替换与查询期全量加载。
 
 // ReplaceDocumentVectors 单事务整体替换文档向量：删旧行 → 按 chunk_id 插新行。
 // 与 ReplaceDocumentIndex 对称——chunks 重建后 chunk_id 全换，旧向量成为孤儿，
@@ -53,8 +52,8 @@ func (ss *sqliteStore) ReplaceDocumentVectors(ctx context.Context, app, user, do
 
 // LoadDocumentVectors 读取文档级向量（按 model 过滤）。
 func (ss *sqliteStore) LoadDocumentVectors(ctx context.Context, app, user, documentID, model string) ([]storage.ChunkVectorRow, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT chunk_id, document_id, chunk_index, dims, vector, created_at, model
 		 FROM document_chunk_vectors
@@ -99,8 +98,8 @@ func (ss *sqliteStore) LoadVectorHits(ctx context.Context, app, user, model stri
 		}
 	}
 	q += ` ORDER BY v.document_id ASC, c.chunk_index ASC`
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	rows, err := ss.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, nil, err

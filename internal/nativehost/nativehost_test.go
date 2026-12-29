@@ -257,13 +257,13 @@ func TestWatchBridgePort(t *testing.T) {
 	}
 }
 
-// TestBridgePortReply 非法端口（0）回退为 bridge/0
+// TestBridgePortReply 非法端口（0）回退为 bridge/0；token 原样带回
 func TestBridgePortReply(t *testing.T) {
 	var m map[string]any
-	if err := json.Unmarshal(bridgePortReply(8097), &m); err != nil || m["port"].(float64) != 8097 {
+	if err := json.Unmarshal(bridgePortReply(8097, "tok"), &m); err != nil || m["port"].(float64) != 8097 || m["token"] != "tok" {
 		t.Fatalf("合法端口应原样回显: %v %v", m, err)
 	}
-	if err := json.Unmarshal(bridgePortReply(0), &m); err != nil || m["port"].(float64) != 0 {
+	if err := json.Unmarshal(bridgePortReply(0, ""), &m); err != nil || m["port"].(float64) != 0 {
 		t.Fatalf("未知端口应为 0: %v %v", m, err)
 	}
 }

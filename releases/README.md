@@ -28,3 +28,18 @@
 - `channel` 非空；
 - `artifacts` 至少一项，`url` 必须 https，`sha256` 为 64 位十六进制；
 - `minimum_version`（可缺省）：低于该版本的客户端会被标记为**强制升级**。
+
+## 本地 OCR 按需组件清单（`ocr.json`）
+
+扫描件 PDF 本地离线 OCR（RapidOCR）采用按需下载机制，不打进主安装包，清单由 `releases/ocr.json` 描述（默认地址 `internal/ocr.DefaultManifestURL`）。
+
+打包与更新流程（Windows）：
+
+```powershell
+.\scripts\pack-rapidocr.ps1 `
+  -SourceDir "D:\tools\RapidOCR-json_v0.2.0" `
+  -Version "v0.2.0-ppocrv4-1" `
+  -Tag "ocr-v0.2.0"
+```
+
+将生成的 `build/bin/rapidocr-v0.2.0-ppocrv4-1-win-x64.zip` 上传至 GitHub Release（tag `ocr-v0.2.0`），再提交更新后的 `releases/ocr.json` 即可。

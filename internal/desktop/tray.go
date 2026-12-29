@@ -7,6 +7,8 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"runtime"
+	"sync/atomic"
 
 	"absorb-agent/internal/kind"
 
@@ -14,12 +16,28 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
+var trayActive atomic.Bool
+
 // RunTray 阻塞运行托盘（app.startup 里 go 起子协程）。
 // Wails v2 无内置托盘，用 systray 提供最小菜单：显示主窗口 / 退出。
 // showMain / quitApp 由调用方注入：恢复主窗口走 ShowMainWindow（同步清理
 // TOOLWINDOW 样式使任务栏按钮回归），退出经 QuitApp 置位放行标志后真正退出。
 func RunTray(appIconPNG []byte, showMain func(), quitApp func()) {
+	// 托盘窗口在调用线程上创建，点击回调只投递到该线程的消息队列；
+	// 不锁定线程时该 goroutine 在消息循环阻塞期间会迁移到其他线程，
+	// GetMessage 收不到托盘窗口的回调消息，点击即无反应
+	runtime.LockOSThread()
+	trayActive.Store(true)
+	defer trayActive.Store(false)
 	systray.Run(func() { onTrayReady(appIconPNG, showMain, quitApp) }, nil)
+}
+
+// QuitTray 在非托盘菜单触发退出（如进程信号/桌面菜单关闭）时清理 Windows 托盘图标，
+// 防止残留幽灵图标；未启动托盘或已退出时幂等跳过。
+func QuitTray() {
+	if trayActive.CompareAndSwap(true, false) {
+		systray.Quit()
+	}
 }
 
 func onTrayReady(appIconPNG []byte, showMain func(), quitApp func()) {

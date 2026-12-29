@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Boxes, Copy, Download, LayoutDashboard, Minus, Settings as SettingsIcon, Square, X } from 'lucide-vue-next'
+import { BookOpen, Boxes, Copy, Download, LayoutDashboard, Minus, Settings as SettingsIcon, Square, X } from 'lucide-vue-next'
 import { getStatus, type Status } from './lib/api'
 import { useUpdate } from './lib/update'
 
@@ -71,14 +71,22 @@ const mouseActive = ref(false)
 function markMouseActive() {
   mouseActive.value = true
 }
+const unsubEvents: Array<() => void> = []
 onMounted(() => {
   const rt = (window as any).runtime
-  rt?.EventsOn?.('window:maximised', () => (maximised.value = true))
-  rt?.EventsOn?.('window:unmaximised', () => (maximised.value = false))
-  rt?.EventsOn?.('window:hidden', () => (mouseActive.value = false))
+  for (const fn of [
+    rt?.EventsOn?.('window:maximised', () => (maximised.value = true)),
+    rt?.EventsOn?.('window:unmaximised', () => (maximised.value = false)),
+    rt?.EventsOn?.('window:hidden', () => (mouseActive.value = false)),
+  ]) {
+    if (typeof fn === 'function') unsubEvents.push(fn)
+  }
   window.addEventListener('mousemove', markMouseActive, { passive: true })
 })
-onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
+onBeforeUnmount(() => {
+  while (unsubEvents.length > 0) unsubEvents.pop()?.()
+  window.removeEventListener('mousemove', markMouseActive)
+})
 </script>
 
 <template>
@@ -120,6 +128,10 @@ onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
             <LayoutDashboard :size="16" />
             <span>状态</span>
           </router-link>
+          <router-link class="nav-item" to="/knowledge">
+            <BookOpen :size="16" />
+            <span>知识库</span>
+          </router-link>
           <router-link class="nav-item" to="/models">
             <Boxes :size="16" />
             <span>模型</span>
@@ -132,7 +144,10 @@ onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
       </aside>
 
       <div class="flex min-w-0 flex-1 flex-col">
-        <main class="min-h-0 flex-1 overflow-y-auto">
+        <main
+          class="flex min-h-0 flex-1 flex-col"
+          :class="route.path === '/knowledge' ? 'overflow-hidden' : 'overflow-y-auto'"
+        >
           <!-- 全局「更新可用」横幅：启动检查或手动检查发现有新版本时，任意页面顶部提示 -->
           <Transition name="banner">
             <div
@@ -158,10 +173,16 @@ onBeforeUnmount(() => window.removeEventListener('mousemove', markMouseActive))
             </div>
           </Transition>
 
-          <!-- 设置保持阅读宽度；状态和模型随窗口变宽，到 1100 封顶 -->
+          <!-- 设置保持阅读宽度；知识库占满视口高度做双栏独立滚动；状态和模型到 1100 封顶 -->
           <div
-            class="mx-auto w-full px-6 py-6"
-            :class="route.path === '/settings' ? 'max-w-[720px]' : 'max-w-[1100px]'"
+            class="mx-auto w-full"
+            :class="
+              route.path === '/knowledge'
+                ? 'flex min-h-0 max-w-[1200px] flex-1 flex-col px-6 pt-5 pb-4'
+                : route.path === '/settings'
+                  ? 'max-w-[720px] px-6 py-6'
+                  : 'max-w-[1100px] px-6 py-6'
+            "
           >
             <!-- 缓存视图实例：切菜单不再卸载重建，避免每次切换闪"加载中"；
                  数据新鲜度：状态页走共享轮询 ref，模型/设置仅本页可改，缓存即最新。

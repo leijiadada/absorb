@@ -1,24 +1,6 @@
-// structure.go 结构进元数据（F3a，2026-11-18 评审契约）：docling 只贡献章节树
-// （层级/标题/页号），正文一个字节不动——块边界/分词/块内容与 plain 基线逐位
-// 一致。匹配逻辑与旧叠加版同款（页窗 ±2、字符多重集 ≥60%、密度门、匹配率门、
-// 目录行排除、同行去重），产出从「注入 # 前缀」改为记录 HeadingMark 元数据
-// （rune 偏移 + 层级 + 标题 + 面包屑链），随正文落库；BuildIndex 切块后按中点
-// 规则把面包屑赋给 chunk 的 SectionPath（经 FTS 加权与向量化前置语境生效）。
-//
-// 两种匹配模式（按择优文本形态自动选择）：
-//   - 分页文本（含 \f，pdftotext 产物）：标题只在所属页 ±2 页窗口内匹配，
-//     页号来自 docling 章节树，精度高；
-//   - 连续文本（无页界，主路 httpfetch 产物）：全文本短行扫描，目录行
-//     （点引导线）排除，防标题匹配到目录页。
-//
-// 质量门（Phase 0 实测校准，与旧叠加版一致）：
-//   - 标题密度 0.05~2/页：《人月神话》3 个（0.007）、
-//     《Go 程序设计语言》5495 个（逐字空格误判）都会被门挡掉；
-//   - 匹配率 ≥30% 才采纳，避免未命中的乱序标题产出伪结构；
-//   - 标题含 U+FFFD 直接跳过（标题字体缺映射的书，如《人月神话》）。
-//
-// 匹配用字符多重集相似度（无序），专治 docling 行内乱序标题——Phase 0 实测
-// AgenticSE 标题字符乱序但字符集不变（"1.1但绝非施工现场氛围编程自有其位，"）。
+// structure.go 将 docling 解析的 PDF 章节树匹配到正文物理行，产出 HeadingMark 元数据
+// （不改动正文）。分页文本（含 \f）按所属页 ±2 页窗口匹配，连续文本全篇短行扫描并排除目录行；
+// 使用无序字符多重集相似度以容忍行内字符乱序，并受标题密度与最低匹配率质量门约束。
 package extract
 
 import (
@@ -30,7 +12,7 @@ import (
 	docling "github.com/unitedrhino/docling"
 )
 
-// 结构匹配质量门常量（与旧叠加版一致）。
+// 结构匹配质量门常量。
 const (
 	structMinDensity   = 0.05 // 最小标题密度（个/页）：低于此视为无有效章节结构
 	structMaxDensity   = 2.0  // 最大标题密度：高于此视为标题误判泛滥
@@ -45,14 +27,13 @@ const (
 // 标题匹配到目录页而非正文位置。
 var tocLineRe = regexp.MustCompile(`\.{6,}|…{3,}`)
 
-// HeadingMark docling 章节标题在正文中的定位标记（F3a 元数据）。不变式：
-// text[mark.Offset:] 以 mark.Title 开头（生成与 TOC 剥离共同维护，剥离删除
-// 标题所在行时连 mark 一起丢弃，其余偏移前移修正）。
+// HeadingMark 章节标题在正文中的定位标记。
+// 不变量：[]rune(text)[Offset:] 以 Title 开头（TOC 剥离时同步丢弃被删标题并修正偏移）。
 type HeadingMark struct {
 	Offset int      `json:"offset"` // 标题行首（去前导空白）rune 偏移
-	Level  int      `json:"level"`  // 1..6（docling TextLevel 截断）
+	Level  int      `json:"level"`  // 1..6
 	Title  string   `json:"title"`  // 正文标题行文本（去首尾空白）
-	Path   []string `json:"path"`   // 完整面包屑链（含自身，v4 breadcrumbPaths 同款层级栈；原始未截断，赋值时按 v4 规则截断）
+	Path   []string `json:"path"`   // 完整面包屑链（含自身，未截断）
 }
 
 // docSection docling 产出的章节标记（页号 0 起，与 pdftotext 的 \f 分页对齐）。
@@ -100,9 +81,7 @@ func doclingSections(data []byte) ([]docSection, int) {
 	return secs, len(doc.Pages)
 }
 
-// MarksForDiag 诊断/评测入口：对指定文本应用 docling 章节匹配，返回标题
-// marks 与命中数（不修改正文）。生产路径在 extract.go（v7 起所有拿到 PDF
-// 字节的文档都生成 marks），不走此函数；本入口仅供实验手工构造 marks 用。
+// MarksForDiag 诊断入口：对指定文本执行 docling 章节匹配并返回 HeadingMark 与命中数（不修改正文）。
 func MarksForDiag(data []byte, text string) ([]HeadingMark, int) {
 	secs, docPages := doclingSections(data)
 	return overlayMarks(text, secs, docPages)
@@ -203,7 +182,7 @@ func overlayMarks(text string, secs []docSection, docPages int) ([]HeadingMark, 
 		return nil, 0
 	}
 
-	// 按文档序（偏移序）用 v4 同款层级栈构建面包屑链
+	// 按文档偏移序用层级栈构建面包屑链
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].offset < hits[j].offset })
 	type node struct {
 		level int

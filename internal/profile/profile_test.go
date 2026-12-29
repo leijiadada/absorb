@@ -86,7 +86,7 @@ func TestProfileOutputClamp(t *testing.T) {
 	if got := clampProfileOutput("短画像"); got != "短画像" {
 		t.Fatalf("未超限应原样返回, got %q", got)
 	}
-	// 1000 行 × 4 runes = 4000 runes + 无换行尾部 200 runes，确保超过 maxProfileOutputRunes(3500)
+	// 1000 行 × 4 runes = 4000 runes + 无换行尾部 200 runes，确保超过 maxProfileOutputRunes(800)
 	long := strings.Repeat("第一段\n", 1000) + strings.Repeat("尾巴", 100)
 	got := clampProfileOutput(long)
 	if n := len([]rune(got)); n > maxProfileOutputRunes {
@@ -205,4 +205,14 @@ func TestProfileDistillWithStubModel(t *testing.T) {
 	if !strings.HasSuffix(string(content), "第一段") {
 		t.Fatalf("应截断到段落边界(完整行), tail=%q", content[max(0, len(content)-30):])
 	}
+}
+
+func TestStartProfileDistillerZeroIntervalAndStop(t *testing.T) {
+	cfg := conf.Config{}
+	cfg.Memory.Profile.IntervalMinutes = 0 // 必须兜底，不能 panic
+	cfg.Memory.Profile.FilePath = filepath.Join(t.TempDir(), "nested", "profile.md")
+	// enabledFn=false 避免后台访问 nil memSvc
+	stop := StartProfileDistiller(nil, cfg, nil, memory.UserKey{}, func() bool { return false })
+	stop()
+	stop() // 幂等
 }

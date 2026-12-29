@@ -30,10 +30,10 @@ docs/pdf/
 !runtime/**/*.exe
 
 # 扩展 E2E（Playwright）：依赖与生成物不入库
-e2e/node_modules/
-e2e/extension/test-results/
-e2e/extension/playwright-report/
-e2e/test-results/
+tests/e2e/node_modules/
+tests/e2e/extension/test-results/
+tests/e2e/extension/playwright-report/
+tests/e2e/test-results/
 frontend/test-results/
 # 误在根目录跑 vitest/playwright 产生的缓存与产物
 /node_modules/
@@ -60,3 +60,6 @@ design/tasks.md
 
 # 语料资产入库（CI 回归依赖）：仅排除内网后台快照，公开仓库不含内部信息
 docs/page-corpus/spa-modal-noise/
+
+# 本地临时测试/验收产物（含实机 E2E 复制的扫描 PDF 副本与报告）
+tmp/

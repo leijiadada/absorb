@@ -40,7 +40,7 @@ func (r *Release) validate() error {
 		if strings.TrimSpace(a.Name) == "" || !isHTTPS(a.URL) {
 			return fmt.Errorf("%w: artifact %q has empty name or non-https url", ErrBadFeed, a.Name)
 		}
-		// 名字白名单（P1-03）：Windows 文件名允许单引号等字符，经下载层
+		// 名字白名单：Windows 文件名允许单引号等字符，经下载层
 		// filepath.Base 派生本地文件名后拼进 PowerShell 单引号字符串即成注入点。
 		// 白名单同时挡住路径分隔符与空白字符。
 		if !artifactNameRe.MatchString(a.Name) {

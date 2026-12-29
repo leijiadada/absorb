@@ -4,14 +4,7 @@
 const NATIVE_HOST_NAME = 'com.absorb.desktop';
 const NATIVE_RECONNECT_DELAY_MS = 5000;
 
-// 宿主连接状态分类（供"未安装引导"判定）：
-//   installed      connectNative 成功（注册表有宿主 = 已安装）
-//   not-installed  connectNative 失败且错误为"宿主不存在"（注册表无宿主）
-//   unknown        其他失败（权限被禁等，无法定性，宁漏报不误报）
-// "宿主不存在"的真机实测文案因浏览器/版本而异（2026-11 真机验证）：
-//   Edge / Chromium 现行："Specified native messaging host not found."
-//   Chrome 系历史文案："No such native application com.absorb.desktop"
-// 用正则同时覆盖两种，避免按单一精确串匹配在新版本浏览器上漏判。
+// "宿主不存在"错误文案因 Chromium/Edge 版本而异，用正则覆盖两种常见格式
 export const HOST_MISSING_RE = /no such native application|native messaging host not found/i;
 
 export class NativeBridge {
@@ -78,33 +71,42 @@ export class NativeBridge {
     }
   }
 
-  // 向 Native 宿主请求桥端口：宿主读数据根端口文件回 {type:'bridge',port}。
-  // 宿主未连接/应答超时/消息异常时返回 0。
+  // 向 Native 宿主请求桥端口与 token：宿主读 bridge.port / bridge.token，
+  // 回 {type:'bridge',port,token}。若当前管道已断先尝试主动重连（使面板"重连"按钮生效），
+  // 未连接/断开/超时返回 {port:0,token:''}。
   requestBridgePort() {
     if (this._portRequest) return this._portRequest;
+    if (!this.port) this.connect();
     this._portRequest = new Promise((resolve) => {
       const port = this.port;
-      if (!port) { resolve(0); return; }
+      const empty = { port: 0, token: '' };
+      if (!port) { this._portRequest = null; resolve(empty); return; }
       let settled = false;
       const finish = (value) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         port.onMessage.removeListener(onMsg);
+        port.onDisconnect.removeListener(onDisc);
         this._portRequest = null;
         resolve(value);
       };
       const onMsg = (msg) => {
         if (!msg || msg.type !== 'bridge') return; // 只认 get-port 应答，忽略 pong/probe 等其他消息
-        finish(typeof msg.port === 'number' ? msg.port : 0);
+        finish({
+          port: typeof msg.port === 'number' ? msg.port : 0,
+          token: typeof msg.token === 'string' ? msg.token : ''
+        });
       };
+      const onDisc = () => finish(empty);
+      const timer = setTimeout(() => finish(empty), 1500); // 宿主无应答兜底
       port.onMessage.addListener(onMsg);
+      port.onDisconnect.addListener(onDisc);
       try {
         port.postMessage({ type: 'get-port' });
       } catch (e) {
-        finish(0);
-        return;
+        finish(empty);
       }
-      setTimeout(() => finish(0), 1500); // 宿主无应答兜底
     });
     return this._portRequest;
   }

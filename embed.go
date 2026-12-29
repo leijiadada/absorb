@@ -52,9 +52,8 @@ func resolveDataRoot() string {
 	return root
 }
 
-// ensureDefaultConfig 首次启动生成默认 config.yaml（Key 置空，权限 0600）。
-// GLM 系统 prompt 已内嵌进二进制（internal/chat/prompts/glm-system.md），不再落盘；
-// 此处清理旧版本外部化时期残留的 config\glm-system.md（防明文暴露）。
+// ensureDefaultConfig 首次启动生成默认 config.yaml（Key 置空，权限 0600），
+// 并清理残留的外部 config\glm-system.md（系统提示词已内嵌二进制，防明文暴露）。
 func ensureDefaultConfig(cfgPath string) {
 	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
 		if err := os.WriteFile(cfgPath, defaultConfigYAML, 0o600); err != nil {

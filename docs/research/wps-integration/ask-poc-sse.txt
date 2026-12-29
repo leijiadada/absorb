@@ -1,0 +1,80 @@
+data: {"sessionId":"6552fcae-d1f2-4dc2-9a6b-4da2d2345374","type":"session"}
+
+data: {"content":"这段话","type":"token"}
+
+data: {"content":"是说","type":"token"}
+
+data: {"content":"：","type":"token"}
+
+data: {"content":"要想","type":"token"}
+
+data: {"content":"让","type":"token"}
+
+data: {"content":"阅读","type":"token"}
+
+data: {"content":"助手","type":"token"}
+
+data: {"content":"知道","type":"token"}
+
+data: {"content":"你在","type":"token"}
+
+data: {"content":"问","type":"token"}
+
+data: {"content":"什么","type":"token"}
+
+data: {"content":"，","type":"token"}
+
+data: {"content":"就必须","type":"token"}
+
+data: {"content":"能","type":"token"}
+
+data: {"content":"可靠","type":"token"}
+
+data: {"content":"地","type":"token"}
+
+data: {"content":"读取","type":"token"}
+
+data: {"content":"你","type":"token"}
+
+data: {"content":"划","type":"token"}
+
+data: {"content":"选","type":"token"}
+
+data: {"content":"的那","type":"token"}
+
+data: {"content":"部分","type":"token"}
+
+data: {"content":"文字","type":"token"}
+
+data: {"content":"，","type":"token"}
+
+data: {"content":"因为","type":"token"}
+
+data: {"content":"划","type":"token"}
+
+data: {"content":"选","type":"token"}
+
+data: {"content":"的内容","type":"token"}
+
+data: {"content":"就是","type":"token"}
+
+data: {"content":"它","type":"token"}
+
+data: {"content":"理解","type":"token"}
+
+data: {"content":"你","type":"token"}
+
+data: {"content":"提问","type":"token"}
+
+data: {"content":"所指","type":"token"}
+
+data: {"content":"的","type":"token"}
+
+data: {"content":"上下文","type":"token"}
+
+data: {"content":"依据","type":"token"}
+
+data: {"content":"。","type":"token"}
+
+data: {"done":true,"requestId":"e8305546-1de8-44ca-9a80-9acac9b83535"}
+

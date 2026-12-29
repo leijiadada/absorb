@@ -3,6 +3,7 @@ package upgrade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -13,13 +14,36 @@ import (
 // 下划线（拒单引号/分号/空格/路径分隔符——安装路径与下载文件名均由该名派生）。
 var artifactNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// httpsRedirects 重定向逐跳强制 HTTPS：初始 URL 的 isHTTPS 校验不覆盖 302 降级
-// （HTTPS→HTTP 重定向可被利用伪造整份 feed 与安装包下载）。
+// httpsRedirects 重定向逐跳强制 HTTPS 且限制跳转次数：初始 URL 的 isHTTPS 校验
+// 不覆盖 302 降级（HTTPS→HTTP 重定向可被利用伪造整份 feed 与安装包下载）。
 func httpsRedirects(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("%w: redirect to non-https %s", ErrInsecureURL, req.URL)
 	}
 	return nil
+}
+
+// wrapHTTPSClient 浅拷贝外部注入的 http.Client 并保留强制 HTTPS 重定向守卫，
+// 防止 WithHTTPClient 覆盖默认 Client 后把 302 降级防护一并抹掉。
+func wrapHTTPSClient(c *http.Client) *http.Client {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	orig := c.CheckRedirect
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := httpsRedirects(req, via); err != nil {
+			return err
+		}
+		if orig != nil {
+			return orig(req, via)
+		}
+		return nil
+	}
+	return &cp
 }
 
 // FeedFetcher 拉取并解析 feed。默认实现 HTTPFetcher；测试可注入假实现。

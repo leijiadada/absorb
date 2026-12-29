@@ -21,13 +21,17 @@ type Deps struct {
 	Extra        func(*http.ServeMux) // 附加路由注册（如知识库端点组，由宿主包整体注册；nil 跳过）
 }
 
+// maxActivePIDs 活跃 Native Messaging PID 登记表上限，防止未鉴权 /ext/connect 被刷爆内存。
+const maxActivePIDs = 256
+
 // Bridge 内嵌 HTTP 服务（扩展问答唯一入口）：宿主只是壳。/health 响应带服务
 // 特征字段，供冒烟脚本与外部探测确认服务就绪。
 type Bridge struct {
 	srv          *http.Server
 	port         atomic.Int32 // 实际监听端口：New 时存入，port=0 时由 Start 监听后回填
 	version      string
-	errCh        chan error   // 服务启动失败时接收错误并保持关闭；正常退出时仅关闭
+	errMu        sync.Mutex   // 保护 startErr（持久化记录，StartErr 可幂等多次读取）
+	startErr     error        // 服务启动或异常退出时的错误
 	lastSeen     atomic.Int64 // 扩展最近一次 Native 事件的 Unix 秒
 	nativeConns  atomic.Int64 // Native Messaging 活跃管道数（Edge/Chrome 可各持一条）
 	disconnectAt atomic.Int64 // Native 管道全部断开的时刻（0=无断开事件或仍有连接）
@@ -38,37 +42,33 @@ type Bridge struct {
 
 // New 组装桥的路由但不启动（生产用 Start 启动；测试可只构造不监听）。
 // port>0 监听固定端口；port=0 由 OS 动态分配，实际端口经 Port() 获取。
-func New(port int, version string, deps Deps) *Bridge {
-	b := &Bridge{version: version, errCh: make(chan error, 1), activePIDs: map[int64]struct{}{}}
+// token 非空时 /api/* 等需鉴权；空字符串跳过鉴权（仅测试）。CORS/body 上限始终生效。
+func New(port int, version, token string, deps Deps) *Bridge {
+	b := &Bridge{version: version, activePIDs: map[int64]struct{}{}}
 	b.port.Store(int32(port))
 
 	// method-aware 路由模式：方法不符由 ServeMux 自动 405（带 Allow 头），
-	// 处理器内不再手工校验 req.Method；OPTIONS 预检单独注册
+	// 处理器内不再手工校验 req.Method；OPTIONS 由 Protect 统一处理
 	mux := http.NewServeMux()
 	if deps.Ask != nil {
 		mux.HandleFunc("POST /api/ask", deps.Ask)
-		mux.HandleFunc("OPTIONS /api/ask", CorsPreflight)
 	}
 	if deps.Cancel != nil {
 		mux.HandleFunc("POST /api/cancel", deps.Cancel)
-		mux.HandleFunc("OPTIONS /api/cancel", CorsPreflight)
 	}
 	if deps.Capabilities != nil {
-		// GET 简单请求无 CORS 预检，CORS 响应头由 handler 自带（同 /health）
 		mux.HandleFunc("GET /api/capabilities", deps.Capabilities)
 	}
 	mux.HandleFunc("GET /health", b.healthHandler)
 	mux.HandleFunc("POST /ext/connect", b.extConnectHandler)
 	mux.HandleFunc("POST /ext/disconnect", b.extDisconnectHandler)
-	// 附加端点组（宿主自包注册，如知识库；保持 bridge 与业务包解耦）
 	if deps.Extra != nil {
 		deps.Extra(mux)
 	}
 
 	b.srv = &http.Server{
-		Handler: mux,
-		// 慢速头/空闲连接防线（P0-01 加固）：SSE 长连接依赖流式写，
-		// ReadTimeout/WriteTimeout 保持零值不设；IdleTimeout 回收空闲连接。
+		Handler: Protect(mux, token, MaxBodyBytes),
+		// SSE 长连接依赖流式写，ReadTimeout/WriteTimeout 保持零值不设；仅设读头与空闲超时。
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -76,16 +76,14 @@ func New(port int, version string, deps Deps) *Bridge {
 }
 
 // Start 同步监听后异步 serve：监听成功时 Port() 即为实际端口（port=0 时由 OS
-// 动态分配并回填），监听失败通过 errCh 上报，StartErr 读取后展示红点。
+// 动态分配并回填），监听失败持久化记录，StartErr 可幂等多次读取以展示红点。
 func (b *Bridge) Start() {
-	// 只绑回环地址：桥承载问答、知识库与会话镜像等私密数据且无鉴权，监听
-	// 全网卡会暴露给局域网（CLI 形态与 obs 调试端口均绑 127.0.0.1，此处对齐）。
-	// 扩展与桌面端同机通信，回环足够。
+	// 仅监听回环地址：桥承载问答、知识库与会话镜像等本机私密数据，
+	// 扩展与桌面端同机通信无需暴露给局域网。
 	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(int(b.port.Load())))
 	if err != nil {
 		log.Errorf("HTTP bridge failed to start (extension cannot connect): %v", err)
-		b.errCh <- err
-		close(b.errCh)
+		b.recordErr(err)
 		return
 	}
 	if addr, ok := l.Addr().(*net.TCPAddr); ok {
@@ -95,12 +93,20 @@ func (b *Bridge) Start() {
 	go func() {
 		if err := b.srv.Serve(l); err != nil && err != http.ErrServerClosed {
 			log.Errorf("HTTP bridge exited abnormally: %v", err)
-			b.errCh <- err
-			close(b.errCh)
-		} else {
-			close(b.errCh)
+			b.recordErr(err)
 		}
 	}()
+}
+
+func (b *Bridge) recordErr(err error) {
+	if err == nil {
+		return
+	}
+	b.errMu.Lock()
+	if b.startErr == nil {
+		b.startErr = err
+	}
+	b.errMu.Unlock()
 }
 
 // Port 实际监听端口（Start 同步监听完成后可安全读取；port=0 未启动时返回 0）。
@@ -108,24 +114,18 @@ func (b *Bridge) Port() int {
 	return int(b.port.Load())
 }
 
-// Fail 模拟启动失败（测试注入）：写入错误并保持关闭语义。
+// Handler 返回受 Protect 中间件包裹的完整 HTTP Handler（供宿主单测直接驱动路由，免占端口）。
+func (b *Bridge) Handler() http.Handler {
+	return b.srv.Handler
+}
+
+// Fail 模拟启动失败（测试注入）：持久化记录错误，StartErr 每次读取均返回该错误。
 func (b *Bridge) Fail(err error) {
-	b.errCh <- err
-	close(b.errCh)
+	b.recordErr(err)
 }
 
-// CorsPreflight 浏览器扩展跨域预检（OPTIONS）：带 CORS 头后 204。
-// CLI 模式路由复用（bridge.CorsPreflight）。
-func CorsPreflight(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// healthHandler /health：特征响应（供冒烟脚本与外部探测确认服务就绪）。
+// healthHandler /health：特征响应（供冒烟脚本与外部探测确认服务就绪；无需 token）。
 func (b *Bridge) healthHandler(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"service": "absorb-agent",
@@ -168,6 +168,11 @@ func readExtEvent(req *http.Request) (pid int64, reason string) {
 func (b *Bridge) NativeConnect(pid int64) {
 	b.pidMu.Lock()
 	if _, dup := b.activePIDs[pid]; !dup {
+		if len(b.activePIDs) >= maxActivePIDs {
+			b.pidMu.Unlock()
+			log.Warnf("extension native pipe connect ignored: active PID limit (%d) reached (pid=%d)", maxActivePIDs, pid)
+			return
+		}
 		b.activePIDs[pid] = struct{}{}
 		b.nativeConns.Add(1)
 		log.Infof("extension native pipe connected (pid=%d)", pid)
@@ -202,14 +207,11 @@ func (b *Bridge) SetNativeConns(n int64) { b.nativeConns.Store(n) }
 // SetDisconnectAt 注入管道全断时刻（Unix 秒，测试用）。
 func (b *Bridge) SetDisconnectAt(ts int64) { b.disconnectAt.Store(ts) }
 
-// StartErr 非阻塞读取启动错误（无错误或尚未失败时返回 nil）。
+// StartErr 幂等读取启动/异常退出错误（无错误或尚未失败时返回 nil）。
 func (b *Bridge) StartErr() error {
-	select {
-	case err := <-b.errCh:
-		return err
-	default:
-		return nil
-	}
+	b.errMu.Lock()
+	defer b.errMu.Unlock()
+	return b.startErr
 }
 
 // Stop 优雅停机（退出路径调用）。

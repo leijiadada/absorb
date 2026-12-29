@@ -17,13 +17,17 @@ import { MODEL_MESSAGES, sanitizeError } from '../lib/messages'
 
 const list = ref<ModelConfigView[]>([])
 const loading = ref(true)
+const listErr = ref('')
 
 // 仅首次（列表为空时）显示加载中；后续刷新静默换数据，
 // 避免三态 v-if 切换把整张列表 DOM 销毁重建导致切换模型时闪烁
 async function load() {
   if (list.value.length === 0) loading.value = true
+  listErr.value = ''
   try {
     list.value = await listModelConfigs()
+  } catch (e) {
+    listErr.value = sanitizeError(e)
   } finally {
     loading.value = false
   }
@@ -37,8 +41,13 @@ function displayName(m: ModelConfigView): string {
 // 行点击 = 设为当前使用（单选语义，无启停开关）
 async function chooseDefault(m: ModelConfigView) {
   if (m.isDefault) return
-  await setDefaultModel(m.id)
-  await load()
+  listErr.value = ''
+  try {
+    await setDefaultModel(m.id)
+    await load()
+  } catch (e) {
+    listErr.value = sanitizeError(e)
+  }
 }
 
 // ---------- 添加/编辑弹窗（两步：选服务商 → 填表单） ----------
@@ -65,6 +74,7 @@ const formErr = ref('')
 const saving = ref(false)
 const testing = ref(false)
 const testRes = ref<ModelTestResult | null>(null)
+let testReqSeq = 0
 
 // 测试失败文案：后端带稳定码直查映射表；无码（旧后端/本地异常）走 sanitizeError 消毒
 const testErr = computed(() => {
@@ -104,6 +114,9 @@ function fillForm(p: ProviderPreset | null) {
 }
 
 function openAdd() {
+  testReqSeq++
+  testing.value = false
+  showKey.value = false
   editing.value = null
   fillForm(null)
   step.value = 1
@@ -111,12 +124,18 @@ function openAdd() {
 }
 
 function pick(p: ProviderPreset) {
+  testReqSeq++
+  testing.value = false
+  showKey.value = false
   editing.value = null
   fillForm(p)
   step.value = 2
 }
 
 function openEdit(m: ModelConfigView) {
+  testReqSeq++
+  testing.value = false
+  showKey.value = false
   editing.value = m
   form.provider = m.provider
   form.modelId = m.modelId
@@ -135,6 +154,9 @@ function openEdit(m: ModelConfigView) {
 }
 
 function close() {
+  testReqSeq++
+  testing.value = false
+  showKey.value = false
   show.value = false
 }
 
@@ -172,8 +194,14 @@ function validate(): string {
   const base = form.baseUrl.trim()
   if (!base) return '请填写请求地址'
   if (!base.startsWith('http://') && !base.startsWith('https://')) return '请求地址需以 http:// 或 https:// 开头'
+  const mt = String(form.maxTokens ?? '').trim()
+  if (mt !== '' && (!Number.isFinite(Number(mt)) || Math.trunc(Number(mt)) <= 0)) {
+    return '最大输出 token 需为正整数，留空表示不限制'
+  }
   const tr = String(form.toolRounds ?? '').trim()
-  if (tr !== '' && Math.trunc(Number(tr)) < 1) return '工具调用轮数需为正整数，留空使用默认'
+  if (tr !== '' && (!Number.isFinite(Number(tr)) || Math.trunc(Number(tr)) < 1)) {
+    return '工具调用轮数需为正整数，留空使用默认'
+  }
   return ''
 }
 
@@ -183,14 +211,18 @@ async function doTest() {
     formErr.value = err
     return
   }
+  const seq = ++testReqSeq
   formErr.value = ''
   testing.value = true
   try {
-    testRes.value = await testModelConnection(payload())
+    const res = await testModelConnection(payload())
+    if (seq !== testReqSeq || !show.value) return
+    testRes.value = res
   } catch (e) {
+    if (seq !== testReqSeq || !show.value) return
     testRes.value = { ok: false, latencyMs: 0, error: sanitizeError(e) }
   } finally {
-    testing.value = false
+    if (seq === testReqSeq) testing.value = false
   }
 }
 
@@ -237,8 +269,13 @@ async function doDelete() {
   const id = confirmId.value
   confirmId.value = ''
   if (!id) return
-  await deleteModelConfig(id)
-  await load()
+  listErr.value = ''
+  try {
+    await deleteModelConfig(id)
+    await load()
+  } catch (e) {
+    listErr.value = sanitizeError(e)
+  }
 }
 
 const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.value))
@@ -254,13 +291,16 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
       </button>
     </div>
     <p class="mb-4 text-sm text-muted">点「设为当前」切换提问使用的模型。当前行不用再点。</p>
+    <div v-if="listErr" class="mb-4 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+      {{ listErr }}
+    </div>
 
     <div v-if="loading" class="text-sm text-muted">加载中…</div>
     <div v-else-if="list.length === 0" class="card text-sm text-muted">
       还没有可用模型。点击"添加模型"接入第一个模型。
     </div>
     <!-- 模型表格 -->
-    <div v-else class="card overflow-hidden !p-0">
+    <div v-else class="card overflow-hidden p-0">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-brd text-left text-xs text-muted">
@@ -284,7 +324,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
                     {{ displayName(m) }}
                     <span v-if="m.isDefault" class="ml-1 align-middle text-xs text-success">当前使用</span>
                   </div>
-                  <!-- 方案 A：副标题只留模型 ID，与标题重复时（未填展示名）隐藏 -->
+                  <!-- 副标题显示模型 ID，未填展示名（与主标题重复）时隐藏 -->
                   <div v-if="m.displayName" class="truncate text-xs text-muted">{{ m.modelId }}</div>
                 </div>
               </div>
@@ -358,7 +398,7 @@ const confirmMeta = computed(() => list.value.find((m) => m.id === confirmId.val
           <div class="flex flex-col gap-4">
             <label class="block">
               <span class="mb-1 block text-sm">服务商</span>
-              <input class="input bg-surface2" :value="preset?.name ?? form.provider" readonly />
+              <input class="input bg-sidebar" :value="preset?.name ?? form.provider" readonly />
             </label>
 
             <label class="block">

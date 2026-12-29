@@ -181,7 +181,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
-        working-directory: e2e
+        working-directory: tests/e2e
     steps:
       - uses: actions/checkout@v4
 
@@ -189,7 +189,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: e2e/package-lock.json
+          cache-dependency-path: tests/e2e/package-lock.json
 
       - name: E2E 依赖安装
         run: npm ci --no-audit --no-fund

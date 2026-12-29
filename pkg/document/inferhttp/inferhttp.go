@@ -1,8 +1,5 @@
-// Package inferhttp 库 Embedder/Reranker 端口的云推理 HTTP 实现（可选子包，
-// fetchhttp/storelite 同模式）。协议走两个事实标准：OpenAI 兼容
-// /v1/embeddings（硅基流动等）与 /v1/rerank（Jina/Cohere 风格——llama-server
-// local sidecar 与云端共用，差别只在 baseURL/鉴权），覆盖主流供应商与本地
-// 推理，不做多供应商抽象。
+// Package inferhttp 提供 document.Embedder 与 document.Reranker 的 HTTP 客户端实现
+// （OpenAI 兼容 /v1/embeddings 与 Jina/Cohere 风格 /v1/rerank）。
 package inferhttp
 
 import (
@@ -22,17 +19,17 @@ import (
 // Config 客户端配置：两个客户端共用同一结构（BaseURL/APIKey/Timeout/Proxy/
 // MaxRetries 通用，Model/RerankModel/BatchSize 按客户端取用）。
 type Config struct {
-	BaseURL     string                                // 缺省 https://api.siliconflow.cn/v1；local sidecar 形如 http://127.0.0.1:8937/v1
-	APIKey      string                                // 空=不带鉴权头（local llama-server 无鉴权）
+	BaseURL     string                                // 缺省 https://api.siliconflow.cn/v1
+	APIKey      string                                // 空则不附带 Authorization 头
 	Model       string                                // Embedder 模型；空=Qwen/Qwen3-Embedding-4B
-	RerankModel string                                // Reranker 模型；必填（无合理缺省，空则构造报错）
+	RerankModel string                                // Reranker 模型；必填，空则构造报错
 	BatchSize   int                                   // Embedder 单批条数上限；0=32
-	Timeout     time.Duration                         // 单请求超时；0=Embedder 60s / Reranker 120s（CPU 精排一批可达数十秒）
-	MaxRetries  int                                   // 429/5xx 退避重试次数；0=不重试（宿主同语义：失败快速上抛，降级策略归编排层）
+	Timeout     time.Duration                         // 单请求超时；0=Embedder 60s / Reranker 120s
+	MaxRetries  int                                   // 429/5xx 退避重试次数；0=不重试
 	Proxy       func(*http.Request) (*url.URL, error) // nil=跟随环境变量（HTTP(S)_PROXY）
 }
 
-// 缺省值（与宿主生产配置一致）。
+// 默认配置常量。
 const (
 	defaultBaseURL    = "https://api.siliconflow.cn/v1"
 	defaultEmbedModel = "Qwen/Qwen3-Embedding-4B"

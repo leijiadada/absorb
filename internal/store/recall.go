@@ -13,9 +13,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// recall_history 召回组装：摘要折叠后细节的按需回溯。
-// 职责：把 store 层原始查询组装成模型可读文本——index 目录（seq|作者|时间|覆盖|预览）
-// 与 fetch 原文切片（预算内），供 tool/recall_history 直接返回给 LLM。
+// recall_history 召回组装：将 store 层原始查询组装为模型可读的目录与原文切片。
 
 const (
 	// recallFetchMaxEvents 单次 fetch 返回的事件数上限（防灌爆上下文）。
@@ -163,8 +161,7 @@ func (s *SessionService) RecallFetch(ctx context.Context, key session.Key, filte
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
-// estimateRecallTokens 单条文本粗估 token（SimpleTokenCounter，4 rune ≈ 1 token；
-// 失败回退字节/2 的中英混合经验值，与 estimateTokens 同策略）。
+// estimateRecallTokens 粗估单条文本的 token 数（失败回退字节数/2）。
 func estimateRecallTokens(ctx context.Context, text string) int {
 	if text == "" {
 		return 0

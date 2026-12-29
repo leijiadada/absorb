@@ -16,18 +16,9 @@ import (
 	"absorb-agent/internal/log"
 )
 
-// 会话摘要压缩：
-//   - EnqueueSummaryJob：runner 每轮落库 assistant/tool-result 事件后自动调用
-//     （无条件入队，阈值 gating 在本文件 worker 内）；有界去重队列 + 单 worker
-//     全局串行，同会话摘要天然互斥；
-//   - CreateSessionSummary：按 filterKey 分 scope 过滤事件 → LLM 摘要 → 持久化
-//     summaries 列（Boundary 随行 per-scope 持久化，作为该 scope 的增量边界）；
-//   - GetSessionSummaryText：runner 构建请求时按 filterKey 读取摘要注入上下文；
-//     无摘要返回 ("" ,false) → runner 走全量原始事件（降级安全）。
-//
-// 阈值判定在 worker 内自实现（scope 感知）：SDK 公开 Checker 在会话无 scope 元数据时
-// 只统计 FilterKey=="" 的事件，无法正确计数 URL 打标的事件，而 scope 元数据注入
-// 依赖 SDK 内部包，故不采用。
+// 会话摘要压缩：有界去重队列 + 单 worker 串行执行，按 filterKey 分 scope 增量摘要。
+// 阈值判定在 worker 内自实现：SDK 公开 Checker 在无 scope 元数据时仅统计
+// FilterKey=="" 的事件，无法对按 URL 打标的事件计数。
 
 // summaryJobTimeout 单个摘要任务上限（含 LLM 调用）。
 const summaryJobTimeout = 2 * time.Minute
@@ -92,7 +83,7 @@ type summaryRunner struct {
 	wg                 sync.WaitGroup
 }
 
-// summaryTokenCounter 阈值判定的 token 估算器（与 SDK Checker 同款公开实现）。
+// summaryTokenCounter 阈值判定的 token 估算器。
 var summaryTokenCounter model.TokenCounter = model.NewSimpleTokenCounter()
 
 // SetSummarizer 注入摘要器并启动异步 worker；未注入 = 功能关闭（三方法保持空行为）。
@@ -171,18 +162,10 @@ func (s *SessionService) loopSummary(r *summaryRunner) {
 	}
 }
 
-// processSummaryJob 用独立超时上下文处理单个任务（与请求侧 ctx 解耦）。
-// runner 由调用方传入（队列归属者），不回读全局 s.sum——Close 置 nil 窗口内，
-// 在途任务仍可用所属 runner 安全收尾，避免 nil 解引用。
-//
-// 鲁棒性设计：
-//  1. panic 恢复：worker goroutine 内未预期 panic 只记录日志，不杀进程；
-//  2. 重新加载最新会话 + 落盘稳定等待：入队发生在最终事件落库前，job 携带的
-//     内存会话可能缺轮尾事件，处理前从存储重读，并等会话以最终 assistant 文本
-//     收尾（有重试上限）；读取失败降级用 job 对象；
-//  3. ctx 穿线：WithoutCancel 剥离入队方取消信号（摘要在请求结束后仍继续），
-//     CloneContext 保留请求作用域值（summaryview/fork/report 等到达 SDK
-//     Summarize 层）；job.ctx 为空（测试直调）时回退 Background。
+// processSummaryJob 在独立超时上下文中处理单个摘要任务。
+// runner 由参数传入而非回读 s.sum，避免 Close 置 nil 后在途任务解引用 nil。
+// 入队发生在最终事件落库前，因此先轮询重载等待会话以最终 assistant 文本收尾；
+// 通过 WithoutCancel + CloneContext 保留请求上下文值但剥离取消信号。
 func (s *SessionService) processSummaryJob(r *summaryRunner, job summaryJob) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -286,10 +269,8 @@ func (s *SessionService) CreateSessionSummary(ctx context.Context, sess *session
 // createSummary 摘要主流程：增量判定 → scope 过滤 → 滚动累积 → LLM 摘要 → 持久化。
 // 返回本次生成的摘要指针（无新增/未触发阈值/空文本时为 nil）。
 func (s *SessionService) createSummary(ctx context.Context, r *summaryRunner, sess *session.Session, filterKey string, force bool) (*session.Summary, error) {
-	// 增量判定：距该 scope 上次摘要边界的新增 scope 事件是否达到任一阈值。
-	// 边界读 Summaries[filterKey].Boundary（per-scope 持久化，与 recall cutoffs 同源），
-	// 不读会话级 state 键——多 scope 交错（跨 tab）时共享游标会把早于他 scope
-	// cutoff 的未摘要事件永久跳过，边界乱序回退也会引发重复摘要。
+	// 增量边界读 per-scope 的 Summaries[filterKey].Boundary，不读会话级共享游标，
+	// 避免多 scope 交错时相互覆盖或跳过未摘要事件。
 	since, lastBoundaryID := scopeBoundary(sess, filterKey)
 	delta := scopedEvents(sess, filterKey, since, lastBoundaryID)
 	if len(delta) == 0 {
@@ -300,13 +281,9 @@ func (s *SessionService) createSummary(ctx context.Context, r *summaryRunner, se
 	}
 
 	start := time.Now()
-	// scope 会话：克隆并替换为过滤后事件（Summarize 把新 boundary 写入克隆的 State，
-	// 不污染 runner 持有的原会话）。清掉克隆自会话的共享边界 state 键：当前 SDK 的
-	// Summarize 不做增量过滤，防未来版本按 stale 键对本轮 delta 二次过滤。
+	// 克隆会话并替换为增量事件（头部合成上一轮摘要以滚动累积），清除会话级边界 state
+	// 避免污染原会话或触发 SDK 二次增量过滤。
 	scopeSess := sess.Clone()
-	// 滚动累积：旧摘要按"合成系统事件"规格插到增量头部，经 {conversation_text}
-	// 进入提示词，模板第 5 条指导模型合并增补而非覆盖。不做累积 = 每次只摘要增量
-	// 并整体替换，早期内容会随"摘要被换 + 原文被裁"永久丢失。
 	prev := previousSummaryText(sess, filterKey)
 	scopeSess.Events = prependPrevSummary(prev, delta, time.Now())
 	scopeSess.DeleteState(session.SummaryLastIncludedTimestampStateKey)
@@ -318,15 +295,10 @@ func (s *SessionService) createSummary(ctx context.Context, r *summaryRunner, se
 	if strings.TrimSpace(text) == "" {
 		return nil, nil
 	}
-	// 回溯提示不持久化：Summaries 存纯摘要，hint 由消费侧拼接（chat 包
-	// summaryCardFormatter）。fork 模式下父请求里的摘要卡会进入摘要输入，模型输出
-	// 可能复制 hint 行（含旧版本持久化带 hint 的摘要经滚动合成头进入输入的情形），
-	// 持久化前统一剥离，避免滚动累积。
+	// Summaries 仅持久化纯摘要；剥离模型可能复制的尾部回溯提示行，避免滚动累积。
 	text = stripRecallHint(strings.TrimRight(text, "\n"))
 
-	// boundary：优先用 summarizer 记录的 last_included（事件级精确），
-	// 回退最后一个 scope 事件的时间与 ID。注意用 delta 而非 scopeSess.Events
-	// 取回退值——后者头部多了合成摘要事件，末条虽相同但语义上 delta 才是源。
+	// 优先用 summarizer 记录的 last_included，回退 delta 末条事件。
 	cutoff := readLastIncludedTime(scopeSess)
 	lastEventID := ""
 	if raw, ok := scopeSess.GetState(session.SummaryLastIncludedEventIDStateKey); ok {
@@ -344,9 +316,7 @@ func (s *SessionService) createSummary(ctx context.Context, r *summaryRunner, se
 		Boundary:  session.NewSummaryBoundaryWithEventID(filterKey, cutoff, lastEventID),
 	}
 
-	// 写回内存会话（同轮后续消费/增量判定立即可见）+ 持久化。
-	// 边界只落在 Summaries[filterKey].Boundary（per-scope），不写会话级 state 键。
-	// 级联判定放在锁外：allEventsInScope 要取 EventMu，避免 SummariesMu→EventMu 嵌套锁。
+	// 级联判定放在锁外：allEventsInScope 需取 EventMu，避免 SummariesMu→EventMu 嵌套锁。
 	singleScope := filterKey != "" && allEventsInScope(sess, filterKey)
 	needCascade := filterKey != "" && !singleScope && r.cascadeFullSession
 
@@ -390,9 +360,7 @@ func (s *SessionService) createSummary(ctx context.Context, r *summaryRunner, se
 	return sum, nil
 }
 
-// stripRecallHint 剥离文本尾部的回溯提示行（createSummary 持久化前兜底：
-// 模型输出可能复制输入中的 hint；带 hint 的旧摘要经滚动合成头进入输入同理）。
-// hint 字面量为 chat↔store 跨包契约，单一事实源 kind.SummaryRecallHint。
+// stripRecallHint 剥离文本尾部的回溯提示行（kind.SummaryRecallHint）。
 func stripRecallHint(text string) string {
 	t := strings.TrimRight(strings.TrimSpace(text), "\n")
 	t = strings.TrimSuffix(t, kind.SummaryRecallHint)
@@ -466,11 +434,8 @@ func mirrorSummary(dst *session.Session, filterKey string, sum *session.Summary)
 	dst.Summaries[filterKey] = sum.Clone()
 }
 
-// GetSessionSummaryText 按 filterKey 读取已持久化的摘要文本（实现 session.Service 契约）。
-// 不查库：消费方传入的 sess 由 GetSession 构建，Summaries 已反序列化。
-// 返回文本尾部拼接回溯提示（持久化为纯摘要，hint 仅在消费侧存在——与 chat 包
-// summaryCardFormatter 的卡片注入保持一致）。无 opts = 全会话摘要
-// （SummaryFilterKeyAllContents）；无摘要返回 ("", false)。
+// GetSessionSummaryText 按 filterKey 读取会话内存中的摘要文本，尾部拼接回溯提示。
+// 无摘要返回 ("", false)。
 func (s *SessionService) GetSessionSummaryText(_ context.Context, sess *session.Session, opts ...session.SummaryOption) (string, bool) {
 	if sess == nil {
 		return "", false
@@ -499,11 +464,9 @@ func (r *summaryRunner) thresholdFired(ctx context.Context, delta []event.Event)
 	return false
 }
 
-// scopedEvents 过滤出 filterKey scope 内、上次摘要边界之后的候选事件。
-// lastEventID 非空时按事件序严格取其后（边界事件自身与其之前的不再进入增量，
-// 时间戳相同也不会重复摘要）；边界事件不在当前列表（如被裁剪）时回退 since 时间
-// 过滤（宁重勿丢）。filterKey=="" 表示全会话 scope；合成/遗留的无标事件
-// （FilterKey==""）一并纳入，与 SDK 分支 scope 语义一致。
+// scopedEvents 过滤 filterKey scope 内、上次摘要边界之后的候选事件。
+// 优先按 lastEventID 严格取其后；边界事件不存在时回退 since 时间过滤。
+// filterKey=="" 表示全会话；无标事件（FilterKey==""）一并纳入。
 func scopedEvents(sess *session.Session, filterKey string, since time.Time, lastEventID string) []event.Event {
 	sess.EventMu.RLock()
 	defer sess.EventMu.RUnlock()
@@ -532,9 +495,7 @@ func scopedEvents(sess *session.Session, filterKey string, since time.Time, last
 	return out
 }
 
-// scopeBoundary 读取该 scope 上次摘要的增量边界（Summaries[filterKey].Boundary，
-// 随摘要 per-scope 持久化，与 recall cutoffs 同源）。返回 cutoff 时间与边界事件 ID；
-// 无摘要/无边界返回零值/空串（= 全量，降级安全）。
+// scopeBoundary 读取该 scope 上次摘要的增量边界；无摘要或无边界返回零值与空串。
 func scopeBoundary(sess *session.Session, filterKey string) (time.Time, string) {
 	sess.SummariesMu.RLock()
 	defer sess.SummariesMu.RUnlock()
@@ -545,8 +506,7 @@ func scopeBoundary(sess *session.Session, filterKey string) (time.Time, string) 
 	return sum.Boundary.CutoffAt, sum.Boundary.LastEventID
 }
 
-// readLastIncludedTime 从会话 state 读取上次摘要覆盖到的事件时间（RFC3339Nano）。
-// 无记录/格式坏返回零值（= 全量，与 SDK filterDeltaEvents 的降级语义一致）。
+// readLastIncludedTime 从会话 state 读取上次摘要覆盖到的事件时间（RFC3339Nano）；无效返回零值。
 func readLastIncludedTime(sess *session.Session) time.Time {
 	if sess == nil {
 		return time.Time{}

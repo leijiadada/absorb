@@ -1,20 +1,10 @@
-// Package storelite 基于纯 Go SQLite（modernc.org/sqlite，无 CGO）实现库的
-// 存储端口：SaveBundle 落库 + LexicalSource/VectorSource/ChunkStore 三视图。
-// 定位是外部接入方的开箱即用默认实现（宿主检索存储的单租户简化形态）；
-// 核心库仍只声明端口，本包整体可选，不用即不参与构建。
+// Package storelite 基于纯 Go SQLite（modernc.org/sqlite，无 CGO）实现
+// document 的 LexicalSource、VectorSource 与 ChunkStore 端口。
 //
-// 检索配方取自宿主生产形态（internal/store/sqlite/schema.go）：
-//   - FTS5 虚表 + unicode61 tokenizer——中文经 gse 预分词进 search_text 列
-//     （分词文本仅供 FTS 索引，原文另存，换分词器无需动原文即可重建）；
-//   - bm25 按列加权 (chunk_id=0, title=4, section_path=2, search_text=1)，
-//     标题与章节面包屑命中在词法路天然加成；
-//   - 向量为 float32 LE 打包 BLOB，检索时逐行校验 dims；
-//   - 词法排序按 (bm25 升序, chunk_id 升序)——并列按 ChunkID 决胜，满足端口
-//     的确定性契约（RRF 融合可复现）。
-//
-// 规模边界：向量路为全表暴力扫描（纯 Go 无法加载 sqlite-vec 等 C 扩展），
-// 10k 块 × 2560 维单查询约 30~50ms，中小语料（≤10 万块）可用；更大规模
-// 属 VectorSource 端口换实现（pgvector 等）的范畴，不影响库编排。
+// 索引结构：
+//   - FTS5 + unicode61：中文经 gse 预分词写入 search_text，bm25 列权 (chunk_id=0, title=4, section_path=2, search_text=1)；
+//   - 词法排序按 (bm25 升序, chunk_id 升序)，保证 RRF 融合确定性；
+//   - 向量以 float32 little-endian BLOB 存储，检索时全表流式扫描并校验 dims，适合中小语料（≤10 万块）。
 package storelite
 
 import (
@@ -131,12 +121,9 @@ func (s *Store) Vectors() document.VectorSource { return vectorView{s} }
 // Chunks 返回邻块补全视图（doc.WithChunkStore(store.Chunks())）。
 func (s *Store) Chunks() document.ChunkStore { return chunkView{s} }
 
-// SaveBundle 整体替换式落库：同 docID 重存即先删后插（单事务），与宿主
-// ReplaceDocumentIndex 同语义。落库前回填派生键并写回 Bundle——DocID 缺失
-// 时以 ContentSHA 兜底（幂等键语义），Chunk.ID 缺失时按宿主形态 docID#index
-// 生成；向量非空时要求 EmbedModel 非空（跨模型向量不可比，检索按模型过滤）。
-// scope 取 Doc.Meta["scope"]（Meta 是库透传元数据，storelite 以此承载检索
-// 命名空间）。Filter.Scope 与之匹配。
+// SaveBundle 在单事务内整体替换指定文档的 chunks、FTS 与向量，返回最终 docID。
+// DocID 缺失时以 ContentSHA 兜底，Chunk.ID 缺失时按 docID#index 生成；
+// 含向量时要求 EmbedModel 非空；scope 取 Doc.Meta["scope"]。
 func (s *Store) SaveBundle(ctx context.Context, b *document.Bundle) (string, error) {
 	if b == nil || len(b.Chunks) == 0 {
 		return "", fmt.Errorf("storelite: empty bundle")
@@ -228,7 +215,7 @@ func (s *Store) SaveBundle(ctx context.Context, b *document.Bundle) (string, err
 	return b.Doc.DocID, nil
 }
 
-// encodeFloat32s 向量 → float32 小端 BLOB（宿主同格式，dims 落库另存）。
+// encodeFloat32s 将 float32 切片编码为 little-endian BLOB。
 func encodeFloat32s(v []float32) []byte {
 	buf := make([]byte, 4*len(v))
 	for i, x := range v {

@@ -1,11 +1,8 @@
 package chat
 
-// 中断恢复（P1）：会话末事件悬挂 tool_calls 时，/api/ask 自动先走恢复轮再处理用户输入。
-// 交互对齐 Trae：无按钮、无协议字段——修复是组装层的例行公事，用户只管说话。
-//   - 用户输入"继续类"（isContinueLike）→ 仅恢复轮（补执行挂起工具 + 续答），收工
-//   - 用户输入新问题 → 恢复轮修复现场后续答，再正常跑一轮回答问题（SSE phase 事件分消息）
-// 框架约束（v1.11.2 源码验证）：WithResume 只能配空消息——真实用户消息一旦落库，
-// 末事件不再是 tool_calls，resume 检查必然 miss。故"补执行 + 答新题"必须拆两阶段编排。
+// 中断恢复：会话末事件悬挂 tool_calls 时，先执行恢复轮补齐工具调用，再按用户输入决定是否进入正常轮。
+// 框架约束：WithResume 只能配空消息——真实用户消息一旦落库，末事件不再是 tool_calls，
+// resume 检查必然 miss，故"补执行 + 答新题"必须拆两阶段编排。
 
 import (
 	"context"
@@ -114,13 +111,9 @@ func resumeIfDangling(
 	return false
 }
 
-// resumePhase 恢复轮（Phase A）：空消息 + WithResume(true)，框架在 LLM cycle 前补执行
-// 悬挂 tool_calls（确定性补执行：沿用落库参数与同一套工具/回调），结果落库后自动续答。
-// token/reasoning 照常经 SSE 流式下发；IsFinalResponse 不发 done（本轮不结束请求）。
-// 恢复轮触发 ask_user pending 时按 emitPendingCard 决定下发卡片或静默（新问题路径），
-// pending 后的收尾输出一律静默丢弃。返回恢复轮 requestID 与是否出现 pending；
-// 失败返回空串（SSE error 已下发）——恢复失败时悬挂仍在，带着残缺历史跑新问题可能
-// 直接 400，故不降级继续 Phase B。
+// resumePhase 执行恢复轮：以空消息 + WithResume(true) 补执行悬挂 tool_calls 并续答。
+// 返回恢复轮 requestID 与是否出现 pending；失败返回空串（SSE error 已下发），调用方不得继续正常轮
+// （悬挂仍在时带残缺历史跑新问题会被模型端 400 拒绝）。
 func resumePhase(
 	ctx context.Context,
 	r runner.Runner,
@@ -130,8 +123,7 @@ func resumePhase(
 	env *sseEnv,
 	emitPendingCard bool,
 ) (string, bool) {
-	// 工具状态注入与被中断轮对齐（恢复轮可能补执行 expand_context / recall_history）：
-	// scope 按会话历史继承，页面缓存与参考材料按该 scope 读回，recall 拿同一套摘要 cutoff。
+	// 按会话历史继承 scope 并注入工具状态（恢复轮可能补执行 read_page / search_document / recall_history）。
 	scopeURL, _ := sessionSvc.RecentPageURL(ctx, app, user, sessionID)
 	filterKey := store.ScopeID(scopeURL)
 	if filterKey == "" {
@@ -141,8 +133,9 @@ func resumePhase(
 	if perr != nil {
 		log.Warnf("[Absorb] resume load page cache failed (session=%s): %v", sessionID, perr)
 	}
-	// 恢复轮无 documentId 上下文，docScope=nil = 租户内全部已索引文档
-	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, nil)
+	// 按 scopeURL 恢复单文档锚定，避免 PDF 恢复轮补执行 read_pages 失败或扩大检索范围。
+	docScope := resolveDocScopeByURL(ctx, sessionSvc, app, user, scopeURL)
+	runCtx := injectToolState(ctx, sessionSvc, app, user, sessionID, filterKey, pageText, docScope)
 
 	requestID := uuid.NewString()
 	if !reg.trySet(sessionID, requestID) {
@@ -178,37 +171,18 @@ func resumePhase(
 		return "", false
 	}
 
-	var pendingSeen bool
-	for evt := range eventChan {
-		if evt.Error != nil {
-			norm := emitModelErr(env.w, env.flusher, span, evt.Error, env.appCtx)
-			log.Errorf("[Absorb] resume model error | provider=%s code=%s session=%s",
-				env.appCtx.Provider, norm.Code, sessionID)
-			return "", false
-		}
-		if evt.Response != nil && len(evt.Response.Choices) > 0 {
-			c := evt.Response.Choices[0]
-			if pendingSeen {
-				// 提问挂起后的收尾输出静默丢弃
-				continue
-			}
-			if p := detectPendingAsk(c); p != nil {
-				pendingSeen = true
-				span.SetAttributes(
-					attribute.String("ask_user_ticket", p.TicketID),
-					attribute.Int("ask_user_questions", len(p.Questions)),
-				)
-				if emitPendingCard {
-					emitAskCard(env.w, env.flusher, p, requestID)
-				} else {
-					log.Infof("[Absorb] resume pending swallowed (session=%s ticket=%s)", sessionID, p.TicketID)
-				}
-				continue
-			}
-			forwardDelta(env.w, env.flusher, c)
-		}
-		// IsFinalResponse 不发 done：恢复轮只是 Phase A，后续还有用户问题轮
-		//（continue-like 由调用方补发 done）。继续 drain 到 runner 落库关流。
+	// 恢复轮不在此下发 done（由 resumeIfDangling 按输入类型补发或切 phase），
+	// 且错误/pending 属性写入本轮子 span（ask.resume），不污染外层 env.span。
+	resumeEnv := &sseEnv{w: env.w, flusher: env.flusher, span: span, appCtx: env.appCtx}
+	res := streamRun(eventChan, resumeEnv, streamConfig{
+		Phase:           "resume",
+		SessionID:       sessionID,
+		RequestID:       requestID,
+		EmitPendingCard: emitPendingCard,
+		EmitDone:        false,
+	})
+	if res.HadError {
+		return "", false
 	}
-	return requestID, pendingSeen
+	return requestID, res.Pending != nil
 }

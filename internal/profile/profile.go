@@ -25,17 +25,25 @@ import (
 // 蒸馏为后台 goroutine：启动补跑一次，此后每 interval 按水位（新增原子记忆条数）
 // 达标才触发，进程退出即停（原子写中断安全）。
 
-// distillSystemPrompt 蒸馏器系统提示词：增量三分法、证据强度冲突处理、稳定优先、禁止罗列原始条目。
-// 冲突规则与增量对照源自 nuwa-skill 蒸馏框架的启发（A/B 实验验证：相似度 0.48→0.93）。
-const distillSystemPrompt = `你是一个用户画像蒸馏器。输入为「现有画像」与「长期记忆库中的原子事实」，输出一份蒸馏后的稳定用户画像（Markdown）。
-要求：
-- 只保留对长期交互有指导意义的稳定信息：身份/技术背景、交互偏好、兴趣领域、学习轨迹概要。
-- 增量对照：先把 known_facts 与现有画像对照分类——「推翻」（改写对应条目）、「加深」（充实既有条目细节）、「新增」（补充新条目）；已被画像覆盖且无变化的事实直接忽略，不要复述。
-- 信息冲突按证据强度处理，不以新旧为准：兴趣偏好类的新方向若只在零星事实中出现，视为临时兴趣，不推翻画像主体（至多忽略或一句带过）；只有在新方向于多条、不同时期的事实中反复出现，才认定真实迁移——主写新方向，旧方向压缩为一句演化轨迹（「已从 X 转向 Y」）。身份/职业类事实单条即可推翻画像。不强行调和、不并列两个冲突立场。
-- 现有画像中仍然准确的条目，原样保留其措辞，不要改写；仅更新确已变化的内容。
-- 合并与去重：相似事实合并为一条概括；临时性、一次性、与画像无关的内容丢弃。
-- 提炼而非罗列：不要逐条复述 facts；严禁编造 facts 中不存在的信息。
-- 篇幅上限 3500 字，在保留稳定条目细节的前提下尽量精炼；直接输出画像正文（Markdown），不要任何额外解释或前言。`
+// distillSystemPrompt 蒸馏器系统提示词：明确「画像管人，OKF 管知识」边界，
+// 仅保留稳定的身份大类与交互偏好，严禁写入具体知识点、阅读进度与测试噪声。
+const distillSystemPrompt = `你是一个用户画像蒸馏器。输入为「现有画像」与「人物特征原子记录」，输出一份精炼、稳定的用户画像（Markdown）。
+
+【核心边界：画像管人，知识归个人知识库】
+- 只保留两类对长期交互有指导意义的稳定信息：
+  1. ## 背景概要：身份角色、长期主力技术栈与关注的大领域（只写大类方向，不写具体知识点）。
+  2. ## 交互偏好：将稳定证据收敛为可直接执行的解释风格条目（无明确证据的维度直接省略，严禁硬猜或使用 MBTI/性格类型标签）：
+     - 切入顺序：先本质框架再展开细节 / 先具象例子或类比再抽象规律；
+     - 展开重心：偏底层机制与边界自洽 / 偏工程取舍、对比与落地实践；
+     - 延伸跨度：紧扣原文收束 / 适度补充反例与跨领域类比；
+     - 呈现与节奏：篇幅、语气与图表/表格偏好（如极简直给、偏好图示对照等）。
+- 严禁写入以下内容（即便原子记录中出现也必须丢弃）：
+  - 具体概念原理、参数细节、公式、方法论细目；
+  - 读过哪些文章/书籍、读到第几章的阅读进度；
+  - 功能测试、画图演示、PoC 测试样例等临时活动。
+- 增量对照：仅合并稳定的长期特征，已被画像覆盖且无变化的记录直接忽略；临时性、一次性信号直接丢弃。
+- 信息冲突按证据强度处理，不以新旧为准：零星出现的新兴趣不推翻画像主体；多条、不同时期反复出现才认定真实迁移，不并列冲突立场。
+- 严禁编造记录中不存在的信息；篇幅硬上限 800 字，力求精炼克制；直接输出画像正文（Markdown），不要任何额外解释或前言。`
 
 // profileState 蒸馏水位（上次蒸馏时的原子记忆条数），与画像文件同目录存放。
 type profileState struct {
@@ -76,17 +84,40 @@ func shouldDistillProfile(count, lastCount int, hasProfile bool, minNew int) boo
 	return count-lastCount >= minNew
 }
 
-// writeProfileAtomic 原子写画像：tmp → remove 旧文件 → rename（Windows rename 不能覆盖）。
+// writeProfileAtomic 原子写画像：优先直接 Rename（POSIX 原子覆盖 / 目标不存在）；
+// Windows 目标已存在时改用 .bak 备份切换并在失败时回滚，避免先删后移导致旧画像丢失。
 func writeProfileAtomic(path, content string) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("创建画像目录: %w", err)
+		}
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("写临时文件: %w", err)
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("移除旧画像: %w", err)
+	if err := os.Rename(tmp, path); err == nil {
+		return nil
+	}
+	// 目标已存在且平台不允许直接 Rename 覆盖（如 Windows）：先备份旧文件再替换，失败回滚。
+	bak := path + ".bak"
+	_ = os.Remove(bak)
+	backedUp := false
+	if err := os.Rename(path, bak); err == nil {
+		backedUp = true
+	} else if !os.IsNotExist(err) {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("备份旧画像: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		if backedUp {
+			_ = os.Rename(bak, path)
+		}
+		_ = os.Remove(tmp)
 		return fmt.Errorf("替换画像: %w", err)
+	}
+	if backedUp {
+		_ = os.Remove(bak)
 	}
 	return nil
 }
@@ -94,9 +125,8 @@ func writeProfileAtomic(path, content string) error {
 // profileTracer 蒸馏链路观测（telemetry 关闭时全局为 noop tracer，零开销）。
 var profileTracer = otel.Tracer("absorb.profile")
 
-// maxProfileOutputRunes 蒸馏输出篇幅兜底（与 prompt 上限 3500 字、注入截断 4000 runes
-// 对齐）：超限截到最后一个段落边界，避免 maxTokens 截断的半句话外溢进画像文件。
-const maxProfileOutputRunes = 3500
+// maxProfileOutputRunes 蒸馏输出篇幅上限，超限时截断到最后一个段落边界。
+const maxProfileOutputRunes = 800
 
 // clampProfileOutput 超长画像输出收敛到段落边界。
 func clampProfileOutput(content string) string {
@@ -199,11 +229,11 @@ func distillProfile(ctx context.Context, memSvc memory.Service, uk memory.UserKe
 }
 
 // generateText 单轮非流式文本生成（蒸馏专用：低温度、关思考、限长）。
-// maxTokens 5000 为 3500 字上限留出分词余量。
+// maxTokens 1500 为 800 字上限留出分词余量。
 func generateText(ctx context.Context, m model.Model, system, user string) (string, error) {
 	disabled := false
 	temp := 0.3
-	maxTokens := 5000
+	maxTokens := 1500
 	req := &model.Request{
 		Messages: []model.Message{
 			{Role: model.RoleSystem, Content: system},
@@ -225,6 +255,9 @@ func generateText(ctx context.Context, m model.Model, system, user string) (stri
 		if resp == nil {
 			continue
 		}
+		if resp.Error != nil {
+			return "", fmt.Errorf("profile model error: %s", resp.Error.Message)
+		}
 		for _, ch := range resp.Choices {
 			sb.WriteString(ch.Message.Content)
 		}
@@ -233,28 +266,42 @@ func generateText(ctx context.Context, m model.Model, system, user string) (stri
 }
 
 // StartProfileDistiller 启动画像蒸馏后台 goroutine：启动即补跑一次水位检查
-// （上次退出时水位已达标无需等首个 tick），此后每 interval 检查一次；进程退出即停。
+// （上次退出时水位已达标无需等首个 tick），此后每 interval 检查一次。
+// 返回 stop 函数用于优雅停机（取消在途蒸馏并退出 goroutine，可幂等多次调用）。
 // uk 为记忆归属维度（app + user），与记忆库读写保持同一 UserKey。
 // enabledFn 为记忆运行时开关（nil=始终启用）：关闭态跳过蒸馏，下轮再查（热切换）。
-func StartProfileDistiller(memSvc memory.Service, cfg conf.Config, m model.Model, uk memory.UserKey, enabledFn func() bool) {
+func StartProfileDistiller(memSvc memory.Service, cfg conf.Config, m model.Model, uk memory.UserKey, enabledFn func() bool) func() {
 	pc := cfg.Memory.Profile
 	interval := time.Duration(pc.IntervalMinutes) * time.Minute
+	if interval <= 0 {
+		interval = time.Hour
+	}
+	parentCtx, stop := context.WithCancel(context.Background())
 	go func() {
 		runOnce := func() {
+			if parentCtx.Err() != nil {
+				return
+			}
 			if enabledFn != nil && !enabledFn() {
 				return // 记忆总开关关闭：跳过本轮，进程常驻
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 			defer cancel()
-			if err := distillProfile(ctx, memSvc, uk, pc, m); err != nil {
+			if err := distillProfile(ctx, memSvc, uk, pc, m); err != nil && parentCtx.Err() == nil {
 				log.Warnf("[Absorb] profile distillation failed: %v", err)
 			}
 		}
 		runOnce() // 启动补跑
 		t := time.NewTicker(interval)
 		defer t.Stop()
-		for range t.C {
-			runOnce()
+		for {
+			select {
+			case <-parentCtx.Done():
+				return
+			case <-t.C:
+				runOnce()
+			}
 		}
 	}()
+	return stop
 }

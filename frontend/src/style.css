@@ -42,6 +42,7 @@
 @theme inline {
   --color-appbg: var(--color-app-bg);
   --color-surface: var(--color-surface);
+  --color-sidebar: var(--color-sidebar);
   --color-brd: var(--color-brd);
   --color-txt: var(--color-txt);
   --color-txt2: var(--color-txt-2);
@@ -49,6 +50,7 @@
   --color-primary: var(--color-primary);
   --color-primaryhover: var(--color-primary-hover);
   --color-primarysoft: var(--color-primary-soft);
+  --color-primary-soft: var(--color-primary-soft);
   --color-success: var(--color-success);
   --color-warning: var(--color-warning);
   --color-danger: var(--color-danger);
@@ -73,7 +75,8 @@ body {
   line-height: 1.65;
 }
 
-/* component：通用组件样式（只引用语义层 token） */
+/* component：通用组件样式（置于 @layer components，确保 Tailwind v4 utility 可正常覆写） */
+@layer components {
 .nav-item {
   display: flex;
   align-items: center;
@@ -204,6 +207,7 @@ body {
   transform-origin: left;
   transition: transform 0.2s linear;
   will-change: transform;
+}
 }
 
 /* 弹层进出不对称：进入 160ms，退出 100ms（系统响应要快，emil 标准 9） */

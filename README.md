@@ -5,8 +5,7 @@
 <h1 align="center">Absorb Reading Assistant</h1>
 
 <p align="center">
-  <strong>Every read-through becomes the starting point for the next understanding.</strong><br>
-  AI Reading Assistant · Personal Knowledge
+  Local-first AI reading assistant and personal knowledge distillation tool
 </p>
 
 <p align="center">
@@ -21,146 +20,129 @@
 
 ---
 
-Absorb is an AI reading assistant that helps you understand what you're reading and distill the understanding worth keeping into your own knowledge.
-
-While reading an article, you can ask about a single sentence or discuss the whole piece with AI; for complex concepts and logic, let AI explain them with diagrams and visualizations. What's worth keeping can be saved together with the source evidence, the AI distillation, and your own thinking.
-
-More importantly, that understanding doesn't vanish when the conversation ends. When you encounter related content again, your past understanding can take part in new thinking.
+Absorb combines a browser extension (Manifest V3) with a local desktop host (Wails / Go) for deep technical reading. You can ask about selected passages or full articles/PDFs with diagrams and structured visual explanations; once a reading session settles, Absorb distills high-signal insights into local SQLite in the background and recalls them on demand via an OKF index whenever related topics come up again.
 
 <p align="center">
   <img src="assets/screenshot-article.png" width="880" alt="Absorb side panel distilling the core points of a whole article" />
 </p>
 
-## Why Absorb
+## How it works
 
-We read a lot every day — articles, technical docs, reference material — and we constantly ask AI for explanations.
+### 1. Context-aware reading, multimodal input, and visuals
 
-But a single read often leaves only a fleeting impression, and an AI conversation fades with time.
-
-Bookmarks keep the links. Note apps keep the organized content. AI gives you the answer of the moment. Few tools actually care about:
-
-- Why didn't I understand this passage back then?
-- What conclusion did I form later?
-- How does this reading connect to what I already knew?
-- Did the new viewpoint change my earlier judgment?
-
-What Absorb tries to solve is not how to save more information, but how to keep every understanding around — connected and reusable.
-
-**Information can be bookmarked. Understanding needs to be absorbed.**
-
-## From reading to personal knowledge
-
-Absorb is built around a continuous loop:
-
-### 1. Understand: it starts with a question
-
-Select a sentence on any web page and ask Absorb directly. It reads the question together with its paragraph and the full page.
-
-You can also skip the selection and discuss the whole article: follow up on claims, ask for examples, untangle the logic, or have it draw flowcharts and charts.
-
-Reading stops being a one-way stream and becomes a conversation you can keep going deeper.
+- **Web pages & selections**: Interpret a selected sentence with its surrounding paragraph and page text, or follow up across the whole article. Relevant page images are attached automatically, and the model asks clarifying questions when references are ambiguous.
+- **PDF documents**: Extract full PDF text with FTS5 + vector hybrid retrieval for grounded Q&A and page-level lookup.
+- **Diagrams & visual explanations**: Render Mermaid diagrams and structured visual panels for architectures, workflows, and multi-dimensional comparisons.
 
 <p align="center">
   <img src="assets/screenshot-selection.png" width="880" alt="Select a sentence and get an explanation with full context" />
 </p>
 
-PDF documents work the same way: once the document card extracts the text, you can ask about the whole document and keep following up.
-
 <p align="center">
   <img src="assets/screenshot-pdf.png" width="880" alt="PDF document card: read the text, then ask about the whole document" />
 </p>
 
-### 2. Absorb: keep what you truly understood
+### 2. Background distillation (signal gate + merge-first)
 
-Not everything in a read is worth saving.
+Quick lookups, one-off troubleshooting, and shallow summaries stay out of the knowledge base. Absorb persists per-page dual cursors and runs background sweeps once a page goes idle (with catch-up on app restart):
 
-When you find a claim, conclusion, or explanation worth keeping, save it as your own knowledge record:
+- **Context stripping**: Removes injected page bodies and prior-knowledge blocks before evaluation to control token cost and prevent echo loops.
+- **Signal gate**: Evaluates cleaned dialogue against the existing knowledge index, keeping only discussions that unpack core mechanisms, boundaries, or explicit user judgments. General non-reading chat is excluded.
+- **Merge before create**: When a topic already exists in the index, Absorb runs a two-pass lossless merge — preserving existing details and user views while appending new sources — and creates a new record only for genuinely new topics.
+- **Three-part attribution**: Every record separates **source evidence** (immutable URLs and quotes), **AI distillation**, and **user understanding** (recorded only when explicitly stated by the user, left blank otherwise).
 
-- **Source evidence**: the origin and key quotes.
-- **AI distillation**: the core points, organized.
-- **My understanding**: your own take, judgment, and additions.
+### 3. OKF index and on-demand semantic recall
 
-The source provides the evidence, AI helps organize, and your own thinking is the part that truly belongs to you.
+Personal knowledge retrieval uses an **OKF (Open Knowledge Framework)** style concise index instead of chunk-based vector search:
 
-<p align="center">
-  <img src="assets/screenshot-keep.png" width="880" alt="Save this insight as a knowledge record" />
-</p>
+- **Stable index & Prompt Prefix Caching**: Active entries are rendered in stable creation order as a one-line index (ID + title + core gist) to maximize server-side prefix cache hits.
+- **Semantic routing with lexical fallback**: A lightweight background routing pass picks substantively relevant entry IDs from the index and loads full records on demand, avoiding cross-domain lexical collisions (e.g., `Go context` vs. `LLM Long Context`), and falls back to lexical search if routing fails.
+- **Old-vs-new comparison**: Recalled entries feed into the answer context and appear in a collapsed, session-deduplicated association card with one-click comparison.
 
-### 3. Relate: let past understanding resurface
+## Highlights
 
-When you read related content again, Absorb can connect what you've accumulated before to what you're reading now.
+- **Model-agnostic**: Nine built-in OpenAI-compatible providers (Zhipu, DeepSeek, Kimi, etc.), switchable at any time.
+- **Local storage**: API keys, chat history, document indexes, and personal knowledge stay in local SQLite; reading content is sent only to your configured model provider.
+- **Separated profile & knowledge**: Background profile distillation tracks only stable background and interaction preferences while OKF remains the sole source of truth for knowledge, toggleable in Settings.
+- **Built-in telemetry ledger**: Local token usage breakdown by call type, background distillation decision logs, and recall/compare usage counters for data-driven iteration.
 
-You don't have to rely on memory alone, nor search your notes from scratch every time.
+## Roadmap
 
-What you read, and what you concluded back then, can re-enter the current reading.
-
-### 4. Update: let understanding evolve with new information
-
-New content may reinforce a view — or supplement, even overturn it.
-
-By placing old and new side by side, comparing viewpoints, and checking the original evidence, you can see how your understanding has changed.
-
-Knowledge shouldn't just be a growing pile of records; it should be understanding that keeps getting better.
-
-## How Absorb differs
-
-| | Bookmarks | Note apps | Chat AI | Absorb |
-|---|---|---|---|---|
-| Main purpose | save sources | organize personal material | get instant explanations | understand and accumulate personal knowledge |
-| Reading process | browse & bookmark | read & note | ask & answer | read, question, visualize |
-| What is kept | links | notes | chat history | source evidence + AI distillation + personal understanding |
-| Reused later? | reopen links | search notes yourself | dig through old chats | past understanding resurfaces and keeps the thinking going |
-
-Absorb doesn't aim to replace your browser, note app, or chat AI — it wants to connect reading, understanding, and the accumulation of personal knowledge.
-
-## When it fits
-
-- Reading technical articles: understanding intricate principles, architecture and code logic.
-- Reading long-form pieces: keep questioning the core argument instead of settling for a summary.
-- Learning new concepts: build understanding with flowcharts, relationship diagrams and visual explanations.
-- Reading opposing views: compare them against what you already believe.
-- Learning a field over time: accumulate personal knowledge you can reuse and revise.
-
-## Available today
-
-| Capability | In one line | Status |
+| Milestone | Scope | Status |
 |---|---|---|
-| **Step from a sentence into an article** | Start from the selected sentence, interpreted with its paragraph and the full page as context | Available |
-| **One reading, one conversation** | Keep following up on the whole piece; AI asks back when a reference is ambiguous | Available |
-| **When it's hard to see, let it draw** | Flowcharts, charts, visual explanations — screenshots work too | Available |
-| **Illustrations on the page, understood too** | Page images relevant to the question are attached to the request automatically — no manual screenshots needed | Available |
-| **Turn reading into owning** | The source is evidence, AI is distillation, **you are the judgment** | Available |
-| **Read PDF documents** | Once the PDF text is extracted, ask and follow up on the whole document | Available |
-| **Past understanding returns when it matters** | Relevant past understanding is recalled automatically on each question; compare old and new in one click | Partially available |
-| **Your knowledge doesn't belong to one model** | Nine model providers, switchable; keys and knowledge records stay on your machine, reading content is processed by the model provider you choose | Available |
-| **It remembers where you've read** | Long-term memory, switchable at any time | Available |
-
-## Milestones
-
-| Milestone | What it covers | Status |
-|---|---|---|
-| **M1 · Reading you can trust** | Ask on a selection, talk to the whole page, keep following up — answers carry the selected sentence and the page's full text | Shipped |
-| **M2 · Keeping the understanding** | Quote + AI distillation + your own words, saved as an editable record; whole-turn summaries in one click | Shipped |
-| **M3 · Letting old understanding return** | When related content appears, a "Related to your past understanding" card, and one-click comparison | Partially available |
-| **M4 · Evolving judgment** | Comparing old and new views, conflict hints, tracking how understanding changes | Planned |
-| **M5 · Personal AI** | Trustworthy personal context assisting proposal writing and design reviews | Long-term |
-
-A vision can be far; a promise has to be true.
+| **M1 · Context-aware reading** | Selection & full-page multi-turn Q&A, automatic page image attachment, PDF hybrid retrieval, Mermaid & visual panels | Shipped |
+| **M2 · Background auto-absorb** | Per-page dual-cursor idle sweep, signal gate, OKF-guided merge-first distillation, and two-pass lossless merge | Shipped |
+| **M3 · Semantic recall & compare** | OKF index semantic routing (lexical fallback), session-deduplicated association cards, and pinned old-vs-new comparison | Shipped |
+| **M4 · Knowledge evolution** | Knowledge management UI, conflict detection across views, and belief-change tracking | Planned |
 
 ## Getting started
 
-1. **Install the desktop app** — download `absorb-agent-setup-<version>.exe` from [Releases](https://github.com/leijiadada/absorb/releases), run it, and follow the wizard. The installer registers the local service the extension needs, and optionally starts the app at login.
-2. **Add a model key** — open the Models page on first launch and paste an API key from any provider (nine built in, including Zhipu, DeepSeek and Kimi). Once the Status page reports everything is normal, the service, extension and model are all ready.
-3. **Install the browser extension** — use the install-extension guide on the Status page: download the extension folder and drag it into your browser's extensions page. No command line involved.
-4. **Start reading** — select a sentence on any page and right-click "Ask Absorb"; or open the panel and ask about the whole page.
+1. **Install the desktop app**: Download `absorb-agent-setup-<version>.exe` from [GitHub Releases](https://github.com/leijiadada/absorb/releases) (or [Gitee Releases](https://gitee.com/leij1/absorb/releases)) and run the installer. It registers the Native Messaging host automatically, with optional launch at login.
+2. **Configure a model key**: Open the Models page and add an API key for any supported provider; check the Status page until ready.
+3. **Install the browser extension**: Follow the extension guide on the Status page (or install from the store); once enabled, it connects to the local host automatically.
+4. **Start reading**: Select text on any web page and click "Ask Absorb", or open the side panel to discuss the full page or PDF.
 
-> Requirements: Windows 10/11 (WebView2), Chrome or Edge.
->
-> No installer available yet? Build one yourself as described under For developers.
+> Requirements: Windows 10/11 (WebView2), Chrome or Edge. Build from source below if no installer is available.
 
-## For developers
+## Architecture & development
 
-Extension (Manifest V3) + desktop app (Wails / Go / Vue 3). Data lives in local SQLite, extension and desktop app talk over Native Messaging, and models go through OpenAI-compatible endpoints.
+- **Stack**: Chrome/Edge extension (Manifest V3) + desktop host (Wails v2 / Go / Vue 3) + local SQLite (FTS5 + vector search + OKF knowledge store).
+- **Transport**: Extension discovers the local host via Native Messaging and communicates over an authenticated local HTTP bridge; LLM calls use OpenAI-compatible endpoints.
+
+```mermaid
+flowchart TB
+    subgraph Browser["Browser Process · Chrome / Edge Extension (MV3)"]
+        EXT["extension/ Side Panel & Capture (Selection · Full Page · Images · Visuals)"]
+    end
+
+    subgraph Host["Local Desktop Host Process · Go / Wails v2"]
+        NM["Native Messaging · internal/nativehost"]
+        BR["Authenticated HTTP/SSE Bridge · internal/bridge"]
+        GUI["Desktop UI · frontend/ (Vue 3 · Models / Settings / Status)"]
+
+        CHAT["Chat Orchestrator · internal/chat (Prompt · Runner · Summaries · Working Set)"]
+        KB["Knowledge Domain · internal/knowledge (OKF Router · AutoAbsorber)"]
+        DOC["Document Pipeline · internal/document + pkg/document"]
+        PROF["User Profile · internal/profile (Persona & Preferences Distiller)"]
+        TOOLS["Agent Tools · tool/ (read_page · search_document · fetch_page · recall_history · ask_user)"]
+    end
+
+    subgraph LocalFS["Local Persistent Storage"]
+        SQLITE[("sessions.db · SQLite WAL (Sessions · Docs/FTS5/Vectors · OKF Store · Logs)")]
+        MEMFS[("memory.db & profile.md (Persona Signals · Slim User Profile)")]
+    end
+
+    subgraph External["External Providers · HTTPS"]
+        LLM["OpenAI-Compatible LLM & Embedding / Rerank APIs"]
+    end
+
+    EXT -->|"stdio port & token discovery"| NM
+    EXT -->|"HTTP / SSE ask & PDF prepare"| BR
+
+    BR --> CHAT
+    BR --> DOC
+    CHAT -->|"OKF semantic recall"| KB
+    CHAT -->|"On-demand tool calls"| TOOLS
+    TOOLS --> DOC
+
+    GUI <-->|"Wails IPC (configs / status / usage)"| SQLITE
+    CHAT <-->|"Sessions & page cache"| SQLITE
+    KB <-->|"OKF index & items"| SQLITE
+    DOC <-->|"Content / FTS5 / vectors"| SQLITE
+    CHAT -->|"Read user profile"| MEMFS
+
+    CHAT <-->|"Streaming inference"| LLM
+    KB -->|"Sync OKF routing"| LLM
+    DOC -->|"Embeddings & reranking"| LLM
+
+    KB -.->|"Async dual-cursor gate & lossless merge"| LLM
+    PROF <-.->|"Async profile distillation"| MEMFS
+    PROF -.->|"Background distillation"| LLM
+```
+
+- **Runtime boundaries**: The browser extension and local Go desktop host run as separate processes (connected via Native Messaging discovery and an authenticated local HTTP/SSE bridge); inside the host, domains access SQLite through narrow consumer-side interfaces, while cross-cutting config, proxy, and telemetry live in `internal/conf`, `internal/obs`, and `tokentracker`.
+- **Sync reading & recall (solid)**: The extension sends reading context → `chat` loads the slim user profile (persona/preferences) and queries `knowledge` via the OKF index router (knowledge) → the runner calls `tool/` and `document` as needed, streams the response, and emits session-deduplicated association cards.
+- **Async background loops (dashed)**: Once a page goes idle, `AutoAbsorber` reads unabsorbed turns from SQLite via persistent dual cursors and writes gated, losslessly merged items and decision logs back to the OKF store; `profile` asynchronously distills stable persona and interaction preferences without mixing in domain knowledge facts.
 
 ```bash
 make run        # Build and launch the desktop app
@@ -169,12 +151,8 @@ make test       # Go unit tests + frontend / extension tests
 make installer  # Generate the installer
 ```
 
-The content extraction pipeline, project layout, test corpora and CI are documented in [CONTRIBUTING.md](CONTRIBUTING.md) (中文版：[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)).
+See [CONTRIBUTING.md](CONTRIBUTING.md) (中文：[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)) for the layered component dependency diagram, development setup, and code conventions.
 
 ## License
 
-This project is open source under the [MIT License](LICENSE). Bundled third-party components follow their own licenses (MinGit — GPL-2.0; embedded Python — PSF License); see [runtime/README.md](runtime/README.md).
-
----
-
-Last reviewed: 2026-12-06
+Released under the [MIT License](LICENSE). Bundled third-party components follow their own licenses (MinGit — GPL-2.0; embedded Python — PSF License); see [runtime/README.md](runtime/README.md).

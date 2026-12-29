@@ -71,10 +71,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 			if got.ImageSupport != tc.want {
 				t.Fatalf("imageSupport = %v, want %v", got.ImageSupport, tc.want)
 			}
-			// CORS 响应头：GET 简单请求无预检，扩展端跨域读取依赖此头（同 /health）
-			if rec.Header().Get("Access-Control-Allow-Origin") == "" {
-				t.Fatal("missing Access-Control-Allow-Origin header")
-			}
+			// CORS 由 bridge.Protect 统一注入；本单测直调 handler，不要求 ACAO。
 		})
 	}
 }

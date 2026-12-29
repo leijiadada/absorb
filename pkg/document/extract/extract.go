@@ -1,9 +1,4 @@
-// Package extract 文档正文提取（PDF 解读 PR2）：把"获取 + 提取"封装为产品级
-// 文档准备能力，供 /api/page/prepare 使用——不依赖模型按需调用 fetch_page。
-//
-// Extractor 是格式接缝：PDF 先行（主路文本层由宿主抓取链经 PrimaryFetch
-// 端口供给）；未来 docx/xlsx 等本质是 zip+XML 容器，届时新增实现自取原始
-// 字节解包即可接入，摄入编排与存储/上下文链路无需改动。
+// Package extract 提供文档正文提取、PDF 文本择优、章节结构元数据与目录剥离能力。
 package extract
 
 import (
@@ -44,9 +39,7 @@ func (e *Error) Error() string { return e.Message }
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// Result 提取产物：完整正文（无模型侧截断）与获取元信息。Marks 为 PDF 章节
-// 标题元数据（F3a，仅 PDF 路径可能非空）——正文一个字节不动，结构只进元
-// 数据层；必须随正文落库（BuildIndex 只有文本无 PDF 字节，docling 无法重算）。
+// Result 提取产物：完整正文、获取元信息及可选的 PDF 章节标题元数据（Marks）。
 type Result struct {
 	Content     string
 	ContentType string
@@ -90,10 +83,8 @@ func NewPDFExtractor(fetch PrimaryFetch) *PDFExtractor {
 	return &PDFExtractor{Fetch: fetch}
 }
 
-// Extract 获取并提取正文；主路失败的分类（产品状态映射）由 PrimaryFetch 实现
-// 负责，本层只透传。PDF 内容类型走"双跑择优"：主路（宿主抓取链文本层）之外
-// 并行调用 pdftotext（poppler），质量分显著更低才切换（见 poppler.go）；
-// pdftotext 缺失或失败时主路结果原样返回，行为与历史版本一致。
+// Extract 获取并提取正文。PDF 内容类型并行尝试 pdftotext 择优，质量分显著更优时切换；
+// pdftotext 不可用或失败时保持主路结果。
 func (p *PDFExtractor) Extract(ctx context.Context, url string) (*Result, error) {
 	if p.Fetch == nil {
 		return nil, &Error{Status: StatusNetworkError, Message: "获取服务未初始化"}
@@ -104,15 +95,16 @@ func (p *PDFExtractor) Extract(ctx context.Context, url string) (*Result, error)
 		return nil, err
 	}
 	content := CollapsePDFSpacing(doc.Content)
-	// 乱码守卫：字体缺 ToUnicode cmap 时（实测《人月神话》某文字版、《程序员
-	// 的自我修养》），dslipak 提取出替换符/空串——落库只会污染索引，按扫描件
-	// 同语义拒绝（no_text：无可提取文本）。当前Bad 时由 poppler 第二引擎接管。
+	// 乱码守卫：字体缺 ToUnicode cmap 时提取出替换符，按 no_text 拒绝（交 poppler 兜底）。
 	currentBad := garbledRatio(content) > 0.05
 
 	best, data, switched := p.betterPopplerText(ctx, url, doc.ContentType, content, currentBad)
 	if switched {
 		content = best
 		currentBad = false
+	}
+	if strings.Contains(strings.ToLower(doc.ContentType), "pdf") && sparseWatermarkText(content) {
+		return nil, &Error{Status: StatusNoText, Message: "文字层仅含少量水印或下载地址，需要识别扫描页正文"}
 	}
 	return p.finishPDF(ctx, url, content, data, doc.ContentType, doc.FinalURL, doc.Truncated, currentBad, switched)
 }
@@ -136,6 +128,10 @@ func (p *PDFExtractor) ExtractLocal(ctx context.Context, rawURL string) (*Result
 			Message: fmt.Sprintf("本地文件 %dMB 超过 %dMB 上限", fi.Size()>>20, maxLocalPDFBytes>>20),
 		}
 	}
+	// 优先识别带打开密码的加密 PDF，避免走到提取空文本误报为扫描件（no_text）。
+	if info, ierr := ProbePDFInfoFile(ctx, path); ierr == nil && info.Encrypted {
+		return nil, &Error{Status: StatusEncrypted, Message: "文档受密码保护或已加密，暂不支持提取"}
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, &Error{Status: StatusNetworkError, Message: localReadMessage(err)}
@@ -155,9 +151,12 @@ func (p *PDFExtractor) ExtractBytes(ctx context.Context, url string, data []byte
 	if err != nil || strings.TrimSpace(content) == "" {
 		return nil, &Error{Status: StatusNoText, Message: "未提取到文本内容（可能是扫描件或图片型 PDF）"}
 	}
-	// 乱码守卫与远程主路同语义：字体缺 ToUnicode 映射的提取产物只会污染索引。
+	// 乱码守卫：字体缺 ToUnicode 映射时拒绝入库。
 	if garbledRatio(content) > 0.05 {
 		return nil, &Error{Status: StatusNoText, Message: "文本无法解码（PDF 字体缺少 Unicode 映射，可能是扫描件或特殊编码）"}
+	}
+	if sparseWatermarkText(content) {
+		return nil, &Error{Status: StatusNoText, Message: "文字层仅含少量水印或下载地址，需要识别扫描页正文"}
 	}
 	return p.finishPDF(ctx, url, content, data, "application/pdf", url, false, false, true)
 }
@@ -175,6 +174,36 @@ func localReadMessage(err error) string {
 	}
 }
 
+// FinishOCRText 对 OCR 拼出的分页文本（\f 分隔）执行与普通 PDF 相同的后处理：
+// 页眉/页脚过滤 → 可选书签结构叠加（pdfBytes 非 nil 且含原生书签时）→ 目录页剥离。
+func FinishOCRText(ctx context.Context, url, content string, pdfBytes []byte, truncated bool) *Result {
+	var furnitureLines int
+	if strings.Contains(content, "\f") {
+		content, furnitureLines = stripPDFFurniture(content)
+	}
+	var marks []HeadingMark
+	marksHit := 0
+	if len(pdfBytes) > 0 {
+		var outlineHit int
+		marks, outlineHit = HybridOutlinePaths(ctx, nil, pdfBytes, content)
+		if outlineHit > 0 {
+			marksHit = len(marks)
+		}
+	}
+	var tocPages, tocLines int
+	content, marks, tocPages, tocLines = stripTOCWithStats(content, marks)
+	diagnostics := fmt.Sprintf("ocr=true marks=%d tocPages=%d tocLines=%d furniture=%d",
+		marksHit, tocPages, tocLines, furnitureLines)
+	return &Result{
+		Content:     content,
+		ContentType: "application/pdf",
+		FinalURL:    url,
+		Truncated:   truncated,
+		Marks:       marks,
+		Diagnostics: diagnostics,
+	}
+}
+
 // finishPDF PDF 正文加工段（远程双跑与本地 poppler 共用）：页眉/页脚过滤 →
 // docling 章节结构叠加 → hybrid 书签修正 → 目录页剥离 → Result 组装。入参为
 // 择优（或本地 poppler）确定后的最终文本；data 非 nil 时结构叠加可用（poppler
@@ -187,21 +216,14 @@ func (p *PDFExtractor) finishPDF(ctx context.Context, url string, content string
 	if strings.Contains(content, "\f") {
 		content, furnitureLines = stripPDFFurniture(content)
 	}
-	// 结构进元数据（F3a 形态，门控已放开）：docling 章节树不再注入正文——匹配
-	// 产出 HeadingMark 元数据（偏移+层级+面包屑），切块后按中点规则赋 SectionPath。
-	// 门控（仅主路保留文本才生成 marks）已撤：正文一字节不动、向量吃纯正文（F3c），
-	// P1 干净文本上叠加的 -7pp 来自标题行注入扰动块边界，该路径已不存在；F7 实测
-	// poppler 文本上 MarksForDiag 命中 192、覆盖 99.4%。仅在无 PDF 原始字节
-	// （poppler 未运行/下载失败，docling 无法解析章节树）时跳过。
+	// 章节结构元数据：docling 提取章节树并匹配为 HeadingMark（不改动正文）；
+	// 随后用 PDF 原生书签修正 Path 或补建 marks。必须在 stripTOC 之前执行，
+	// 否则页级删除会改变分页偏移。
 	var marks []HeadingMark
 	marksHit := 0
 	if data != nil {
 		secs, docPages := doclingSections(data)
 		marks, marksHit = overlayMarks(content, secs, docPages)
-		// F8 hybrid：用 PDF 原生书签树的完整标题/层级修正 docling Path（断行、
-		// 错配），并在 docling 质量门挡掉的书（人月神话等 marks=0）上直接由书签
-		// 生成 marks。只改 Path / 新建 mark，正文不变；失败静默回退 docling。
-		// 必须在 stripTOC 之前——后者会改 Offset，页窗口匹配依赖原始分页文本。
 		var outlineHit int
 		marks, outlineHit = HybridOutlinePaths(ctx, marks, data, content)
 		if outlineHit > 0 {
@@ -214,16 +236,11 @@ func (p *PDFExtractor) finishPDF(ctx context.Context, url string, content string
 	if currentBad {
 		return nil, &Error{Status: StatusNoText, Message: "文本无法解码（PDF 字体缺少 Unicode 映射，可能是扫描件或特殊编码）"}
 	}
-	// 目录页剥离（P5）：页级整删（poppler 分页文本，密度判定）+ 行级条目行，
-	// 放在结构匹配之后——页级删除会移除分页符使页号前移，匹配的 ±2 页窗口
-	// 依赖原始分页；剥离 mark 感知（F3a）：删目录页/行时丢弃对应 marks、
-	// 其余偏移前移修正，维持「text[offset:] 以 Title 开头」不变式
+	// 目录页剥离（页级整删 + 行级条目行），同步丢弃被删区域内的 marks 并修正偏移。
 	var tocPages, tocLines int
 	content, marks, tocPages, tocLines = stripTOCWithStats(content, marks)
 	diagnostics := fmt.Sprintf("marks=%d tocPages=%d tocLines=%d furniture=%d popplerSwitched=%t",
 		marksHit, tocPages, tocLines, furnitureLines, switched)
-	// PDF 文本层的逐字符空格化修复（CID 字体常见现象，实测《Go 程序设计
-	// 语言》中文版整本 "最 早 参 与"——不分词不可用、原文呈现不可读）
 	return &Result{
 		Content:     content,
 		ContentType: contentType,

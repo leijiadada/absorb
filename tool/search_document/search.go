@@ -1,6 +1,4 @@
-// 结果融合（M2，doc2 §6.2）：跨文档检索结果不能被单篇长文垄断。
-// 管线：FTS5 bm25 召回 rawRecallLimit → 归一化去重 → 单文档轮转分配
-// （bm25 优先级保留，单文档不超过 perDocLimit）→ 总量 finalLimit。
+// 跨文档检索结果融合：FTS5 召回 → 归一化去重 → 单文档轮转配额 → 总量截断，防止长文垄断。
 package searchdoc
 
 import (
@@ -9,11 +7,11 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 融合参数（doc2 §6.2 初始配置，待真实语料评测调整）。
+// 融合参数。
 const (
 	RawRecallLimit = 50 // SQL 召回上限：给融合层留足选择空间
 	PerDocLimit    = 3  // 最终单文档片段上限
-	FinalLimit     = 8  // 最终证据片段总量（doc2 建议 5~10）
+	FinalLimit     = 8  // 最终证据片段总量
 )
 
 // DiversifyHits 文档多样性融合：
@@ -61,10 +59,8 @@ func normalizeForDedup(content string) string {
 	return strings.Join(strings.Fields(content), "")
 }
 
-// DeduplicateHits 单文档范围的结果裁剪（M3 修正）：只做内容去重 + 总量控制，
-// 不施加每文档配额——范围已限定（通常为当前阅读的单篇文档），per-doc 轮转
-// 只会把 top_k 硬性压到 perDoc（3 < 5/10），Recall@K 名不副实。跨文档范围
-// 仍走 DiversifyHits（防长文垄断）。返回最终片段与覆盖文档数，入参假定已排序。
+// DeduplicateHits 单文档范围的结果裁剪：仅做内容去重与总量控制，不施加每文档配额
+// （避免把单文档的 top_k 压低到 PerDocLimit）。返回最终片段与覆盖文档数，入参假定已排序。
 func DeduplicateHits(raw []storage.DocumentChunkHit, total int) ([]storage.DocumentChunkHit, int) {
 	if len(raw) == 0 {
 		return nil, 0

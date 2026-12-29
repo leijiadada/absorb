@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jsplugins>
+    <jspluginonline debug="" url="http://127.0.0.1:3901/" install="http://127.0.0.1:3901" enable="false" type="wps" name="absorb-wps-poc"/>
+</jsplugins>

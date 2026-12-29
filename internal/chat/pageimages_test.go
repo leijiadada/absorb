@@ -70,10 +70,7 @@ func TestPageImagesBlock(t *testing.T) {
 
 // 组装层接线（W7）：BuildUserMessage 三分支（首轮/追问/无材料）都要带上块。
 func TestBuildUserMessage_PageImages_Wired(t *testing.T) {
-	ps, err := NewPromptStrategy("glm")
-	if err != nil {
-		t.Fatalf("strategy: %v", err)
-	}
+	pb := NewPromptBuilder("glm")
 	base := AskContext{
 		PageImages: []PageImageInput{meta("page-a", "架构图", 1)},
 	}
@@ -82,7 +79,7 @@ func TestBuildUserMessage_PageImages_Wired(t *testing.T) {
 		{ReferenceMaterial: "历史材料", PageImages: base.PageImages},
 		{Question: "裸问题", PageImages: base.PageImages},
 	} {
-		msg := ps.BuildUserMessage(c)
+		msg := pb.BuildUserMessage(c)
 		if !strings.Contains(msg, "<page_images>") {
 			t.Errorf("branch SelectedText=%q: <page_images> not rendered:\n%s", c.SelectedText, msg)
 		}

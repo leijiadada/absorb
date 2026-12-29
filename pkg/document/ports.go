@@ -2,11 +2,9 @@ package document
 
 import "context"
 
-// 稳定面④查询数据源端口：接口签名不改，扩展走新增小接口，旧实现永远可用。
-// 各端口实现的并发安全与限流由实现方负责并在注释声明。
+// 查询与抓取数据源端口定义；各实现的并发安全与限流由实现方负责。
 
-// Fetcher 抓取管线端口：整体替换点。默认实现为 fetchhttp.DefaultFetcher
-// （Phase 1 随目录迁移；核心库零网络依赖）。
+// Fetcher 抓取端口。默认实现见 fetchhttp 子包。
 type Fetcher interface {
 	Fetch(ctx context.Context, req FetchRequest) (*FetchResult, error)
 }
@@ -39,10 +37,8 @@ type VectorSource interface {
 	Search(ctx context.Context, vec []float32, f Filter, topK int) ([]Scored, error)
 }
 
-// RerankMissingScore 精排分数哨兵：未返回分数的文档位置由实现方填充此值
-// （排序时必然沉底）；全部位置均为哨兵时编排按失败降级融合序。
-// 宿主侧实现（internal/retrieval）填充同值，经 docadapter float32 转换后
-// 依赖与本值相等，改动任一侧须同步。
+// RerankMissingScore 精排缺失分哨兵：未返回分数的文档由实现方填充此值；
+// 全部位置均为哨兵时编排降级为融合序。
 const RerankMissingScore = -1e9
 
 // Reranker 可选精排端口：按与 query 的相关度对 texts 打分（分数越高越相关），

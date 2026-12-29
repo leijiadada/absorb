@@ -1,15 +1,4 @@
-// visual-check 端到端 CLI 回归入口：visual-explanation 链路人工排查工具。
-// 复用生产组装（conf → chat.NewRunner，见 agent.go），调真实 LLM 验证：
-// ① 复杂机制题命中可视化白名单 → 回答组织在 :::absorb-visual 容器内；
-// ② 简单术语题 → 不触发可视化；
-// ③ 组件选型（SKILL.md 决策表）：时序题出 sequenceDiagram、对比题出 ≤4 数据列的 Markdown 表格、
-// 数量对比题出 chart 组件（围栏/冒号两种写法都认）。
-// 用法：go run ./cmd/visual-check（读 config/config.yaml，回答落盘系统临时目录，
-// 退出码 0=全部符合预期）。
-// 注意：同一份用例清单已有 integration 测试版（agent_integration_test.go，
-// ABSORB_E2E=1 go test -tags=integration ./cmd/visual-check/ -v），失败自动归到命名子测试；
-// 本 CLI 用于人工跑查 + 落盘全文。
-// 改动 glm-system.md / SKILL.md 后建议重跑其一。
+// visual-check 端到端可视化回答人工排查 CLI，调用真实 LLM 验证并落盘回答。
 package main
 
 import (

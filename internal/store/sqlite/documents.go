@@ -11,8 +11,7 @@ import (
 	"absorb-agent/internal/store/storage"
 )
 
-// 文档聚合（M2.5）：documents 表按 URL 锚定原始资料。与知识表同约定——
-// 无外键、时间戳由本层填充、唯一索引即聚合键。
+// documents 表与 document_contents 表的 SQLite 实现（无外键，时间戳为 Unix 秒）。
 
 const documentCols = `id, app_name, user_id, url, title, summary_text, summary_session_id,
 	summary_event_id, created_at, updated_at`
@@ -57,9 +56,21 @@ func (ss *sqliteStore) UpsertDocument(ctx context.Context, app, user, url, title
 	return scanDocument(row)
 }
 
-// SaveDocumentContent 覆盖写文档提取正文（document_contents，PDF 解读 PR2）：
-// 同 (app,user,url) 重新准备即整体刷新。FetchedAt 由调用方传入（获取事实时刻），
-// updated_at 由本层填充。
+// FindDocumentByURL 按 (app,user,url) 只读查询文档锚点；查无返回 (nil, nil)。
+func (ss *sqliteStore) FindDocumentByURL(ctx context.Context, app, user, url string) (*storage.Document, error) {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	row := ss.db.QueryRowContext(ctx,
+		`SELECT `+documentCols+` FROM documents WHERE app_name=? AND user_id=? AND url=?`,
+		app, user, url)
+	d, err := scanDocument(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return d, err
+}
+
+// SaveDocumentContent 按 (app,user,url) 覆盖写文档提取正文，updated_at 由本层填充。
 func (ss *sqliteStore) SaveDocumentContent(ctx context.Context, app, user string, dc *storage.DocumentContent) error {
 	if dc == nil {
 		return errors.New("documents: nil content")
@@ -88,8 +99,8 @@ func (ss *sqliteStore) SaveDocumentContent(ctx context.Context, app, user string
 // LoadDocumentContent 读取文档提取正文；无缓存返回 (nil, nil)（宁缺勿错，
 // 调用方按未准备处理，不回退其他文档）。
 func (ss *sqliteStore) LoadDocumentContent(ctx context.Context, app, user, url string) (*storage.DocumentContent, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var dc storage.DocumentContent
 	var fetched, updated int64
 	err := ss.db.QueryRowContext(ctx,
@@ -109,12 +120,10 @@ func (ss *sqliteStore) LoadDocumentContent(ctx context.Context, app, user, url s
 	return &dc, nil
 }
 
-// LoadDocumentContentByID 按 documents.id（UUID）读取提取正文：JOIN 关联
-// document_contents（同 app/user/url 聚合键）。查无返回 (nil, nil)——调用方
-// 据此决定是否按 URL 回退（M0 前 documentId=URL 的旧扩展卡片兼容）。
+// LoadDocumentContentByID 按 documents.id（UUID）JOIN 读取提取正文；查无返回 (nil, nil)。
 func (ss *sqliteStore) LoadDocumentContentByID(ctx context.Context, app, user, documentID string) (*storage.DocumentContent, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 	var dc storage.DocumentContent
 	var fetched, updated int64
 	err := ss.db.QueryRowContext(ctx,
@@ -135,4 +144,70 @@ func (ss *sqliteStore) LoadDocumentContentByID(ctx context.Context, app, user, d
 	dc.FetchedAt = time.Unix(fetched, 0)
 	dc.UpdatedAt = time.Unix(updated, 0)
 	return &dc, nil
+}
+
+// SaveDocumentOCRPages 单事务批量写入/更新指定文档的页级 OCR 增量缓存。
+func (ss *sqliteStore) SaveDocumentOCRPages(ctx context.Context, app, user, url string, pages []*storage.DocumentOCRPage) error {
+	if len(pages) == 0 {
+		return nil
+	}
+	now := time.Now().Unix()
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	tx, err := ss.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx,
+		`INSERT INTO document_ocr_pages
+			(app_name, user_id, url, page_no, file_hash, source, text, avg_score, ocr_version, updated_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?)
+		 ON CONFLICT(app_name, user_id, url, page_no) DO UPDATE SET
+			file_hash=excluded.file_hash, source=excluded.source, text=excluded.text,
+			avg_score=excluded.avg_score, ocr_version=excluded.ocr_version, updated_at=excluded.updated_at`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, p := range pages {
+		if p == nil || p.PageNo <= 0 {
+			continue
+		}
+		if _, err := stmt.ExecContext(ctx, app, user, url, p.PageNo, p.FileHash, p.Source, p.Text, p.AvgScore, p.OCRVersion, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// LoadDocumentOCRPages 按 page_no 升序读取指定文档已缓存的全部 OCR 页。
+func (ss *sqliteStore) LoadDocumentOCRPages(ctx context.Context, app, user, url string) ([]*storage.DocumentOCRPage, error) {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	rows, err := ss.db.QueryContext(ctx,
+		`SELECT page_no, file_hash, source, text, avg_score, ocr_version, updated_at
+		 FROM document_ocr_pages
+		 WHERE app_name=? AND user_id=? AND url=?
+		 ORDER BY page_no ASC`,
+		app, user, url)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []*storage.DocumentOCRPage
+	for rows.Next() {
+		var p storage.DocumentOCRPage
+		var updated int64
+		if err := rows.Scan(&p.PageNo, &p.FileHash, &p.Source, &p.Text, &p.AvgScore, &p.OCRVersion, &updated); err != nil {
+			return nil, err
+		}
+		p.URL = url
+		p.UpdatedAt = time.Unix(updated, 0)
+		out = append(out, &p)
+	}
+	return out, rows.Err()
 }

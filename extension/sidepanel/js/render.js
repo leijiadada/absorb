@@ -1,13 +1,26 @@
 // Absorb 阅读助手 - 渲染层
 // 职责：DOM 引用、消息/引用条/历史列表渲染、滚动控制、提问按钮状态、toast 提示
 import { state, currentSession, getStreaming, saveState, saveDraftSoon, composerAssets } from './state.js';
-import { remoteOnlyStubs, loadRemoteSession } from './sync.js';
-import { keepContextFrom, attachKnowledgeEntry } from './knowledge.js';
+
+
 import { t } from './i18n.js';
-import { reportVisualErrors } from './net.js';
-import { renderVisualBlock } from './visual/renderer.js';
-import { buildVisualContent } from './visual/blocks.js';
-import { attachFigToolbar } from './figToolbar.js';
+import { getAppExtras } from './extras.js';
+
+
+
+import { getHost, hasHost } from './host/index.js';
+
+const ALL_CAPABILITIES = Object.freeze({ visual: true, knowledge: true, imageAttach: true, historySync: true });
+
+function caps() {
+  return hasHost() ? getHost().capabilities : ALL_CAPABILITIES;
+}
+
+function historyExtras() {
+  if (!caps().historySync) return null;
+  const extras = getAppExtras();
+  return extras.history && typeof extras.history === 'object' ? extras.history : null;
+}
 
 // 初始化 Markdown 渲染（marked + DOMPurify 已通过 <script> 加载为全局变量）
 marked.setOptions({ breaks: true, gfm: true });
@@ -66,180 +79,54 @@ export function renderMarkdown(content, sessionId, opts = {}) {
     const html = DOMPurify.sanitize(marked.parse(String(content || '')));
     const tmp = document.createElement('div');
     tmp.innerHTML = html;
+    // 链接协议白名单 + 新窗口隔离（防 reverse tabnabbing 及危险协议跳转）
+    tmp.querySelectorAll('a[href]').forEach((a) => {
+      const raw = (a.getAttribute('href') || '').trim();
+      if (raw.startsWith('#')) return;
+      try {
+        const parsed = new URL(raw, 'https://absorb.invalid');
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+          a.setAttribute('target', '_blank');
+          a.setAttribute('rel', 'noopener noreferrer');
+          return;
+        }
+      } catch { /* 非法 URL 下方剥除 */ }
+      a.removeAttribute('href');
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+    });
+    // 剥除 Markdown 中的外链 <img>（防止 LLM 输出或提示词注入携带外链跟踪像素/数据外泄请求）
+    tmp.querySelectorAll('img').forEach((img) => {
+      const src = (img.getAttribute('src') || '').trim();
+      if (/^(?:https?:|\/\/)/i.test(src)) {
+        const alt = (img.getAttribute('alt') || '').trim();
+        img.replaceWith(document.createTextNode(alt ? `[图片: ${alt}]` : ''));
+      }
+    });
     return tmp.innerHTML;
   } finally {
     _highlightCode = true;
   }
 }
 
-// ---------- Visual Explanation 接入（胶水层） ----------
-// 助手回答正文渲染：切分 :::absorb-visual 块（契约见 visual/SPEC.md）与普通 Markdown，
-// 各自渲染后按原文顺序拼装为 DocumentFragment。分段编排与失败态（流式占位 / 渲染降级）
-// 在 visual/blocks.js（零 Absorb 依赖、可独立单测），这里只做依赖绑定与 DOM 装配。
-// opts.final=false（流式帧）：可视化块只显示占位提示——流式期间不解析（未闭合块必然
-// 解析不完整），且占位比半渲染页面稳定；opts.final=true（终帧/历史重建）：解析渲染，
-// 单块异常降级为该块原始 Markdown（失败安全，不吞内容、不阻塞回答）。
+// 助手正文渲染：有 visual 扩展能力时切分 :::absorb-visual 块，否则回退普通 Markdown。
+// opts.final=false（流式帧）时可视化块仅显示占位，终帧再完整解析渲染。
 export function renderAssistantContent(content, sessionId, opts = {}) {
-  const final = opts.final === true;
-  const visualErrors = [];
-  const mdToHtml = (text) => renderMarkdown(text, sessionId, opts);
-  const nodes = buildVisualContent(
-    content,
-    final,
-    { el: elNode, mdToHtml, text: t },
-    (seg, toHtml, errors) => renderVisualBlock(seg, toHtml, errors),
-    visualErrors
-  );
+  const extras = getAppExtras();
+  if (caps().visual && typeof extras.renderAssistantContent === 'function') {
+    return extras.renderAssistantContent(content, sessionId, opts);
+  }
   const frag = document.createDocumentFragment();
-  for (const node of nodes) frag.appendChild(node);
-  // diagram 组件复用 mermaid 图工具栏（复制/下载 PNG/新窗口）；lightbox 由
-  // .mermaid-figure 点击委托承担（见 main.js），无需额外绑定
-  for (const fig of frag.querySelectorAll('.av-diagram')) {
-    const svg = fig.querySelector('svg');
-    if (svg) attachFigToolbar(fig, { kind: 'svg', svg });
-  }
-  if (final && visualErrors.length) {
-    console.debug('[Absorb visual] 可视化解析告警:', visualErrors);
-    // 生产观测：降级率/错误类型分布经桥上报（fire-and-forget，不阻塞渲染）
-    reportVisualErrors(visualErrors);
-  }
+  const tmp = document.createElement('div');
+  tmp.innerHTML = renderMarkdown(content, sessionId, opts);
+  while (tmp.firstChild) frag.appendChild(tmp.firstChild);
   return frag;
 }
 
-// 依赖注入用的小节点工厂（className 可选）
-function elNode(tag, cls) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  return node;
-}
-
-// ---------- Mermaid 图表渲染 ----------
-// 回答里的 ```mermaid 代码块在最终渲染（流式结束/历史重建）时替换为 SVG 图；
-// 流式期间按普通代码块展示（语法不完整时渲染必失败）。渲染失败保持代码块原样，
-// 用户仍可阅读/复制源码——失败安全，不阻塞回答。
-// securityLevel: 'strict' 禁用 HTML 标签与 click 回调（mermaid 内置 DOMPurify 清洗
-// label，防参考材料 prompt injection 注入恶意标签），这是硬安全配置。
-let _mermaidLoading = null;
-let _mermaidSeq = 0;
-
-function loadMermaid() {
-  if (window.mermaid) return Promise.resolve();
-  if (!_mermaidLoading) {
-    // 懒加载：首次遇到 mermaid 块才注入 vendor 脚本（2.8MB，避免拖慢面板首开）
-    _mermaidLoading = new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'vendor/mermaid.min.js';
-      s.onload = () => {
-        try {
-          // gantt.useWidth 锁定布局宽：viewBox 恒为 1280 宽，窄面板只是等比缩小。
-          // 不锁的话 mermaid 按容器宽重排，日期轴刻度密度不收敛，重叠成不可读的墨线
-          window.mermaid.initialize({
-            startOnLoad: false, securityLevel: 'strict', theme: 'default',
-            gantt: { useWidth: 1280 },
-          });
-          resolve();
-        } catch (e) { reject(e); }
-      };
-      s.onerror = () => { _mermaidLoading = null; reject(new Error('mermaid 加载失败')); };
-      document.head.appendChild(s);
-    });
-  }
-  return _mermaidLoading;
-}
-
-// mindmap 兜底改写：节点文字里的半角括号会被解析器当成形状定界符，嵌套时
-// （如 O(n^2)）直接 Parse error。只处理无行首定界符的纯文字行（root 行和
-// ::icon 行的括号是语法，跳过），半角换全角。
-function relaxMindmapParens(src) {
-  return src.split('\n').map((line) => {
-    const indent = line.match(/^\s*/)[0].length;
-    const body = line.slice(indent);
-    if (!body || '([{)]}'.includes(body[0]) || body.startsWith('root') || body.startsWith('::')) return line;
-    if (!body.includes('(') && !body.includes(')')) return line;
-    return line.slice(0, indent) + body.replace(/\(/g, '（').replace(/\)/g, '）');
-  }).join('\n');
-}
-
-// timeline 兜底改写：period（时间点文本）里不能有半角冒号——冒号是 period 与
-// 事件的分隔符（如 16:38 必炸）。把分隔符之前（period 段）的冒号换全角，
-// 事件文本段的冒号是安全的（已实测）。仅在解析失败后调用，纯增益。
-function relaxTimelineColons(src) {
-  return src.split('\n').map((line) => {
-    const sep = line.search(/\s: /);
-    if (sep < 0) return line;
-    return line.slice(0, sep).replace(/:/g, '：') + line.slice(sep);
-  }).join('\n');
-}
-
-// 各图类型的解析失败兜底改写（在首次渲染失败后按源码类型选用）
-const MERMAID_RELAX = {
-  mindmap: relaxMindmapParens,
-  timeline: relaxTimelineColons,
-};
-
-async function renderMermaidSvg(id, src) {
-  const render = typeof window.mermaid.renderAsync === 'function'
-    ? window.mermaid.renderAsync : window.mermaid.render;
-  const res = await render(id, src);
-  // 兼容不同返回形态：SVG 字符串 / { svg } 对象 / DOM 容器
-  const svg = typeof res === 'string' ? res
-    : (res && typeof res.svg === 'string') ? res.svg
-    : (res && res.innerHTML) ? res.innerHTML : null;
-  if (!svg) throw new Error('render 返回不含 SVG');
-  return svg;
-}
-
-// 渲染单个 mermaid 块。mindmap 等异步图类型在 render 上会同步抛错（vendor 要求走
-// renderAsync），同步异常若穿透调用方循环会炸掉同消息后续块的渲染——整体 try/catch
-// 收敛为单块降级：失败保持代码块原样，邻居不受影响。
-async function renderMermaidBlock(pre) {
-  const code = pre.querySelector('code');
-  let src = code ? code.textContent : '';
-  if (!src.trim()) return;
-  const id = `mmd-${Date.now()}-${_mermaidSeq++}`;
-  try {
-    let svg;
-    try {
-      svg = await renderMermaidSvg(id, src);
-    } catch {
-      // 解析失败先清残留临时元素；按图类型做兜底改写后重试一次
-      document.getElementById(id)?.remove();
-      document.getElementById('d' + id)?.remove();
-      const type = src.trim().split(/\s/)[0];
-      const relax = MERMAID_RELAX[type];
-      const relaxed = relax ? relax(src) : null;
-      if (!relaxed || relaxed === src) throw new Error('不可兜底');
-      svg = await renderMermaidSvg(id, relaxed);
-    }
-    pre.dataset.mermaidDone = '1';
-    const fig = document.createElement('div');
-    fig.className = 'mermaid-figure';
-    fig.innerHTML = svg; // strict 模式下 mermaid 输出已自清洗
-    // 图卡片工具栏（复制/下载/新窗口三键）：只挂渲染成功的 SVG，失败的代码块不挂
-    attachFigToolbar(fig, { kind: 'svg', svg: fig.querySelector('svg') });
-    pre.replaceWith(fig);
-  } catch {
-    // 语法非法：清理 mermaid 遗留的临时元素，代码块保持原样（不重试）
-    document.getElementById(id)?.remove();
-    document.getElementById('d' + id)?.remove();
-    pre.dataset.mermaidDone = '1';
-  }
-}
-
-// 将 root 内 lang=mermaid 的代码块异步替换为 SVG。
-// 已处理/替换成功的块打 dataset 标记，重复调用（增量重渲染）不重复渲染。
-// 各块并发渲染互不 await：单块的失败或耗时不会拖住其他块。
 export function decorateMermaid(root) {
-  if (!root) return;
-  const blocks = [...root.querySelectorAll('.code-block')].filter((pre) => {
-    if (pre.dataset.mermaidDone) return false;
-    const lang = pre.querySelector('.code-lang');
-    return lang && lang.textContent.trim().toLowerCase() === 'mermaid';
-  });
-  if (blocks.length === 0) return;
-  loadMermaid().then(() => {
-    for (const pre of blocks) renderMermaidBlock(pre);
-  }).catch(() => { /* mermaid 脚本加载失败：代码块保持原样 */ });
+  if (!root || !caps().visual) return;
+  const extras = getAppExtras();
+  if (typeof extras.decorateMermaid === 'function') extras.decorateMermaid(root);
 }
 
 // ---------- Mermaid Lightbox（全屏查看器：滚轮缩放 + 拖拽平移 + 适配重置） ----------
@@ -353,8 +240,7 @@ export function openLightbox(svgEl) {
   st.fit();
 }
 
-// 无原图缩略图的一次性点击提示（方案 D）：data-tip 挂在缩略行容器上、2s 自动清除，
-// 气泡样式见 sidepanel.css 的 .msg-thumbs.tip-once[data-tip]（B1 禁用提示同款形态）
+// 无原图缩略图的一次性点击提示：挂在容器 data-tip 上，2s 自动清除
 const tipTimers = new WeakMap();
 function showThumbTip(el, text) {
   el.dataset.tip = text;
@@ -366,11 +252,7 @@ function showThumbTip(el, text) {
   }, 2000));
 }
 
-// 图片版查看器（方案 D）：复用 lightbox 遮罩与容器放 <img>（openLightbox 是 SVG 专用，
-// clone/fit 按 viewBox 计算，不适用位图）。尺寸由 CSS 自适应；点击图片/空白即关闭
-// （stage click 冒泡语义与 SVG 查看一致），Esc 关闭共用既有监听。
-// 打开前必须重置 transform：lightbox 单例复用，上次 SVG 会话的 scale/tx/ty 残留会把
-// 位图顶出居中位（stage 的 flex 居中作用在 holder 盒子上，transform 残留覆盖它）。
+// 位图查看器：复用 lightbox 单例容器。打开前必须重置 transform，防止上次 SVG 缩放/平移残留把位图顶出居中位。
 export function openImageLightbox(dataUrl) {
   const st = ensureLightbox();
   st.scale = 1; st.tx = 0; st.ty = 0;
@@ -395,6 +277,7 @@ function closeLightbox() {
 export const $ = (id) => document.getElementById(id);
 export const els = {
   messages: $('messages'),
+  scrollBottomBtn: $('scrollBottomBtn'),
   dock: $('dock'),
   emptyTip: $('emptyTip'),
   questionInput: $('questionInput'),
@@ -448,11 +331,7 @@ export function createChipEl(q, readonly = false) {
 }
 
 // ---------- 输入框序列化与草稿 ----------
-// 内联图片引用节点（F5）：粘贴/截图的图片在正文原位置显示为块状 chip（ChatGPT
-// 提问框同款交互）。contenteditable=false 整块编辑；data-image-id 关联
-// composerAssets 的系统 ID（非下标），serialize 时产出 [[absorb-image:id]] 标记
-// 与后端 G2 有序协议对接。悬浮工具条含"打开链接"（仅远程图有 sourceUrl，F5b）。
-// 仅当资产在内存中时可还原，草稿恢复走纯文本降级（F7）
+// 构造内联图片引用节点（contenteditable=false，序列化为 [[absorb-image:id]]）
 export function createImageRefEl(id, alt, sourceUrl) {
   const ref = document.createElement('span');
   ref.className = 'composer-image-ref';
@@ -507,10 +386,7 @@ export function syncDraft() {
   saveDraftSoon(JSON.stringify(serializeComposer()));
 }
 
-// 草稿回填：[[n]] → 按 refs[n-1] 的 qid 从当前会话 quotes 还原 chip（查不到的占位符丢弃），
-// [[absorb-image:id]] → 图片资产为内存态、重开面板必然缺失，转为"图片需重新粘贴"
-// 文字提示，不把裸标记留在框里交 LLM（F7，C3 同口径）。其余为文字节点。
-// 在 renderComposerChips 之后调用（重放关面板前的完整输入状态）
+// 草稿回填：[[n]] 还原划词 chip；[[absorb-image:id]] 因原图仅存内存，降级为提示文本防裸标记进 LLM
 export function restoreDraft(raw) {
   const el = els.questionInput;
   const quotes = currentSession()?.quotes || [];
@@ -628,18 +504,153 @@ export function renderMessages() {
   [...els.messages.querySelectorAll('.msg')].forEach((n) => n.remove());
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
-    const node = buildMsgNode(m.role, m.content, false, m.context, m.reasoning, m.stopped, m.images);
-    // M2:历史重建时为"完整回答"(有 requestId 且未被停止)挂知识保存入口,
-    // 上下文取其前一条 user 消息(与流式路径的 userMsg 捕获语义一致)
-    if (m.role === 'assistant' && m.requestId && !m.stopped && i > 0 && list[i - 1].role === 'user') {
-      attachKnowledgeEntry(node, keepContextFrom(s, list[i - 1], m));
+    const node = buildMsgNode(m.role, m.content, false, m.context, m.reasoning, m.stopped, m.images, m.steps, m.processDurationMs);
+    // 历史重建时为已完成回答（有 requestId 且未停止）挂知识保存入口
+    if (m.role === 'assistant' && m.requestId && !m.stopped && i > 0 && list[i - 1].role === 'user' && caps().knowledge) {
+      const extras = getAppExtras();
+      if (typeof extras.attachKnowledgeToAssistant === 'function') {
+        extras.attachKnowledgeToAssistant(node, s, list[i - 1], m, null);
+      }
     }
     els.messages.appendChild(node);
   }
   scrollToBottom();
 }
 
-export function buildMsgNode(role, content, streaming = false, context = null, reasoning = null, stopped = false, images = null) {
+export function formatProcessSec(ms) {
+  if (!ms || ms <= 0) return '';
+  const sec = ms / 1000;
+  return sec < 10 ? sec.toFixed(1) : String(Math.round(sec));
+}
+
+export function formatProcessSummary(steps, durationMs) {
+  const toolCount = (steps || []).filter((st) => st.type === 'tool').length;
+  const sec = formatProcessSec(durationMs);
+  if (toolCount > 0) {
+    return sec
+      ? t('process.stepsDone', { count: toolCount, sec })
+      : t('process.stepsDoneNoSec', { count: toolCount });
+  }
+  return sec ? t('process.thinkingDoneSec', { sec }) : t('process.thinkingDone');
+}
+
+export function createProcessStepEl(step) {
+  const row = document.createElement('div');
+  if (step.type === 'tool') {
+    row.className = 'process-step step-tool status-' + (step.status || 'ok');
+    const icon = document.createElement('span');
+    icon.className = 'step-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = step.status === 'running'
+      ? ''
+      : (step.status === 'error' ? '!' : (step.status === 'interrupted' ? '×' : '✓'));
+    const label = document.createElement('span');
+    label.className = 'step-label';
+    label.textContent = step.label || '';
+    const dur = document.createElement('span');
+    dur.className = 'step-dur';
+    if (step.status !== 'running' && step.durationMs > 0) {
+      dur.textContent = formatProcessSec(step.durationMs) + 's';
+    } else if (step.status === 'interrupted') {
+      dur.textContent = t('process.stepInterrupted');
+    }
+    row.appendChild(icon);
+    row.appendChild(label);
+    row.appendChild(dur);
+    return { row, icon, label, dur };
+  }
+  row.className = 'process-step step-reasoning';
+  const head = document.createElement('div');
+  head.className = 'step-reasoning-head';
+  const dot = document.createElement('span');
+  dot.className = 'step-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const title = document.createElement('span');
+  title.textContent = t('process.stepThinking');
+  head.appendChild(dot);
+  head.appendChild(title);
+  const body = document.createElement('div');
+  body.className = 'reasoning-body';
+  body.textContent = step.text || '';
+  row.appendChild(head);
+  row.appendChild(body);
+  return { row, body };
+}
+
+// 渲染历史持久化消息的过程折叠块：兼容新 steps[] 时间线与旧 reasoning 字符串
+export function buildProcessDetails(steps, processDurationMs, legacyReasoning) {
+  const list = Array.isArray(steps) && steps.length > 0 ? steps : null;
+  if (!list && !legacyReasoning) return null;
+  const details = document.createElement('details');
+  details.className = 'reasoning';
+  details.open = false;
+  const summary = document.createElement('summary');
+  const summaryText = document.createElement('span');
+  summaryText.className = 'reasoning-summary-text';
+  summary.appendChild(summaryText);
+  details.appendChild(summary);
+
+  if (!list) {
+    summaryText.textContent = t('process.thinkingDone');
+    const body = document.createElement('div');
+    body.className = 'reasoning-body';
+    body.textContent = legacyReasoning;
+    details.appendChild(body);
+    return details;
+  }
+
+  summaryText.textContent = formatProcessSummary(list, processDurationMs);
+  const hasTimeline = list.some((st) => st.type === 'tool') || list.length > 1;
+  if (!hasTimeline) {
+    const body = document.createElement('div');
+    body.className = 'reasoning-body';
+    body.textContent = list[0].text || '';
+    details.appendChild(body);
+    return details;
+  }
+
+  details.classList.add('has-timeline');
+  const timeline = document.createElement('div');
+  timeline.className = 'process-timeline';
+  for (const step of list) {
+    timeline.appendChild(createProcessStepEl(step).row);
+  }
+  details.appendChild(timeline);
+  return details;
+}
+
+// 助手消息原始 Markdown 正文映射（供左下角一键复制，避免把全文塞入 DOM 属性或混入思考/关联卡）
+const _msgCopyTexts = new WeakMap();
+
+export function getMsgCopyText(msgNode) {
+  if (!msgNode) return '';
+  return _msgCopyTexts.get(msgNode) || '';
+}
+
+// 在助手消息正文下方挂载轻量操作栏（复制全文）；插在 .bubble 之后、.assoc-card 之前
+export function attachMsgActions(msgNode, rawContent) {
+  const text = String(rawContent || '').trim();
+  if (!msgNode || !text) return;
+  _msgCopyTexts.set(msgNode, text);
+  if (msgNode.querySelector('.msg-actions')) return;
+  const bar = document.createElement('div');
+  bar.className = 'msg-actions';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'msg-copy';
+  btn.title = t('copy.copyMsg');
+  btn.setAttribute('aria-label', t('copy.copyMsg'));
+  btn.innerHTML = ICON_COPY;
+  bar.appendChild(btn);
+  const bubble = msgNode.querySelector('.bubble');
+  if (bubble && bubble.nextSibling) {
+    msgNode.insertBefore(bar, bubble.nextSibling);
+  } else {
+    msgNode.appendChild(bar);
+  }
+}
+
+export function buildMsgNode(role, content, streaming = false, context = null, reasoning = null, stopped = false, images = null, steps = null, processDurationMs = 0) {
   const wrap = document.createElement('div');
   wrap.className = `msg ${role}${streaming ? ' streaming' : ''}`;
 
@@ -653,13 +664,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
   // 用户消息是纯文本：不走 markdown（避免 #、*、` 被误解释为格式，也无 p 默认边距虚高），
   // textContent 赋值天然转义 < >，换行由 .msg.user .bubble 的 pre-wrap 保留
   if (role === 'user') {
-    // 历史缩略图（方案 D 收敛定案）：thumb 为持久化的视觉索引（知道发过什么图）；
-    // full 为内存态原图（当轮/面板存续期），点击放大。原图不持久化（各载体均被评审
-    // 否决：chrome.storage 爆配额 / IndexedDB 占浏览器配额且清浏览器静默丢失 / 后端
-    // 表与方案 A 防 SQLite 膨胀的立项矛盾）——重开面板后无 full，点击诚实提示重新
-    // 截图核对，不展示糊图。旧消息/生成失败（无 thumb）兜底为 image-tag 图标。
-    // F7：正文含 [[absorb-image:id]] 标记的新消息，缩略图在标记原位行内还原，
-    // 不再渲染缩略行（两处重复展示）
+    // 原图 full 仅存内存供当轮放大，重开面板后仅保留 192px 缩略；正文含内联标记时在原位还原，不重复渲染缩略行
     const thumbs = (images || []).filter((im) => im && im.thumb);
     const hasImageMarkers = /\[\[absorb-image:[^\]]+\]\]/.test(String(content));
     if (thumbs.length && !hasImageMarkers) {
@@ -672,18 +677,21 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
         img.alt = '';
         if (im.full) {
           img.addEventListener('click', () => openImageLightbox(im.full));
-          // 图工具栏锚点：img 是替换元素装不下子节点，包一层相对定位容器；
-          // 无内存原图（no-full）不挂——导出的是原图，没有原图就没有工具栏
+          // img 为替换元素无法容纳子节点，外包容器作为图工具栏锚点
           const holder = document.createElement('span');
           holder.className = 'fig-wrap';
           holder.appendChild(img);
-          attachFigToolbar(holder, { kind: 'bitmap', dataUrl: im.full });
+          if (caps().imageAttach) {
+            const extras = getAppExtras();
+            if (typeof extras.attachFigToolbar === 'function') {
+              extras.attachFigToolbar(holder, { kind: 'bitmap', dataUrl: im.full });
+            }
+          }
           row.appendChild(holder);
         } else {
           img.classList.add('no-full');
           img.title = t('lightbox.originalNotKept');
-          // 提示挂容器而非 img：img 是替换元素，::after 伪元素不渲染（B1 挂 button 可用，
-          // 挂 img 无效——实测点击无反应的原因）；容器级气泡弹在缩略行正上方，语义不变
+          // 提示挂容器而非 img：替换元素不渲染 ::after 伪元素
           img.addEventListener('click', () => showThumbTip(row, t('lightbox.originalNotKept')));
           row.appendChild(img);
         }
@@ -696,9 +704,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
       imgTag.innerHTML = ICON_IMAGE;
       bubble.appendChild(imgTag);
     }
-    // 与提问框一致的展示：正文按 [[n]] / [[absorb-image:id]] 占位符拆分，标签在原位
-    // 行内还原为只读 chip、图片还原为行内缩略（F7；快照查不到的 marker 兜底文字，
-    // 不把裸标记留在气泡里——与后端历史还原 C3 同口径）
+    // 将正文中的 [[n]] 与 [[absorb-image:id]] 占位符在原位还原为只读 chip / 行内缩略
     const quotes = (context && Array.isArray(context.quotes)) ? context.quotes : [];
     const imgByid = new Map((images || []).map((im) => [String(im.id), im]));
     const re = /(\[\[(\d+)\]\])|(\[\[absorb-image:([^\]]+)\]\])/g;
@@ -728,7 +734,7 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
           }
           bubble.appendChild(img);
         } else {
-          // 快照查不到对应图片（旧消息/异常）：C3 口径，文字提及不留裸标记
+          // 快照缺失时降级为纯文本占位，避免裸标记留存
           bubble.appendChild(document.createTextNode('[图片]'));
         }
       }
@@ -749,20 +755,11 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
   }
 
   wrap.appendChild(roleEl);
-  // 思考过程折叠块:仅历史重建时渲染(流式时由 conversation.js 动态构造,避免重复)
-  // 默认折叠,与流式结束时一致;空 reasoning 不渲染,老数据无此字段也兼容
-  if (role === 'assistant' && !streaming && reasoning) {
-    const details = document.createElement('details');
-    details.className = 'reasoning';
-    details.open = false;
-    const summary = document.createElement('summary');
-    summary.textContent = t('process.thinkingDone');
-    const body = document.createElement('div');
-    body.className = 'reasoning-body';
-    body.textContent = reasoning;
-    details.appendChild(summary);
-    details.appendChild(body);
-    wrap.appendChild(details);
+  // 思考与查阅过程折叠块:仅历史重建时渲染(流式时由 conversation.js 动态构造,避免重复)
+  // 默认折叠;优先渲染新 steps[] 时间线,老数据无 steps 时无缝兼容旧 reasoning 字段
+  if (role === 'assistant' && !streaming) {
+    const procEl = buildProcessDetails(steps, processDurationMs, reasoning);
+    if (procEl) wrap.appendChild(procEl);
   }
   // 主动停止后保留的半截回答尾部追加"已停止"标记(非气泡正文,灰色小字独立行)
   if (role === 'assistant' && !streaming && stopped) {
@@ -772,11 +769,15 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
     bubble.appendChild(mark);
   }
   wrap.appendChild(bubble);
+  if (role === 'assistant' && !streaming && String(content || '').trim()) {
+    attachMsgActions(wrap, content);
+  }
   return wrap;
 }
 
 export function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
+  updateScrollBottomBtn();
 }
 
 // 是否粘在底部附近（用于智能跟随：用户滚上看历史时不强制拉回）
@@ -784,6 +785,14 @@ const SNAP_THRESHOLD = 80;
 export function isNearBottom() {
   const el = els.messages;
   return el.scrollHeight - el.scrollTop - el.clientHeight < SNAP_THRESHOLD;
+}
+
+// 远离底部时展示居中悬浮「回到底部」圆钮（容错无该按钮的宿主，如 WPS）
+export function updateScrollBottomBtn() {
+  const btn = els.scrollBottomBtn;
+  if (!btn || !els.messages) return;
+  const dist = els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight;
+  btn.hidden = dist < 120;
 }
 
 // 提问按钮双态:空闲=向上箭头 SVG(同形于参考设计,粗描边+currentColor 随状态适配);流式中=停止方块(红,可点触发 abort)
@@ -815,7 +824,9 @@ export function updateAskBtn() {
 export function renderHistoryList() {
   els.historyList.innerHTML = '';
   // 本地会话 ∪ 远端索引 stub（sessionId 去重，本地优先），按更新时间归并排序
-  const merged = [...state.sessions, ...remoteOnlyStubs().map((r) => ({ ...r, remote: true }))]
+  const history = historyExtras();
+  const remoteStubs = history && typeof history.remoteOnlyStubs === 'function' ? history.remoteOnlyStubs() : [];
+  const merged = [...state.sessions, ...remoteStubs.map((r) => ({ ...r, remote: true }))]
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   if (merged.length === 0) {
     const li = document.createElement('li');
@@ -843,8 +854,12 @@ export function renderHistoryList() {
       if (s.remote) {
         // 远端懒加载：详情拉取注入本地缓存后按本地会话打开；失败 toast 保持列表态
         li.classList.add('loading');
-        const loaded = await loadRemoteSession(s.sessionId);
+        const history = historyExtras();
+        const loaded = history && typeof history.loadRemoteSession === 'function'
+          ? await history.loadRemoteSession(s.sessionId)
+          : null;
         li.classList.remove('loading');
+        if (getStreaming()) return; // 异步拉取期间若已开始新流式问答，不得冲毁流式 DOM
         if (!loaded) {
           showToast({ text: t('ui.remoteLoadFailed'), variant: 'warn' });
           return;

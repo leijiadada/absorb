@@ -18,14 +18,35 @@ type KnowledgeEvent struct {
 	Item *storage.KnowledgeItem `json:"item"`
 }
 
-// SetOnChange 注册变更事件出口（可选；nil 关闭）。由宿主在装配时调用一次，
-// Service 不知道 SSE 的存在——回调只做进程内投递（如桥接层广播器）。
-// 回调在业务请求 goroutine 上同步执行，实现方须自行保证非阻塞。
-func (s *Service) SetOnChange(fn func(KnowledgeEvent)) { s.onChange = fn }
+// SetOnChange 替换变更事件出口（nil 清空全部订阅，兼容单订阅用法与单测）。
+func (s *Service) SetOnChange(fn func(KnowledgeEvent)) {
+	s.onChangeMu.Lock()
+	defer s.onChangeMu.Unlock()
+	if fn == nil {
+		s.onChanges = nil
+		return
+	}
+	s.onChanges = []func(KnowledgeEvent){fn}
+}
 
-// emit 事件出口投递（未注册回调时为空操作）。
+// AddOnChange 追加一个变更事件订阅者（供扩展 HTTP SSE 与桌面端 Wails 共同订阅）。
+// 回调在业务请求 goroutine 上同步执行，实现方须自行保证非阻塞。
+func (s *Service) AddOnChange(fn func(KnowledgeEvent)) {
+	if fn == nil {
+		return
+	}
+	s.onChangeMu.Lock()
+	defer s.onChangeMu.Unlock()
+	s.onChanges = append(s.onChanges, fn)
+}
+
+// emit 向全部订阅者投递变更事件（拷贝切片后在锁外触发，避免回调重入死锁）。
 func (s *Service) emit(ev KnowledgeEvent) {
-	if s.onChange != nil {
-		s.onChange(ev)
+	s.onChangeMu.RLock()
+	subs := make([]func(KnowledgeEvent), len(s.onChanges))
+	copy(subs, s.onChanges)
+	s.onChangeMu.RUnlock()
+	for _, fn := range subs {
+		fn(ev)
 	}
 }

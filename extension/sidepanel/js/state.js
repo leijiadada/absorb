@@ -1,10 +1,16 @@
 // Absorb 阅读助手 - 状态与存储层
-// 职责：state/settings 单例、chrome.storage 持久化、划词消费、会话 helpers
+// 职责：state/settings 单例、宿主存储持久化、划词消费、会话 helpers
 import { STORAGE_KEY, SETTINGS_KEY, DRAFT_KEY } from './config.js';
+import { getHost } from './host/index.js';
+import { bindingFromIdentity, evaluateSessionForDocument } from './session-owner.js';
 import { fetchCapabilities } from './net.js';
 
 // 敏感日志开关：消费日志含划词完整数据，发布版保持静默，排查时临时打开
 const DEBUG = false;
+
+function store() {
+  return getHost().storage;
+}
 
 // ---------- State ----------
 export const state = {
@@ -13,13 +19,8 @@ export const state = {
 };
 export const settings = {};
 
-// ComposerAsset 统一图片资产（8.md §2.4，内存态不持久化）：截图/上传/粘贴
-// 共用同一模型与唯一增删入口（addComposerAsset/removeComposerAsset，image.js）。
-// id 供正文内联引用与 [[absorb-image:id]] 有序协议（后端 G2）关联；
-// source 标记来源，payload 组装（F8）与页面图压缩策略（F6）按 source 分流。
-// 提交时随请求发送，不写入 chrome.storage（base64 会瞬间撑爆 5MB 配额），
-// 提交后由 conversation.js 清空。
-// 结构：[{ id, type:'image', source, dataUrl, mime, w, h, alt, sourceUrl, thumb }]
+// 输入区图片资产（内存态，不持久化以免 base64 撑爆存储配额），提交后清空。
+// id 与正文内联 [[absorb-image:id]] 协议关联；结构：[{ id, type:'image', source, dataUrl, mime, w, h, alt, sourceUrl, thumb }]
 export const composerAssets = [];
 
 export function clearComposerAssets() {
@@ -33,17 +34,15 @@ if (typeof window !== 'undefined') {
   window.__absorbAssetCount = () => composerAssets.length;
 }
 
-// 视觉模型可用性软闸：imageSupport 经 /api/capabilities 下发（见 refreshCapabilities），
-// 持久化在 chrome.storage，每次打开面板启动时刷新；无缓存值时默认开放（宽容语义，
-// 与后端 AskHandler 前置闸门 mc==nil 放行一致）
+// 视觉模型可用性软闸：无缓存值时默认开放（与后端无模型配置时放行一致）
 export function hasVisionModel() {
   return settings.imageSupport !== false;
 }
 
 // merge 写回 imageSupport 单字段：SETTINGS_KEY 下可能有其他来源的字段，不整体覆盖
 async function persistImageSupport(value) {
-  const data = await chrome.storage.local.get(SETTINGS_KEY);
-  await chrome.storage.local.set({
+  const data = await store().get(SETTINGS_KEY);
+  await store().set({
     [SETTINGS_KEY]: { ...(data[SETTINGS_KEY] || {}), imageSupport: value }
   });
 }
@@ -62,10 +61,7 @@ export async function refreshCapabilities() {
   return caps;
 }
 
-// 1210 纠偏回写（B2，只提示不重试）：模型实际拒收图片（元数据错标/配置未同步）时，
-// 把软闸即时落为禁用并持久化，用户删图重发或切换视觉模型。注意边界：下次打开面板
-// refreshCapabilities 以后端模型配置为准重新覆盖——若用户未在设置页修正元数据，
-// 重开面板按钮可能恢复可用，届时再发图会再次触发本回写（与后端闸门兜底配合，安全）。
+// 模型实际拒收图片（1210）时即时关闭软闸并持久化；下次打开面板仍以 /api/capabilities 为准
 export function markImageUnsupported() {
   settings.imageSupport = false; // 同步先改内存，hasVisionModel() 立即生效
   persistImageSupport(false).catch((e) => console.error('[Absorb] 软闸回写持久化失败:', e));
@@ -78,7 +74,7 @@ export function setStreaming(v) { _isStreaming = v; }
 
 // ---------- Storage ----------
 export async function loadState() {
-  const data = await chrome.storage.local.get(STORAGE_KEY);
+  const data = await store().get(STORAGE_KEY);
   // Object.assign 保持引用共享（不能重赋值，否则其他模块拿到的是旧对象）
   if (data[STORAGE_KEY]) Object.assign(state, data[STORAGE_KEY]);
   // 加载健壮性：保证每个会话 quotes 为数组（storage 数据异常时也不崩）
@@ -87,19 +83,26 @@ export async function loadState() {
   }
 }
 
-// 持久化快照：剥离 messages[].images[].full（内存态原图，仅供当轮点击放大）。
-// 原图几百 KB/张，落 storage 会瞬间撑爆配额——只保留 192px 缩略，重开面板后
-// 历史点击放大即为缩略（UI 提示已降采样）。无 full 时返回原引用（零拷贝）。
-// 镜像上传（sync.js）复用同一剥离口径，保证落库与落 storage 体积一致。
+// 剥离内存态原图 full 与重复存储的 reasoning 字段（steps[] 已有完整思考文本时不再双份落盘，
+// 省近半存储配额），无变更时原引用返回；sync.js 共用同一口径。
 export function stripFullImages(s) {
-  if (!s.messages || !s.messages.some((m) => m.images && m.images.some((im) => im.full))) {
-    return s;
-  }
+  if (!s.messages) return s;
+  const needsSlim = s.messages.some((m) =>
+    (m.images && m.images.some((im) => im.full)) ||
+    (m.reasoning && Array.isArray(m.steps) && m.steps.length > 0)
+  );
+  if (!needsSlim) return s;
   return {
     ...s,
-    messages: s.messages.map((m) => (m.images && m.images.some((im) => im.full))
-      ? { ...m, images: m.images.map(({ full, ...rest }) => rest) }
-      : m)
+    messages: s.messages.map((m) => {
+      const hasFull = m.images && m.images.some((im) => im.full);
+      const hasDupReasoning = !!(m.reasoning && Array.isArray(m.steps) && m.steps.length > 0);
+      if (!hasFull && !hasDupReasoning) return m;
+      const next = { ...m };
+      if (hasFull) next.images = m.images.map(({ full, ...rest }) => rest);
+      if (hasDupReasoning) delete next.reasoning;
+      return next;
+    })
   };
 }
 
@@ -115,7 +118,7 @@ function slimForStorage() {
 
 export async function saveState() {
   try {
-    await chrome.storage.local.set({ [STORAGE_KEY]: slimForStorage() });
+    await store().set({ [STORAGE_KEY]: slimForStorage() });
   } catch (e) {
     // 配额溢出等持久化失败：剥离全部会话 quote 的 pageMd 后重试一次。
     // chip 展示只依赖 text，剥离不影响界面；调用方无需感知，本函数永不抛出
@@ -125,22 +128,26 @@ export async function saveState() {
       quotes: (s.quotes || []).map((q) => ({ ...q, pageMd: '' }))
     }));
     try {
-      await chrome.storage.local.set({ [STORAGE_KEY]: { ...state, sessions: slim } });
+      await store().set({ [STORAGE_KEY]: { ...state, sessions: slim } });
     } catch (e2) {
       console.error('[Absorb] 状态保存仍失败（存储配额耗尽？），本次修改未持久化:', e2);
+      const ui = getHost().ui;
+      if (ui && typeof ui.onPersistError === 'function') {
+        ui.onPersistError('本次修改尚未保存，请检查本地存储空间。');
+      }
     }
   }
 }
 
 export async function loadSettings() {
-  const data = await chrome.storage.local.get(SETTINGS_KEY);
+  const data = await store().get(SETTINGS_KEY);
   if (data[SETTINGS_KEY]) Object.assign(settings, data[SETTINGS_KEY]);
 }
 
 // 读取划词队列增量（游标法）：只推进已读 id 指针，不删除 pendingQuotes，
 // 避免与 background append 竞争导致覆盖。返回待消费的升序划词数组，无新划词返回 null。
 async function takePendingQuotes() {
-  const data = await chrome.storage.local.get(['pendingQuotes', 'pendingCursor']);
+  const data = await store().get(['pendingQuotes', 'pendingCursor']);
   const list = Array.isArray(data.pendingQuotes) ? data.pendingQuotes : [];
   const cursor = Number(data.pendingCursor) || 0;
 
@@ -150,7 +157,7 @@ async function takePendingQuotes() {
   if (fresh.length === 0) return null;
 
   const newCursor = fresh.reduce((m, q) => Math.max(m, q.id), cursor);
-  await chrome.storage.local.set({ pendingCursor: newCursor });
+  await store().set({ pendingCursor: newCursor });
   return fresh;
 }
 
@@ -169,7 +176,29 @@ export function consumePendingQuotes() {
     const fresh = await takePendingQuotes();
     if (DEBUG) console.log('[Absorb] consumePendingQuotes: fresh =', fresh);
     if (!fresh) return null;
-    const s = currentSession() || newSession();
+    let identity = null;
+    try {
+      const host = getHost();
+      if (host && host.document && typeof host.document.getIdentity === 'function') {
+        identity = await host.document.getIdentity();
+      }
+    } catch {
+      identity = null;
+    }
+    let s = currentSession();
+    if (s) {
+      const verdict = evaluateSessionForDocument(s, identity);
+      if (!verdict.reuse) {
+        s = newSession();
+        if (verdict.binding) s.documentBinding = verdict.binding;
+      } else if (verdict.binding) {
+        s.documentBinding = verdict.binding;
+      }
+    } else {
+      s = newSession();
+      const binding = bindingFromIdentity(identity);
+      if (binding) s.documentBinding = binding;
+    }
     // 同 URL pageMd 批内回填：入队层只给未消费窗口内同页首条带整页文本，其余置空
     // （quote-queue.js 去重）。消费时按 url 从本批先到者或会话已有引用回填，保证每条
     // 引用——尤其 chip 顺序第一条（net.js 组 context 的主源）——提交时都带得上 pageMd。
@@ -229,12 +258,12 @@ let _draftTimer = null;
 export function saveDraftSoon(serialized) {
   clearTimeout(_draftTimer);
   _draftTimer = setTimeout(() => {
-    chrome.storage.local.set({ [DRAFT_KEY]: serialized }).catch(() => {});
+    store().set({ [DRAFT_KEY]: serialized }).catch(() => {});
   }, 300);
 }
 
 export async function loadDraft() {
-  const data = await chrome.storage.local.get(DRAFT_KEY);
+  const data = await store().get(DRAFT_KEY);
   const raw = data[DRAFT_KEY];
   if (typeof raw !== 'string' || !raw) return null;
   try {
@@ -246,5 +275,5 @@ export async function loadDraft() {
 
 export function clearDraft() {
   clearTimeout(_draftTimer);
-  return chrome.storage.local.remove(DRAFT_KEY).catch(() => {});
+  return store().remove(DRAFT_KEY).catch(() => {});
 }

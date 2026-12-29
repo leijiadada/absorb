@@ -120,3 +120,34 @@ func TestDocTextIndexPageOf(t *testing.T) {
 		t.Fatalf("pageText 越界应返回 false")
 	}
 }
+
+// 跳页 OCR 场景：前 4 页为空占位 \f，chunk 从偏移 0 带前导 \f 开始时仍须标为 p5
+func TestSearchPageAnnotationSkipsLeadingFormFeeds(t *testing.T) {
+	fullText := "\f\f\f\f第五页核心论述内容。\f第六页补充内容。"
+	fs := &fakeSearcher{hits: []storage.DocumentChunkHit{
+		{DocumentID: "d1", Title: "扫描书", ChunkIndex: 0,
+			Content: "\f\f\f\f第五页核心论述内容。", StartOffset: 0, EndOffset: 14, Score: -1},
+	}}
+	ctx := WithDocumentQueryState(context.Background(), fs,
+		nil, nil, &fakeContentReader{text: fullText}, "app", "user", []string{"d1"})
+	out := callTool(t, ctx, searchDocumentInput{Query: "核心论述"})
+	if !out.Success || !strings.Contains(out.Content, "p5") {
+		t.Fatalf("expected p5 annotation, got:\n%s", out.Content)
+	}
+}
+
+// 按页阅读未识别空页时给出明确提示，且第 5 页可准确读出
+func TestReadPagesEmptyPlaceholder(t *testing.T) {
+	fullText := "\f\f\f\f第五页核心论述内容。\f"
+	ctx := WithDocumentQueryState(context.Background(), &fakeSearcher{},
+		nil, nil, &fakeContentReader{text: fullText}, "app", "user", []string{"d1"})
+	out := callTool(t, ctx, searchDocumentInput{StartPage: 3, PageCount: 3})
+	if !out.Success {
+		t.Fatalf("expect success: %+v", out)
+	}
+	for _, want := range []string{"—— 第 3 页 ——", "尚未进行 OCR 识别", "—— 第 5 页 ——", "第五页核心论述内容"} {
+		if !strings.Contains(out.Content, want) {
+			t.Fatalf("read missing %q:\n%s", want, out.Content)
+		}
+	}
+}

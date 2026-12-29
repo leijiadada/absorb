@@ -1,10 +1,5 @@
-// Package read_page 网页章节读取工具：在缓存的页面结构化文本（pageMd，
-// markdown 标题已转换）上按章节定位与阅读。
-//
-// expand_context 的关键词子串匹配靠模型猜词、无相关性排序，命中质量不稳定；
-// read_page 按标题结构确定性切分——outline 列目录、按序号读整节，模型不猜词、
-// 定位准确率 100%。页级阅读（已入库文档）走 search_document 的 start_page
-// 模式，两者职责互不重叠。
+// Package read_page 网页章节读取工具：在缓存的页面结构化文本（pageMd）上按标题结构
+// 确定性切分，提供目录列出与按序号阅读整节的能力。
 package readpage
 
 import (
@@ -18,7 +13,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/tool/function"
 )
 
-// 单次章节输出预算（与 <page_content> 注入、search_document 读页同量级）。
+// 单次章节输出字符预算。
 const sectionBudgetRunes = 6000
 
 // pageSectionState 单次请求内的章节索引状态。
@@ -49,12 +44,15 @@ type section struct {
 	lines []string
 }
 
-// splitSections 按 markdown 标题行切分章节；首个标题前的非空内容归入
-// "导语"节（无前导内容则不产出）。
+// splitSections 按 markdown 标题行切分章节（忽略围栏代码块内的 `# 注释`）；
+// 首个标题前的非空内容归入 "导语" 节（无前导内容则不产出）。
 func splitSections(text string) []section {
 	var out []section
 	cur := section{title: "导语"}
 	started := false
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
 	flush := func() {
 		if strings.TrimSpace(strings.Join(cur.lines, "\n")) != "" {
 			cur.index = len(out) + 1
@@ -62,16 +60,34 @@ func splitSections(text string) []section {
 		}
 	}
 	for _, line := range strings.Split(text, "\n") {
-		level := headingLevel(line)
-		if level > 0 {
-			flush()
-			started = true
-			cur = section{
-				level: level,
-				title: strings.TrimSpace(strings.TrimLeft(line, "#")),
-				lines: []string{line},
+		trimmed := strings.TrimLeft(line, " \t")
+		if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+			ch := trimmed[0]
+			n := 0
+			for n < len(trimmed) && trimmed[n] == ch {
+				n++
 			}
-			continue
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+			} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				inFence = false
+				fenceChar = 0
+				fenceLen = 0
+			}
+		}
+		if !inFence {
+			if level := headingLevel(line); level > 0 {
+				flush()
+				started = true
+				cur = section{
+					level: level,
+					title: strings.TrimSpace(strings.TrimLeft(line, "#")),
+					lines: []string{line},
+				}
+				continue
+			}
 		}
 		if !started && strings.TrimSpace(line) == "" {
 			continue // 导语前的空行不产出空节

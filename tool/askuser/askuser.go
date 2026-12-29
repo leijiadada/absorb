@@ -28,9 +28,7 @@ const (
 	StatusSkipped  = "skipped"
 )
 
-// KindClarify 是 ask_user 的缺省语义标签。confirm_publish 等复用同一挂起协议的
-// 工具写入各自的 kind，drain 拦截、续答端点与前端卡片按形状复用（不校验工具名），
-// 审计与前端渲染据此区分语义；缺省或非法值一律按 clarify 处理。
+// KindClarify 是 ask_user 的缺省语义标签；缺省或非法值一律按 clarify 处理。
 const KindClarify = "clarify"
 
 // 单次提问的规模上限：问题数超限裁剪、候选项滤空后截断，防模型一次灌入过多内容。
@@ -61,8 +59,7 @@ type Option struct {
 	Description string `json:"description,omitempty"`
 }
 
-// UnmarshalJSON 兼容两种选项形态：纯字符串（等价 {label}）与对象 {label, description}。
-// confirm_publish 等同形状工具与历史 pending 帧仍可能下发字符串数组，解析不能因此断。
+// UnmarshalJSON 兼容纯字符串（等价 {label}）与 {label, description} 对象两种选项形态。
 func (o *Option) UnmarshalJSON(data []byte) error {
 	var label string
 	if err := json.Unmarshal(data, &label); err == nil {
@@ -228,9 +225,8 @@ func normalizeOptions(raw json.RawMessage) []Option {
 	return trimmed
 }
 
-// ParsePending 从工具结果 content 解析 pending 提问（按形状不按工具名——
-// confirm_publish 等同形状工具的结果同样命中）。非 pending、缺 ticket 或无有效
-// 问题返回 nil（/api/ask drain 拦截与 /api/ask/answer 回读共用）。
+// ParsePending 从工具结果 content 解析 pending 提问（按结果形状匹配）；
+// 非 pending、缺 ticket 或无有效问题返回 nil。
 func ParsePending(content string) *PendingOutput {
 	var out PendingOutput
 	if err := json.Unmarshal([]byte(content), &out); err != nil {

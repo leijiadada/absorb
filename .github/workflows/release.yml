@@ -52,8 +52,10 @@ jobs:
       - name: 打包扩展内嵌资源
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-extension.ps1
 
-      - name: Go 单元测试
-        run: go test -count=1 -timeout 300s -failfast ./...
+      - name: Go 单元测试（主模块 + pkg/document 独立模块）
+        run: |
+          go test -count=1 -timeout 300s -failfast ./...
+          go test -C pkg/document -count=1 -timeout 300s -failfast ./...
 
   release:
     name: 构建、发版、更新升级 feed
@@ -107,8 +109,8 @@ jobs:
       - name: 构建桌面端 exe（wails 管线，含图标/PE 版本资源）
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop.ps1 -App absorb-agent-desktop -Version ${{ steps.ver.outputs.version }} -StopNames absorb-agent-desktop -Gui -UseWails -WailsTool "$(go env GOPATH)\bin\wails.exe"
 
-      - name: 构建 CLI exe（控制台子系统，随安装包分发）
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop.ps1 -App absorb-agent-cli -Version ${{ steps.ver.outputs.version }} -StopNames absorb-agent-cli,absorb-agent-desktop
+      - name: 打包 WPS 加载项产物（供安装包随包分发）
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-wps.ps1
 
       - name: 确保 Inno Setup 环境（runner 未预装则静默安装，含中文语言包）
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/ensure-iscc.ps1 -Ensure

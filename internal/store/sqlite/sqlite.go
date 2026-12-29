@@ -27,7 +27,7 @@ type sqliteStore struct {
 	db *sql.DB
 	// dbPath 去掉 DSN 参数后的数据库文件路径（迁移备份定位用）；内存库为空。
 	dbPath string
-	mu     sync.Mutex // SQLite 写串行
+	mu     sync.RWMutex // 读共享（发挥 WAL 并发读），写独占（防进程内写写竞争）
 }
 
 // newSQLite 打开 SQLite 文件并初始化表结构，返回 Storage。
@@ -39,6 +39,10 @@ func newSQLite(dsn string) (storage.Storage, error) {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	ss := &sqliteStore{db: db, dbPath: fileDBPath(dsn)}
+	if !ss.hasFileDB() {
+		// 内存库每条连接独立，强制单连接避免并发 RLock 建出空白内存库
+		db.SetMaxOpenConns(1)
+	}
 	if err := ss.InitSchema(context.Background()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
@@ -77,9 +81,6 @@ func (ss *sqliteStore) Close() error {
 // 该 scope 从未划词返回空（宁缺勿错，不串其他文章的参考材料）；为空查全会话。
 // 返回 ("", nil) 表示未找到。
 func (ss *sqliteStore) ReferenceMaterial(ctx context.Context, app, user, sessionID, filterKey string) (string, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
 	return ss.latestTagContent(ctx, app, user, sessionID, filterKey,
 		"<reference_material>", "</reference_material>")
 }
@@ -88,9 +89,6 @@ func (ss *sqliteStore) ReferenceMaterial(ctx context.Context, app, user, session
 // 会话级查询：本函数是 scope 解析的源头（继承发生时当前尚无 scope），不做 scope 过滤。
 // 返回 ("", nil) 表示未找到。
 func (ss *sqliteStore) RecentPageURL(ctx context.Context, app, user, sessionID string) (string, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
 	return ss.latestTagContent(ctx, app, user, sessionID, "",
 		"<page_url>", "</page_url>")
 }
@@ -122,8 +120,8 @@ func (ss *sqliteStore) ScopeURL(ctx context.Context, app, user, sessionID, scope
 	if scopeID == "" {
 		return "", nil
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 
 	var u string
 	err := ss.db.QueryRowContext(ctx,
@@ -140,8 +138,8 @@ func (ss *sqliteStore) ScopeURL(ctx context.Context, app, user, sessionID, scope
 
 // ListScopeURLs 返回某会话全部 标识 → 网址 映射（调试/冒烟断言/未来 L2 卡片用）。
 func (ss *sqliteStore) ListScopeURLs(ctx context.Context, app, user, sessionID string) (map[string]string, error) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT scope_id, url FROM scope_urls WHERE app_name=? AND user_id=? AND session_id=?`,
@@ -163,25 +161,37 @@ func (ss *sqliteStore) ListScopeURLs(ctx context.Context, app, user, sessionID s
 }
 
 // latestTagContent 倒序扫描会话事件，返回最近一条含 <openTag>…</closeTag> 块的文本内容。
-// filterKey 非空时只考虑该 scope 事件（含无标事件，语义与 loadScopeEvents 一致）。
-// 事件先 json.Unmarshal 解码再从消息文本提取——json.Marshal 会把 "<" 转义为 \u003c，
-// 对原始 JSON 做字面量搜索永远无法命中。坏 JSON 行跳过（辅助链路，单行损坏不中断查询）。
+// 读锁内仅扫描原始行，JSON 反序列化与标签提取放在锁外执行，避免大事件解码阻塞写入。
+// 坏 JSON 行跳过，不中断查询。
 func (ss *sqliteStore) latestTagContent(
 	ctx context.Context, app, user, sessionID, filterKey, openTag, closeTag string,
 ) (string, error) {
+	ss.mu.RLock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT event FROM session_events WHERE app_name=? AND user_id=? AND session_id=? ORDER BY seq DESC`,
 		app, user, sessionID)
 	if err != nil {
+		ss.mu.RUnlock()
 		return "", fmt.Errorf("query events: %w", err)
 	}
-	defer rows.Close()
-
+	var rawEvents []string
 	for rows.Next() {
 		var evtJSON string
 		if err := rows.Scan(&evtJSON); err != nil {
+			rows.Close()
+			ss.mu.RUnlock()
 			return "", err
 		}
+		rawEvents = append(rawEvents, evtJSON)
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	ss.mu.RUnlock()
+	if rowsErr != nil {
+		return "", rowsErr
+	}
+
+	for _, evtJSON := range rawEvents {
 		var evt event.Event
 		if err := json.Unmarshal([]byte(evtJSON), &evt); err != nil {
 			continue
@@ -200,7 +210,7 @@ func (ss *sqliteStore) latestTagContent(
 		}
 		return strings.TrimSpace(raw), nil
 	}
-	return "", rows.Err()
+	return "", nil
 }
 
 // SaveSummaries 单事务持久化会话摘要与增量 state 键：
@@ -280,28 +290,50 @@ func (ss *sqliteStore) CreateSession(
 	}, nil
 }
 
-// GetSession 读取会话（含全部历史 events）。未找到返回 (nil, nil)。
-// 坏 JSON 行跳过并告警（与 latestTagContent/loadScopeEvents 语义一致）：
-// 单行损坏降级为缺一条历史，不再拖垮整个会话的主链路加载。
+// GetSession 读取会话（含全部历史 events）；未找到返回 (nil, nil)，坏 JSON 行跳过并告警。
+// 读锁内仅扫描原始行，JSON 反序列化放在锁外执行。
 func (ss *sqliteStore) GetSession(
 	ctx context.Context, key session.Key, _ ...session.Option,
 ) (*session.Session, error) {
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
+	ss.mu.RLock()
 	var stateJSON, tracksJSON, summJSON string
 	var created, updated int64
 	err := ss.db.QueryRowContext(ctx,
 		`SELECT state, tracks, summaries, created_at, updated_at FROM sessions WHERE app_name=? AND user_id=? AND session_id=?`,
 		key.AppName, key.UserID, key.SessionID).Scan(&stateJSON, &tracksJSON, &summJSON, &created, &updated)
 	if err != nil {
+		ss.mu.RUnlock()
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err
+	}
+
+	rows, err := ss.db.QueryContext(ctx,
+		`SELECT event FROM session_events WHERE app_name=? AND user_id=? AND session_id=? ORDER BY seq`,
+		key.AppName, key.UserID, key.SessionID)
+	if err != nil {
+		ss.mu.RUnlock()
+		return nil, err
+	}
+	var rawEvents []string
+	for rows.Next() {
+		var evtJSON string
+		if err := rows.Scan(&evtJSON); err != nil {
+			rows.Close()
+			ss.mu.RUnlock()
+			return nil, err
+		}
+		rawEvents = append(rawEvents, evtJSON)
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	ss.mu.RUnlock()
+	if rowsErr != nil {
+		return nil, rowsErr
 	}
 
 	var state session.StateMap
@@ -316,20 +348,8 @@ func (ss *sqliteStore) GetSession(
 		_ = json.Unmarshal([]byte(summJSON), &summaries)
 	}
 
-	rows, err := ss.db.QueryContext(ctx,
-		`SELECT event FROM session_events WHERE app_name=? AND user_id=? AND session_id=? ORDER BY seq`,
-		key.AppName, key.UserID, key.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	events := []event.Event{}
-	for rows.Next() {
-		var evtJSON string
-		if err := rows.Scan(&evtJSON); err != nil {
-			return nil, err
-		}
+	events := make([]event.Event, 0, len(rawEvents))
+	for _, evtJSON := range rawEvents {
 		var evt event.Event
 		if err := json.Unmarshal([]byte(evtJSON), &evt); err != nil {
 			// 主链路同样跳坏行：单行损坏降级为缺一条历史，不中断会话加载
@@ -338,9 +358,6 @@ func (ss *sqliteStore) GetSession(
 			continue
 		}
 		events = append(events, evt)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 
 	return &session.Session{
@@ -362,8 +379,8 @@ func (ss *sqliteStore) ListSessions(
 	if err := userKey.CheckUserKey(); err != nil {
 		return nil, err
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT session_id, state, created_at, updated_at FROM sessions WHERE app_name=? AND user_id=? ORDER BY updated_at DESC`,
@@ -431,6 +448,8 @@ func (ss *sqliteStore) UpdateSessionState(
 }
 
 // AppendEvent 追加一条事件，seq 自增。会话须已存在（runner 在 CreateSession 后调用）。
+// 图片缩略图降采样与 JSON 序列化在写锁外完成，避免大图 CPU 耗时阻塞全库读写；
+// 锁内用单事务完成 MAX(seq)+INSERT+UPDATE，保证 seq 递增与状态回写原子一致。
 func (ss *sqliteStore) AppendEvent(
 	ctx context.Context, sess *session.Session, evt *event.Event, opts ...session.Option,
 ) error {
@@ -439,36 +458,53 @@ func (ss *sqliteStore) AppendEvent(
 	}
 	// 同步内存 sess（与 inmemory 一致），runner 后续可能直接读取 sess.Events
 	sess.UpdateUserSession(evt, opts...)
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
 
-	var maxSeq sql.NullInt64
-	_ = ss.db.QueryRowContext(ctx,
-		`SELECT MAX(seq) FROM session_events WHERE app_name=? AND user_id=? AND session_id=?`,
-		sess.AppName, sess.UserID, sess.ID).Scan(&maxSeq)
-	nextSeq := maxSeq.Int64 + 1
-
-	// 多模态：落库前对图片 content part 降级（方案 A）——dataURL 图生成 192px 缩略图
-	// 替换（控体积且跨轮保留视觉参考），外链图原样保留（仅 URL 数十字节），降级失败
-	// （解码错误/不支持格式如 webp）维持旧策略丢弃。策略详见 thumbnail.go。
-	// 在落库副本上降级（shallowDowngradeEvent），不得原地改写 evt：UpdateUserSession
-	// 已把 parts 底层数组同步进内存 sess，原地降级会让当轮模型请求也只见缩略图——
-	// 原图必须在当轮存活（SDK 请求与工具轮上下文），仅跨轮历史使用落库缩略图。
-	evtJSON, err := json.Marshal(shallowDowngradeEvent(evt))
+	// 落库副本上做图片缩略图降级与 TurnMeta 附着，不得原地改写 evt：
+	// UpdateUserSession 已把 parts 引用写入内存 sess，当轮模型请求须保留原图。
+	persistEvt := shallowDowngradeEvent(evt)
+	if isUserEvent(persistEvt) {
+		if meta, ok := storage.TurnMetaFromContext(ctx); ok {
+			persistEvt = storage.AttachTurnMeta(persistEvt, meta)
+		}
+	}
+	evtJSON, err := json.Marshal(persistEvt)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
-	if _, err := ss.db.ExecContext(ctx,
+	// 把 UpdateUserSession 已合并 StateDelta 的 sess.State 序列化（锁外完成）
+	stateJSON, err := json.Marshal(sess.State)
+	if err != nil {
+		return fmt.Errorf("marshal session state: %w", err)
+	}
+
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+
+	tx, err := ss.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var maxSeq sql.NullInt64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT MAX(seq) FROM session_events WHERE app_name=? AND user_id=? AND session_id=?`,
+		sess.AppName, sess.UserID, sess.ID).Scan(&maxSeq); err != nil {
+		return fmt.Errorf("query max seq: %w", err)
+	}
+	nextSeq := maxSeq.Int64 + 1
+
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO session_events(app_name, user_id, session_id, seq, event) VALUES(?,?,?,?,?)`,
 		sess.AppName, sess.UserID, sess.ID, nextSeq, string(evtJSON)); err != nil {
 		return err
 	}
-	// 把 UpdateUserSession 已合并 StateDelta 的 sess.State 写回 state 列（跨重启可恢复）
-	stateJSON, _ := json.Marshal(sess.State)
-	_, err = ss.db.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET state=?, updated_at=? WHERE app_name=? AND user_id=? AND session_id=?`,
-		string(stateJSON), time.Now().Unix(), sess.AppName, sess.UserID, sess.ID)
-	return err
+		string(stateJSON), time.Now().Unix(), sess.AppName, sess.UserID, sess.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ---------- 工作集 L1（全局最近对话尾部读取） ----------
@@ -477,14 +513,8 @@ func (ss *sqliteStore) AppendEvent(
 // 两轮问答含工具链通常 ≤ 60 事件，200 行余量充足；窗口内凑不满完整轮次则返回已找到的。
 const recentRoundsScanLimit = 200
 
-// RecentGlobalRounds 按全局 seq 取某会话最近 maxRounds 个完整问答轮次（L1 数据源），
-// 返回按时间升序。实现见 storage.Storage 接口注释。seq 为 (app,user,session) 会话级
-// 全局递增（AppendEvent），跨 scope 时序天然成立；本层不做 scope 过滤，去重由调用方
-// 按分支判定（workingset.go）。坏 JSON 行跳过 + 告警（与 GetSession/loadScopeEvents 语义一致）。
-//
-// 锁策略：ss.mu 是整个 store 的全局写锁。锁内只做行扫描（廉价），JSON 反序列化移到
-// 锁外执行——锁内解码 200 行（含单条可达 16KB 的大工具结果事件）会阻塞其他会话的
-// GetSession/AppendEvent 与摘要 worker 的 SaveSummaries。
+// RecentGlobalRounds 按全局 seq 取某会话最近 maxRounds 个完整问答轮次（时间升序）。
+// 锁内仅扫描原始行，JSON 反序列化放在锁外执行，避免大事件解码阻塞其他会话读写。
 func (ss *sqliteStore) RecentGlobalRounds(ctx context.Context, key session.Key, maxRounds int) ([]storage.RecentRound, error) {
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
@@ -492,12 +522,12 @@ func (ss *sqliteStore) RecentGlobalRounds(ctx context.Context, key session.Key, 
 	if maxRounds <= 0 {
 		return nil, nil
 	}
-	ss.mu.Lock()
+	ss.mu.RLock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT event FROM session_events WHERE app_name=? AND user_id=? AND session_id=? ORDER BY seq DESC LIMIT ?`,
 		key.AppName, key.UserID, key.SessionID, recentRoundsScanLimit)
 	if err != nil {
-		ss.mu.Unlock()
+		ss.mu.RUnlock()
 		return nil, fmt.Errorf("query events: %w", err)
 	}
 	rawJSON := make([]string, 0, recentRoundsScanLimit)
@@ -505,14 +535,14 @@ func (ss *sqliteStore) RecentGlobalRounds(ctx context.Context, key session.Key, 
 		var evtJSON string
 		if err := rows.Scan(&evtJSON); err != nil {
 			rows.Close()
-			ss.mu.Unlock()
+			ss.mu.RUnlock()
 			return nil, err
 		}
 		rawJSON = append(rawJSON, evtJSON)
 	}
 	rowsErr := rows.Err()
 	rows.Close()
-	ss.mu.Unlock()
+	ss.mu.RUnlock()
 	if rowsErr != nil {
 		return nil, rowsErr
 	}
@@ -608,14 +638,13 @@ func isToolRelated(e *event.Event) bool {
 // recallPreviewRunes 目录条目预览的截取长度（rune）。
 const recallPreviewRunes = 200
 
-// LoadSummaries 读取某会话的持久化摘要（仅 summaries 列，不加载事件）。
-// 会话不存在返回 (nil, nil)；坏 JSON 降级为 nil（与 GetSession 同语义）。
+// LoadSummaries 读取某会话的持久化摘要；不存在返回 (nil, nil)，坏 JSON 降级为 nil。
 func (ss *sqliteStore) LoadSummaries(ctx context.Context, key session.Key) (map[string]*session.Summary, error) {
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
 
 	var summJSON string
 	err := ss.db.QueryRowContext(ctx,
@@ -635,41 +664,55 @@ func (ss *sqliteStore) LoadSummaries(ctx context.Context, key session.Key) (map[
 	return summaries, nil
 }
 
-// loadScopeEvents 加载某会话 scope 内的全部事件（seq 升序）。调用方须持有 ss.mu。
-// scope 语义与摘要 scopedEvents 一致：filterKey 非空时保留 FilterKey==filterKey 或
-// 无标（FilterKey==""）事件；filterKey 为空查全会话。坏 JSON 行跳过（召回为辅助链路，
-// 单行损坏不中断整个查询）。
+// loadScopeEvents 加载某会话 scope 内的全部事件（seq 升序）。
+// 读锁内仅扫描原始行，JSON 反序列化放在锁外执行；filterKey 非空时保留 FilterKey==filterKey 或 FilterKey=="" 事件；坏 JSON 行跳过。
 func (ss *sqliteStore) loadScopeEvents(ctx context.Context, key session.Key, filterKey string) ([]storage.RecallEvent, error) {
+	type rawPair struct {
+		seq int64
+		raw string
+	}
+	ss.mu.RLock()
 	rows, err := ss.db.QueryContext(ctx,
 		`SELECT seq, event FROM session_events WHERE app_name=? AND user_id=? AND session_id=? ORDER BY seq`,
 		key.AppName, key.UserID, key.SessionID)
 	if err != nil {
+		ss.mu.RUnlock()
 		return nil, fmt.Errorf("query events: %w", err)
 	}
-	defer rows.Close()
-
-	var out []storage.RecallEvent
+	var pairs []rawPair
 	for rows.Next() {
-		var seq int64
-		var evtJSON string
-		if err := rows.Scan(&seq, &evtJSON); err != nil {
+		var p rawPair
+		if err := rows.Scan(&p.seq, &p.raw); err != nil {
+			rows.Close()
+			ss.mu.RUnlock()
 			return nil, err
 		}
+		pairs = append(pairs, p)
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	ss.mu.RUnlock()
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+
+	out := make([]storage.RecallEvent, 0, len(pairs))
+	for _, p := range pairs {
 		var evt event.Event
-		if err := json.Unmarshal([]byte(evtJSON), &evt); err != nil {
+		if err := json.Unmarshal([]byte(p.raw), &evt); err != nil {
 			continue
 		}
 		if filterKey != "" && evt.FilterKey != filterKey && evt.FilterKey != "" {
 			continue
 		}
 		out = append(out, storage.RecallEvent{
-			Seq:     seq,
+			Seq:     p.seq,
 			Author:  recallAuthor(&evt),
 			Time:    evt.Timestamp,
 			Content: recallContent(&evt),
 		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // recallAuthor 事件作者：优先 Author，回退首条消息的 Role。
@@ -717,9 +760,6 @@ func (ss *sqliteStore) ListEventIndex(ctx context.Context, key session.Key, filt
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
 	events, err := ss.loadScopeEvents(ctx, key, filterKey)
 	if err != nil {
 		return nil, err
@@ -742,9 +782,6 @@ func (ss *sqliteStore) FetchEventSlice(ctx context.Context, key session.Key, fil
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
 	events, err := ss.loadScopeEvents(ctx, key, filterKey)
 	if err != nil {
 		return nil, err
@@ -764,9 +801,6 @@ func (ss *sqliteStore) SearchEvents(ctx context.Context, key session.Key, filter
 	if err := key.CheckSessionKey(); err != nil {
 		return nil, err
 	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
 	kws := normalizeKeywords(keywords)
 	if len(kws) == 0 {
 		return nil, nil

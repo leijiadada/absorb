@@ -12,7 +12,7 @@ import (
 // 既不占用真实端口，也不必依赖 Start 的 serve goroutine。
 func newTestBridge(t *testing.T, deps Deps) *Bridge {
 	t.Helper()
-	return New(0, "v-test", deps)
+	return New(0, "v-test", "", deps)
 }
 
 // TestHealth 冒烟探测端点：返回服务特征字段，供外部确认服务就绪。
@@ -91,19 +91,21 @@ func TestExtConnectDisconnect(t *testing.T) {
 	}
 }
 
-// TestCorsPreflight 浏览器扩展跨域预检（OPTIONS）应返回 204 与 CORS 头。
+// TestCorsPreflight 浏览器扩展跨域预检（OPTIONS）应返回 204 与白名单 CORS 头。
 func TestCorsPreflight(t *testing.T) {
 	noop := func(w http.ResponseWriter, r *http.Request) {}
 	b := newTestBridge(t, Deps{Ask: noop})
 
 	rec := httptest.NewRecorder()
-	b.srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodOptions, "/api/ask", nil))
+	req := httptest.NewRequest(http.MethodOptions, "/api/ask", nil)
+	req.Header.Set("Origin", "http://127.0.0.1:3890")
+	b.srv.Handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("OPTIONS /api/ask = %d, want 204", rec.Code)
 	}
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Errorf("CORS Allow-Origin = %q, want *", got)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://127.0.0.1:3890" {
+		t.Errorf("CORS Allow-Origin = %q, want loopback", got)
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "POST") {
 		t.Errorf("CORS Allow-Methods = %q, want 含 POST", got)
@@ -138,5 +140,42 @@ func TestStartPortBackfill(t *testing.T) {
 	}
 	if err := b.StartErr(); err != nil {
 		t.Fatalf("StartErr 不应有错误: %v", err)
+	}
+}
+
+// TestHandlerAndCancelPreflight 验证 Handler() 暴露受保护的处理链，且移除冗余 OPTIONS
+// 注册后 /api/cancel 预检仍由 Protect 统一处理并返回 204 + 白名单 CORS 头。
+func TestHandlerAndCancelPreflight(t *testing.T) {
+	noop := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }
+	b := New(0, "v-test", "secret-token", Deps{Cancel: noop})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodOptions, "/api/cancel", nil)
+	req.Header.Set("Origin", "http://127.0.0.1:3890")
+	b.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("OPTIONS /api/cancel = %d, want 204", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://127.0.0.1:3890" {
+		t.Errorf("CORS Allow-Origin = %q, want loopback", got)
+	}
+}
+
+func TestStartErrIdempotentAndPIDCap(t *testing.T) {
+	b := newTestBridge(t, Deps{})
+	b.Fail(http.ErrAbortHandler)
+	if err := b.StartErr(); err != http.ErrAbortHandler {
+		t.Fatalf("first StartErr() = %v, want ErrAbortHandler", err)
+	}
+	if err := b.StartErr(); err != http.ErrAbortHandler {
+		t.Fatalf("second StartErr() = %v, want ErrAbortHandler (idempotent)", err)
+	}
+
+	for pid := int64(1); pid <= maxActivePIDs+20; pid++ {
+		b.NativeConnect(pid)
+	}
+	if _, conns, _ := b.ExtLink(); conns != maxActivePIDs {
+		t.Fatalf("nativeConns = %d, want capped at %d", conns, maxActivePIDs)
 	}
 }

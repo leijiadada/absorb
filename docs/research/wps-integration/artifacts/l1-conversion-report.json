@@ -1,0 +1,917 @@
+{
+  "verified_at": "2026-12-14T13:01:37.428Z",
+  "source": "D:/lj/电子书/图灵程序设计丛书：大规模数据处理入门与实战（套装全10册 Kafka权威指南 Flink基础教程 数据科学实战 SQL反模式 SQL必知必会（第4版） Spark快速大数... (Z-Library).epub",
+  "chapter": "OEBPS/Text/part0001.xhtml",
+  "expected_nodes": {
+    "#root": 1,
+    "html": 1,
+    "head": 1,
+    "link": 1,
+    "title": 1,
+    "meta": 1,
+    "body": 1,
+    "h1": 20,
+    "p": 2169,
+    "strong": 387,
+    "br": 21,
+    "div": 3,
+    "a": 281,
+    "em": 15,
+    "h2": 90,
+    "ul": 53,
+    "li": 266,
+    "code": 1034,
+    "img": 119,
+    "blockquote": 69,
+    "h3": 150,
+    "ol": 19,
+    "pre": 112,
+    "table": 20,
+    "thead": 7,
+    "tr": 102,
+    "th": 43,
+    "tbody": 7,
+    "td": 173,
+    "hr": 1
+  },
+  "actual_stats": {
+    "chars": 259338,
+    "truncated": false,
+    "headingCount": 260,
+    "headingLevels": {
+      "1": 20,
+      "2": 90,
+      "3": 150
+    },
+    "tableCount": 20,
+    "tableRows": 102,
+    "listCount": 57,
+    "codeBlocks": 112,
+    "images": [
+      {
+        "src": "../Images/image01665.gif",
+        "alt": "",
+        "id": "img0"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img1"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img2"
+      },
+      {
+        "src": "../Images/image01668.gif",
+        "alt": "",
+        "id": "img3"
+      },
+      {
+        "src": "../Images/image01666.gif",
+        "alt": "{%}",
+        "id": "img4"
+      },
+      {
+        "src": "../Images/image01596.gif",
+        "alt": "{%}",
+        "id": "img5"
+      },
+      {
+        "src": "../Images/image01822.jpeg",
+        "alt": "",
+        "id": "img6"
+      },
+      {
+        "src": "../Images/image01598.jpeg",
+        "alt": "",
+        "id": "img7"
+      },
+      {
+        "src": "../Images/image01600.jpeg",
+        "alt": "",
+        "id": "img8"
+      },
+      {
+        "src": "../Images/image01601.gif",
+        "alt": "",
+        "id": "img9"
+      },
+      {
+        "src": "../Images/image01644.gif",
+        "alt": "",
+        "id": "img10"
+      },
+      {
+        "src": "../Images/image01605.gif",
+        "alt": "",
+        "id": "img11"
+      },
+      {
+        "src": "../Images/image01606.gif",
+        "alt": "",
+        "id": "img12"
+      },
+      {
+        "src": "../Images/image01607.gif",
+        "alt": "",
+        "id": "img13"
+      },
+      {
+        "src": "../Images/image01608.gif",
+        "alt": "",
+        "id": "img14"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img15"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img16"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img17"
+      },
+      {
+        "src": "../Images/image01665.gif",
+        "alt": "",
+        "id": "img18"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img19"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img20"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img21"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img22"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img23"
+      },
+      {
+        "src": "../Images/image01610.gif",
+        "alt": "",
+        "id": "img24"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img25"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img26"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img27"
+      },
+      {
+        "src": "../Images/image01611.gif",
+        "alt": "",
+        "id": "img28"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img29"
+      },
+      {
+        "src": "../Images/image01613.gif",
+        "alt": "",
+        "id": "img30"
+      },
+      {
+        "src": "../Images/image01615.gif",
+        "alt": "{%}",
+        "id": "img31"
+      },
+      {
+        "src": "../Images/image01617.gif",
+        "alt": "{%}",
+        "id": "img32"
+      },
+      {
+        "src": "../Images/image01619.gif",
+        "alt": "{%}",
+        "id": "img33"
+      },
+      {
+        "src": "../Images/image01620.gif",
+        "alt": "{%}",
+        "id": "img34"
+      },
+      {
+        "src": "../Images/image01622.gif",
+        "alt": "{%}",
+        "id": "img35"
+      },
+      {
+        "src": "../Images/image01665.gif",
+        "alt": "",
+        "id": "img36"
+      },
+      {
+        "src": "../Images/image01665.gif",
+        "alt": "",
+        "id": "img37"
+      },
+      {
+        "src": "../Images/image01623.gif",
+        "alt": "",
+        "id": "img38"
+      },
+      {
+        "src": "../Images/image01624.gif",
+        "alt": "",
+        "id": "img39"
+      },
+      {
+        "src": "../Images/image01665.gif",
+        "alt": "",
+        "id": "img40"
+      },
+      {
+        "src": "../Images/image01665.gif",
+        "alt": "",
+        "id": "img41"
+      },
+      {
+        "src": "../Images/image01625.gif",
+        "alt": "{%}",
+        "id": "img42"
+      },
+      {
+        "src": "../Images/image01788.gif",
+        "alt": "{%}",
+        "id": "img43"
+      },
+      {
+        "src": "../Images/image01629.jpeg",
+        "alt": "",
+        "id": "img44"
+      },
+      {
+        "src": "../Images/image01631.jpeg",
+        "alt": "",
+        "id": "img45"
+      },
+      {
+        "src": "../Images/image01633.jpeg",
+        "alt": "",
+        "id": "img46"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img47"
+      },
+      {
+        "src": "../Images/image01634.jpeg",
+        "alt": "",
+        "id": "img48"
+      },
+      {
+        "src": "../Images/image01823.gif",
+        "alt": "",
+        "id": "img49"
+      },
+      {
+        "src": "../Images/image01638.gif",
+        "alt": "{%}",
+        "id": "img50"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img51"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img52"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img53"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img54"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img55"
+      },
+      {
+        "src": "../Images/image01832.gif",
+        "alt": "",
+        "id": "img56"
+      },
+      {
+        "src": "../Images/image01642.gif",
+        "alt": "{%}",
+        "id": "img57"
+      },
+      {
+        "src": "../Images/image01643.gif",
+        "alt": "{%}",
+        "id": "img58"
+      },
+      {
+        "src": "../Images/image01846.gif",
+        "alt": "{%}",
+        "id": "img59"
+      },
+      {
+        "src": "../Images/image01645.gif",
+        "alt": "{%}",
+        "id": "img60"
+      },
+      {
+        "src": "../Images/image01646.gif",
+        "alt": "",
+        "id": "img61"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img62"
+      },
+      {
+        "src": "../Images/image01648.gif",
+        "alt": "",
+        "id": "img63"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img64"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img65"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img66"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img67"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img68"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img69"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img70"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img71"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img72"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img73"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img74"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img75"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img76"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img77"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img78"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img79"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img80"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img81"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img82"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img83"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img84"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img85"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img86"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img87"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img88"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img89"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img90"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img91"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img92"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img93"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img94"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img95"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img96"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img97"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img98"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img99"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img100"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img101"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img102"
+      },
+      {
+        "src": "../Images/image01663.gif",
+        "alt": "",
+        "id": "img103"
+      },
+      {
+        "src": "../Images/image01649.gif",
+        "alt": "",
+        "id": "img104"
+      },
+      {
+        "src": "../Images/image01651.gif",
+        "alt": "",
+        "id": "img105"
+      },
+      {
+        "src": "../Images/image01652.gif",
+        "alt": "",
+        "id": "img106"
+      },
+      {
+        "src": "../Images/image01654.gif",
+        "alt": "",
+        "id": "img107"
+      },
+      {
+        "src": "../Images/image01656.gif",
+        "alt": "",
+        "id": "img108"
+      },
+      {
+        "src": "../Images/image01657.gif",
+        "alt": "{%}",
+        "id": "img109"
+      },
+      {
+        "src": "../Images/image01659.gif",
+        "alt": "{%}",
+        "id": "img110"
+      },
+      {
+        "src": "../Images/image01660.gif",
+        "alt": "",
+        "id": "img111"
+      },
+      {
+        "src": "../Images/image02109.gif",
+        "alt": "{%}",
+        "id": "img112"
+      },
+      {
+        "src": "../Images/image02112.gif",
+        "alt": "",
+        "id": "img113"
+      },
+      {
+        "src": "../Images/image02115.gif",
+        "alt": "",
+        "id": "img114"
+      },
+      {
+        "src": "../Images/image02120.gif",
+        "alt": "",
+        "id": "img115"
+      },
+      {
+        "src": "../Images/image02123.gif",
+        "alt": "",
+        "id": "img116"
+      },
+      {
+        "src": "../Images/image01671.gif",
+        "alt": "",
+        "id": "img117"
+      },
+      {
+        "src": "../Images/image02126.gif",
+        "alt": "",
+        "id": "img118"
+      }
+    ],
+    "imageCount": 119,
+    "headings": [
+      {
+        "level": 1,
+        "text": "版权信息"
+      },
+      {
+        "level": 1,
+        "text": "版权声明"
+      },
+      {
+        "level": 1,
+        "text": "O'Reilly Media, Inc. 介绍"
+      },
+      {
+        "level": 2,
+        "text": "业界评论"
+      },
+      {
+        "level": 1,
+        "text": "序"
+      },
+      {
+        "level": 1,
+        "text": "前言"
+      },
+      {
+        "level": 2,
+        "text": "读者对象"
+      },
+      {
+        "level": 2,
+        "text": "排版约定"
+      },
+      {
+        "level": 2,
+        "text": "使用代码示例"
+      },
+      {
+        "level": 2,
+        "text": "O'Reilly Safari"
+      },
+      {
+        "level": 2,
+        "text": "联系我们"
+      },
+      {
+        "level": 2,
+        "text": "致谢"
+      },
+      {
+        "level": 2,
+        "text": "电子书"
+      },
+      {
+        "level": 1,
+        "text": "第 1 章　初识 Kafka"
+      },
+      {
+        "level": 2,
+        "text": "1.1　发布与订阅消息系统"
+      },
+      {
+        "level": 3,
+        "text": "1.1.1　如何开始"
+      },
+      {
+        "level": 3,
+        "text": "1.1.2　独立的队列系统"
+      },
+      {
+        "level": 2,
+        "text": "1.2　Kafka登场"
+      },
+      {
+        "level": 3,
+        "text": "1.2.1　消息和批次"
+      },
+      {
+        "level": 3,
+        "text": "1.2.2　模式"
+      },
+      {
+        "level": 3,
+        "text": "1.2.3　主题和分区"
+      },
+      {
+        "level": 3,
+        "text": "1.2.4　生产者和消费者"
+      },
+      {
+        "level": 3,
+        "text": "1.2.5　broker和集群"
+      },
+      {
+        "level": 3,
+        "text": "1.2.6　多集群"
+      },
+      {
+        "level": 2,
+        "text": "1.3　为什么选择Kafka"
+      },
+      {
+        "level": 3,
+        "text": "1.3.1　多个生产者"
+      },
+      {
+        "level": 3,
+        "text": "1.3.2　多个消费者"
+      },
+      {
+        "level": 3,
+        "text": "1.3.3　基于磁盘的数据存储"
+      },
+      {
+        "level": 3,
+        "text": "1.3.4　伸缩性"
+      },
+      {
+        "level": 3,
+        "text": "1.3.5　高性能"
+      }
+    ],
+    "tables": [
+      {
+        "rows": 8,
+        "cols": 2
+      },
+      {
+        "rows": 22,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 4,
+        "cols": 5
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 9,
+        "cols": 2
+      },
+      {
+        "rows": 8,
+        "cols": 2
+      },
+      {
+        "rows": 5,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      },
+      {
+        "rows": 4,
+        "cols": 2
+      },
+      {
+        "rows": 6,
+        "cols": 2
+      },
+      {
+        "rows": 3,
+        "cols": 2
+      }
+    ]
+  },
+  "capped_stats": {
+    "chars": 100009,
+    "truncated": true
+  },
+  "assertions": [
+    {
+      "name": "h1 count",
+      "actual": 20,
+      "want": 20,
+      "ok": true
+    },
+    {
+      "name": "h2 count",
+      "actual": 90,
+      "want": 90,
+      "ok": true
+    },
+    {
+      "name": "h3 count",
+      "actual": 150,
+      "want": 150,
+      "ok": true
+    },
+    {
+      "name": "table count",
+      "actual": 20,
+      "want": 20,
+      "ok": true
+    },
+    {
+      "name": "image count",
+      "actual": 119,
+      "want": 119,
+      "ok": true
+    },
+    {
+      "name": "code block count",
+      "actual": 112,
+      "want": 112,
+      "ok": true
+    },
+    {
+      "name": "标题行还原",
+      "ok": true
+    },
+    {
+      "name": "管道表头分隔行",
+      "ok": true
+    },
+    {
+      "name": "代码块围栏",
+      "ok": true
+    },
+    {
+      "name": "列表标记",
+      "ok": true
+    },
+    {
+      "name": "100K 截断生效并带标记",
+      "ok": true
+    }
+  ],
+  "all_passed": true,
+  "sample_markdown_head": "未知\n\n# 版权信息\n\n书名：Kafka权威指南\n\n作者：[美] Neha Narkhede Gwen Shapira Todd Palino\n\n译者：薛命灯\n\nISBN：978-7-115-47327-1\n\n本书由北京图灵文化发展有限公司发行数字版。版权所有，侵权必究。\n\n091507240605ToBeReplacedWithUserId\n\n版权声明\n\nO'Reilly Media, Inc. 介绍\n\n业界评论\n\n序\n\n前言\n\n读者对象\n\n排版约定\n\n使用代码示例\n\nO'Reilly Safari\n\n联系我们\n\n致谢\n\n电子书\n"
+}

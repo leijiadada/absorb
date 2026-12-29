@@ -272,3 +272,86 @@ func TestServiceCreateRejectsUnknownSession(t *testing.T) {
 		t.Fatalf("empty session: %v, want ErrOriginSession", err)
 	}
 }
+
+func TestService_SourceCountAndMultiOnChange(t *testing.T) {
+	st := newTestStore(t)
+	seedSession(t, st, "app", "user", "s1")
+	svc := NewService(st)
+	ctx := context.Background()
+
+	var sub1, sub2 []string
+	svc.AddOnChange(func(ev KnowledgeEvent) { sub1 = append(sub1, ev.Kind) })
+	svc.AddOnChange(func(ev KnowledgeEvent) { sub2 = append(sub2, ev.Kind) })
+
+	item, created, err := svc.Create(ctx, "app", "user", createInput())
+	if err != nil || !created {
+		t.Fatalf("create: %v, created=%v", err, created)
+	}
+	if item.SourceCount != 1 {
+		t.Fatalf("created SourceCount = %d, want 1", item.SourceCount)
+	}
+
+	// 合并追加第 2 条来源后，List 与 Get 均返回 SourceCount=2
+	if err := svc.Merge(ctx, "app", "user", item.ID, item.Title, item.AISummary+"；补充", "", []SourceInput{{
+		SourceType:      storage.KnowledgeSourceConversation,
+		SourceTitle:     "第二篇文章",
+		SourceURL:       "https://example.com/2",
+		SourceSessionID: "s1",
+		SourceEventID:   "inv-2",
+	}}); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	list, err := svc.List(ctx, "app", "user", storage.KnowledgeStatusActive)
+	if err != nil || len(list) != 1 || list[0].SourceCount != 2 {
+		t.Fatalf("List after merge: len=%d sourceCount=%d err=%v", len(list), list[0].SourceCount, err)
+	}
+	got, srcs, err := svc.Get(ctx, "app", "user", item.ID)
+	if err != nil || len(srcs) != 2 || got.SourceCount != 2 {
+		t.Fatalf("Get after merge: srcs=%d sourceCount=%d err=%v", len(srcs), got.SourceCount, err)
+	}
+
+	if len(sub1) != 2 || len(sub2) != 2 || sub1[0] != EventCreated || sub1[1] != EventUpdated || sub2[1] != EventUpdated {
+		t.Fatalf("multi onChange mismatch: sub1=%v sub2=%v", sub1, sub2)
+	}
+}
+
+// 回归测试（P0-1）：两条不同文章的 conversation 来源（quote_text 均为空串）合并到同一知识条目，
+// 不应触发 uq_knowledge_source_quote 唯一键冲突，且两条来源均完整保留。
+func TestServiceMergeTwoConversationArticles(t *testing.T) {
+	st := newTestStore(t)
+	seedSession(t, st, "app", "user", "s1")
+	svc := NewService(st)
+	ctx := context.Background()
+
+	in := createInput()
+	in.Sources = []SourceInput{{
+		SourceType:      storage.KnowledgeSourceConversation,
+		SourceTitle:     "文章 A",
+		SourceURL:       "https://example.com/a",
+		SourceSessionID: "s1",
+		SourceEventID:   "ev-a",
+	}}
+	item, created, err := svc.Create(ctx, "app", "user", in)
+	if err != nil || !created {
+		t.Fatalf("create article A: created=%v err=%v", created, err)
+	}
+
+	if err := svc.Merge(ctx, "app", "user", item.ID, "合并后标题", "合并后摘要", "", []SourceInput{{
+		SourceType:      storage.KnowledgeSourceConversation,
+		SourceTitle:     "文章 B",
+		SourceURL:       "https://example.com/b",
+		SourceSessionID: "s1",
+		SourceEventID:   "ev-b",
+	}}); err != nil {
+		t.Fatalf("merge article B conversation source failed: %v", err)
+	}
+
+	got, srcs, err := svc.Get(ctx, "app", "user", item.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Title != "合并后标题" || len(srcs) != 2 || got.SourceCount != 2 {
+		t.Fatalf("after merge: title=%q srcs=%d sourceCount=%d", got.Title, len(srcs), got.SourceCount)
+	}
+}

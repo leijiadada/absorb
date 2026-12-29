@@ -45,6 +45,13 @@ upgrade:
   # check_interval_hours: 6    # 启动后自动检查间隔
   # auto_check: true           # 启动时后台检查（有新版仅提示，不自动安装）
 
+# 本地离线 OCR（扫描件 PDF 按需组件；不安装不影响普通文字 PDF）
+# ocr:
+#   manifest_url: ""           # 空=默认 GitHub releases/ocr.json
+#   dpi: 180                   # 目标渲染 DPI（受 max_side_px 自动封顶保护）
+#   max_side_px: 2200          # 渲染长边像素上限（防虚大纸张/工程图渲染过慢）
+#   threads: 0                 # 0=自动（1~4）
+
 skills:
   root: ""            # 空 = 内置技能兜底（exe 旁 skills/ → 工作目录 skills/ → 内嵌解压到用户缓存目录）；配置则只用该目录
 

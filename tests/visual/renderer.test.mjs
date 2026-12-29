@@ -228,3 +228,18 @@ test('diagram：消毒抛异常 → 降级为代码块，不阻塞整页渲染',
     delete globalThis.DOMPurify;
   }
 });
+
+test('diagram：内联 style 属性与外链 url() 被剥除，片段引用保留', () => {
+  globalThis.DOMPurify = { sanitize: (s) => s };
+  try {
+    const out = sanitizeDiagramSvg(
+      '<svg viewBox="0 0 10 10"><rect style="background:url(https://evil.example/a.png)" fill="url(https://evil.example/p#x)" marker-end="url(#arrow)"/><use href="https://evil.example/x.svg#a"/><use href="#ok-1"/></svg>'
+    );
+    assert.ok(!out.includes('evil.example'), '外链应全部被剥除');
+    assert.ok(!out.includes('style='), '内联 style 属性应被剥除');
+    assert.ok(out.includes('marker-end="url(#arrow)"'), '片段 marker 引用应保留');
+    assert.ok(out.includes('href="#ok-1"'), '合法片段 use 引用应保留');
+  } finally {
+    delete globalThis.DOMPurify;
+  }
+});

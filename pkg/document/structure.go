@@ -1,7 +1,5 @@
-// TextAnalyzer 统一文本分析器（M1）：索引侧与查询侧必须共用同一套
-// 规范化 + 分词逻辑——两侧词典或规则不一致，检索即静默失效。
-// 职责：NFKC 风格规范化（全角→半角、小写、空白折叠）→ 技术词典补词 →
-// GSE 搜索模式切分 → 低价值 token 过滤 → 空格拼接（FTS5 unicode61 索引）。
+// TextAnalyzer 统一文本分析器：索引侧与查询侧共用同一套规范化与分词逻辑
+// （全角转半角、小写、空白折叠 → 自定义词典补词 → GSE 搜索模式切分 → 过滤 → 空格拼接）。
 package document
 
 import (
@@ -16,9 +14,7 @@ import (
 	"log/slog"
 )
 
-// TokenizerVersion 分词策略版本：词典或切分规则变化时 +1，
-// 配合 document_index_state.tokenizer_version 触发全量索引重建。
-// v2：加入 PDF 逐字符空格化修复（CollapsePDFSpacing）。
+// TokenizerVersion 分词策略版本：词典或切分规则变化时递增，触发索引重建。
 const TokenizerVersion = "gse-zh-v2"
 
 // customWords 自定义技术词典：GSE 内置词典的观测切分缺口 + 高频领域词。

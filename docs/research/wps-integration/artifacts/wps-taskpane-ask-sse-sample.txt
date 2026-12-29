@@ -1,0 +1,30 @@
+﻿data: {"sessionId":"428df233-46e0-423c-b981-ce4d1541d0f8","type":"session"}
+
+data: {"content":"段落","type":"token"}
+
+data: {"content":" A","type":"token"}
+
+data: {"content":" ","type":"token"}
+
+data: {"content":"在","type":"token"}
+
+data: {"content":"说","type":"token"}
+
+data: {"content":"：","type":"token"}
+
+data: {"content":"阅读","type":"token"}
+
+data: {"content":"类","type":"token"}
+
+data: {"content":" AI","type":"token"}
+
+data: {"content":" ","type":"token"}
+
+data: {"content":"助手","type":"token"}
+
+data: {"content":"之所以","type":"token"}
+
+data: {"content":"能","type":"token"}
+
+data: {"content":"理解","type":"token"}
+

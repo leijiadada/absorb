@@ -1,6 +1,7 @@
 package netproxy
 
 import (
+	"errors"
 	"net/http"
 	"time"
 )
@@ -30,10 +31,13 @@ func WithCheckRedirect(f func(*http.Request, []*http.Request) error) ClientOptio
 }
 
 // WithURLGuard 重定向逐跳校验目标 URL：guard 对每跳 req.URL.String() 调用，
-// 返回错误即中止跳转（跳数上限保持 Go 默认 10）。适用于 SSRF 公网校验类策略。
+// 返回错误即中止跳转，同时保留 Go 默认 10 跳上限，适用于 SSRF 公网校验类策略。
 func WithURLGuard(guard func(url string) error) ClientOption {
 	return func(c *outboundConfig) {
 		c.checkRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
 			return guard(req.URL.String())
 		}
 	}

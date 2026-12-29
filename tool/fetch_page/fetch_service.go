@@ -41,10 +41,8 @@ type FetchError struct {
 
 func (e *FetchError) Error() string { return e.Message }
 
-// FetchPageService 公共 HTTP 获取服务：复用 httpfetch 的正文提取（HTML 主内容
-// 聚焦、PDF 文本层解析）与代理解析能力，不做面向模型的截断/语义包装。
-// 并发安全；内容上限经 maxBytesFn 每次请求动态读取，变更后下次请求生效
-// （与代理地址、超时的热生效约定一致）。
+// FetchPageService 公共 HTTP 获取服务：复用 httpfetch 的正文提取与代理解析能力，
+// 不做面向模型的截断。并发安全，内容上限经 maxBytesFn 每次请求动态读取。
 type FetchPageService struct {
 	proxyFn    func() string
 	maxBytesFn func() int64
@@ -108,9 +106,7 @@ func (s *FetchPageService) Fetch(ctx context.Context, url string) (*FetchedDocum
 	if url == "" {
 		return nil, &FetchError{Message: "URL 不能为空"}
 	}
-	// SSRF 防线（P1-02）：fetch_page 是对模型开放的工具入口，阅读不可信网页时
-	// 页面可诱导模型抓取本机桥/内网/云元数据。入口拒绝非公网目标，重定向经
-	// CheckRedirect 逐跳复审；DNS rebinding TOCTOU 与 fetchhttp 策略同口径暂不处理。
+	// SSRF 防线：入口拒绝非公网目标，重定向经 CheckRedirect 逐跳复审。
 	if err := s.validate(url); err != nil {
 		return nil, &FetchError{Message: "拒绝访问该地址: " + err.Error()}
 	}

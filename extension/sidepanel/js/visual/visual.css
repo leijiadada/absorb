@@ -34,27 +34,28 @@
   --av-diagram-warn: var(--av-warn-strong);
 
   margin: var(--sp-2) 0;
-  padding: var(--sp-3);
-  background: var(--av-surface);
-  border: 1px solid var(--av-border);
-  border-radius: var(--radius);
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
   max-width: 100%;
-  font-size: 13px;
+  font-size: 15px;
+  line-height: 1.72;
 }
 
 /* ---------- 头部 / 导语 ---------- */
 
 .absorb-visual .av-head {
-  padding-bottom: var(--sp-2);
-  margin-bottom: var(--sp-3);
-  border-bottom: 1px solid var(--av-border);
+  padding-bottom: 0;
+  margin-bottom: var(--sp-2);
 }
 
 .absorb-visual .av-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--av-text);
+  letter-spacing: -0.01em;
 }
 
 .absorb-visual .av-subtitle {
@@ -87,15 +88,16 @@
 }
 
 .absorb-visual .av-panel {
-  padding: var(--sp-3);
+  padding: var(--sp-3) 14px;
   background: var(--av-surface);
   border: 1px solid var(--av-border);
-  border-radius: var(--av-radius);
+  border-radius: var(--radius);
   min-width: 0;
 }
 
 .absorb-visual[data-template="doc"] .av-panel {
   padding: 0 0 var(--sp-2);
+  background: transparent;
   border: none;
   border-bottom: 1px solid var(--av-border);
   border-radius: 0;
@@ -104,7 +106,7 @@
 
 .absorb-visual .av-panel-title {
   margin: 0 0 var(--sp-2);
-  font-size: 13px;
+  font-size: 15.5px;
   font-weight: 600;
   color: var(--av-text);
 }
@@ -126,21 +128,33 @@
   display: block;          /* 窄面板横向滚动而非撑破（panel-responsive-width） */
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 
 .absorb-visual th,
 .absorb-visual td {
-  padding: 5px 8px;
-  border: 1px solid var(--av-border);
+  padding: 8px 12px 8px 0;
+  border: none;
+  border-bottom: 1px solid var(--av-border);
   text-align: left;
   vertical-align: top;
 }
 
+.absorb-visual th:last-child,
+.absorb-visual td:last-child {
+  padding-right: 0;
+}
+
+.absorb-visual tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .absorb-visual th {
-  background: var(--av-surface-muted);
+  background: transparent;
+  border-bottom: 1px solid var(--av-border-strong);
   font-weight: 600;
-  color: var(--av-text-2);
+  color: var(--av-text);
   white-space: nowrap;
 }
 
@@ -148,7 +162,22 @@
 .absorb-visual .code-toolbar { display: none; }
 .absorb-visual pre.code-block { margin: var(--sp-2) 0; }
 
-.absorb-visual .mermaid-figure { margin: var(--sp-2) 0; }
+/* sheet 卡片内嵌 Mermaid / Diagram 去外框（防卡片套卡片），用极浅画布底自然区分；
+   doc 无框模式下保持 1 层轻边框，保证单层边界清晰。 */
+.msg.assistant .bubble .absorb-visual .mermaid-figure,
+.absorb-visual .mermaid-figure {
+  margin: var(--sp-2) 0;
+  padding: var(--sp-2);
+  border: none;
+  border-radius: var(--av-radius);
+  background: var(--bg);
+}
+
+.msg.assistant .bubble .absorb-visual[data-template="doc"] .mermaid-figure,
+.absorb-visual[data-template="doc"] .mermaid-figure {
+  border: 1px solid var(--av-border);
+  background: var(--av-surface);
+}
 
 /* ---------- callout ---------- */
 
@@ -157,7 +186,8 @@
   border-radius: var(--av-radius);
   background: var(--av-surface-muted);
   border: 1px solid var(--av-border);
-  font-size: 12.5px;
+  font-size: 14.5px;
+  line-height: 1.65;
 }
 
 .absorb-visual .av-callout-tip {
@@ -337,10 +367,15 @@
 .absorb-visual .av-diagram {
   margin: var(--sp-2) 0;
   padding: var(--sp-2);
-  border: 1px solid var(--av-border);
+  border: none;
   border-radius: var(--av-radius);
-  background: var(--av-surface);
+  background: var(--bg);
   min-width: 0;
+}
+
+.absorb-visual[data-template="doc"] .av-diagram {
+  border: 1px solid var(--av-border);
+  background: var(--av-surface);
 }
 
 /* viewBox 等比缩放：宽随容器，高按比例（panel-responsive-width，窄面板不横向溢出） */
