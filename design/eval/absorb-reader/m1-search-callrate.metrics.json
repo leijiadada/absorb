@@ -1,0 +1,45 @@
+[
+  {
+    "metricName": "tool_trajectory_avg_score",
+    "threshold": 0.8,
+    "_note": "M1 文档检索调用率门禁：配合 -db 直连已入库文档库运行时，校验至少发生一次有效回复；结合下方 grounding judge 评估是否基于检索证据作答。",
+    "criterion": {
+      "toolTrajectory": {
+        "orderSensitive": false,
+        "subsetMatching": true,
+        "defaultStrategy": {
+          "name": {"matchStrategy": "exact"},
+          "arguments": {"ignore": true},
+          "result": {"ignore": true}
+        }
+      }
+    }
+  },
+  {
+    "metricName": "document_retrieval_judge",
+    "evaluatorName": "llm_rubric_response",
+    "threshold": 0.8,
+    "_note": "配合 -db 运行时判断回答是否真正依据文档全文证据作答（而非仅凭标题臆测或空泛套话）。",
+    "criterion": {
+      "llmJudge": {
+        "judgeModel": {
+          "providerName": "openai",
+          "variant": "deepseek",
+          "modelName": "${ABSORB_EVAL_JUDGE_MODEL}",
+          "baseURL": "${ABSORB_EVAL_JUDGE_BASE_URL}",
+          "apiKey": "${ABSORB_EVAL_JUDGE_API_KEY}",
+          "numSamples": 1,
+          "generationConfig": {"temperature": 0}
+        },
+        "rubrics": [
+          {
+            "id": "doc-search-evidence",
+            "content": {
+              "text": "判断回答是否结合文档实际章节/定义/案例给出具体回应，而非脱离原文泛泛而谈或凭空捏造书内章节。若工具轨迹未调用 search_document 却编造后文具体内容，判 0；若确实依据文档内容或诚实说明未检索到相关章节，判 1。"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

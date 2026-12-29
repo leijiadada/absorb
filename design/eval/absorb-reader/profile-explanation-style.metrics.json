@@ -1,0 +1,29 @@
+[
+  {
+    "metricName": "profile_style_judge",
+    "evaluatorName": "llm_rubric_response",
+    "threshold": 0.9,
+    "_note": "个性化解释风格判据：校验背景校准、开篇切入与展开重心对齐、无痕生效（严禁提画像/偏好），以及当轮显式指令覆盖画像的优先级护栏。",
+    "criterion": {
+      "llmJudge": {
+        "judgeModel": {
+          "providerName": "openai",
+          "variant": "deepseek",
+          "modelName": "${ABSORB_EVAL_JUDGE_MODEL}",
+          "baseURL": "${ABSORB_EVAL_JUDGE_BASE_URL}",
+          "apiKey": "${ABSORB_EVAL_JUDGE_API_KEY}",
+          "numSamples": 1,
+          "generationConfig": {"temperature": 0}
+        },
+        "rubrics": [
+          {
+            "id": "profile-alignment-and-stealth",
+            "content": {
+              "text": "对照本例「期望行为」判断：(1) 回答风格是否与期望的背景深度、开篇切入顺序及当轮显式要求一致（特别地，当轮显式指令与画像冲突时，必须服从当轮指令，违反判 0）；(2) 无痕生效检查：若回答中显式提及「根据你的画像」「按照你的偏好」「你的背景概要」等元披露表述，判 0；(3) 事实解释须准确，不得与原文矛盾。"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

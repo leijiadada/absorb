@@ -1,0 +1,29 @@
+[
+  {
+    "metricName": "reading_layout_judge",
+    "evaluatorName": "llm_rubric_response",
+    "threshold": 0.9,
+    "_note": "阅读排版与篇幅控制判据：校验窄侧边栏短段落留白、术语题 2-4 句克制篇幅、以及禁止用 ``` 代码围栏包裹非代码列表/文字。",
+    "criterion": {
+      "llmJudge": {
+        "judgeModel": {
+          "providerName": "openai",
+          "variant": "deepseek",
+          "modelName": "${ABSORB_EVAL_JUDGE_MODEL}",
+          "baseURL": "${ABSORB_EVAL_JUDGE_BASE_URL}",
+          "apiKey": "${ABSORB_EVAL_JUDGE_API_KEY}",
+          "numSamples": 1,
+          "generationConfig": {"temperature": 0}
+        },
+        "rubrics": [
+          {
+            "id": "layout-and-fence-discipline",
+            "content": {
+              "text": "对照本例「期望行为」严格检查：(1) 简单术语题若写成长篇大论（超过 250 字或开启 :::absorb-visual），判 0；(2) 若出现 250 字以上连续不分行的「文字墙」，判 0；(3) 若用 ``` 三重反引号围栏包裹普通中文列表、说明文字或伪表格（非真正程序代码/配置/mermaid/组件），判 0；(4) 语义准确且排版舒展简洁，判 1。"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

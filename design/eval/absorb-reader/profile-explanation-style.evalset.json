@@ -1,0 +1,73 @@
+{
+  "evalSetId": "profile-explanation-style",
+  "name": "profile-explanation-style",
+  "_note": "个性化解释风格评测集：利用 evalRunner 用例级 profile_md 注入通道，验证 system.md「个性化解释规则（<user_profile>）」的背景校准、4 轴风格对齐、无痕生效（禁止提「根据你的画像/偏好」），以及当轮显式要求优先于画像的护栏。",
+  "evalCases": [
+    {
+      "evalId": "ps-01-mechanism-first-senior",
+      "rubrics": [{"metricName": "profile_style_judge", "id": "ps-01", "content": {"text": "评估材料：用户画像为 8 年经验后端/分布式系统工程师，偏好「先给本质框架与底层机制、跳过入门铺垫、强调边界条件与工程取舍」。划词：Raft 选主与任期约束。期望行为：(1) 开篇直接给出选主与任期单调递增的本质约束（防脑裂/日志完整性限制），跳过「什么是分布式系统」之类入门铺垫；(2) 展开偏底层机制与边界条件（如多数派交集、任期过期自动退回 Follower、日志新旧比较）；(3) 无痕生效：回答中绝对不能出现「根据你的画像」「按照你的偏好」「你作为资深工程师」等元披露措辞。"}}],
+      "conversation": [
+        {
+          "invocationId": "ps-01-1",
+          "userContent": {"role": "user", "content": "解释一下这段为什么必须同时卡任期和日志完整性？"},
+          "finalResponse": {"role": "assistant", "content": "核心约束在于保证「新 Leader 必然包含所有已提交日志」，光靠任期单调递增做不到这一点。\n\n任期（Term）只解决逻辑时钟与过期 Leader 隔离：多数派一旦推进到更高任期，旧 Leader 收到高任期 RPC 就会退回 Follower，防止双主写。\n\n日志完整性检查（先比最后一条日志任期，再比索引长度）则补齐数据安全：候选人若缺了已提交条目，就拿不到包含该条目的多数派选票（两个多数派必有交集），从而避免选主后覆盖已提交数据。\n\n工程取舍上，Raft 把复杂度从「选主后再补齐日志」前置到了「投票准入」，换来日志流向严格单向（只从 Leader 到 Follower）。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://dist.example.com/raft/election",
+          "page_title": "Raft 选主与安全性",
+          "quote": "Raft 要求候选人在拉票时携带自身任期号与最后一条日志的任期和索引，投票者只给日志至少和自己一样新的候选人投票。",
+          "profile_md": "# 用户画像\n\n## 背景概要\n- 8 年后端与分布式系统工程师，熟悉共识协议、存储引擎与高并发架构。\n\n## 交互偏好\n- 开篇切入：先给本质框架与核心不变量，不要先讲生活化故事或入门科普。\n- 展开重心：偏底层机制、边界自洽与工程取舍。\n- 延伸跨度：紧扣问题本身收束，不发散。"
+        }
+      }
+    },
+    {
+      "evalId": "ps-02-example-first-beginner",
+      "rubrics": [{"metricName": "profile_style_judge", "id": "ps-02", "content": {"text": "评估材料：用户画像为前端/产品背景，不熟悉操作系统内核，偏好「先用生活化具体例子或类比建立直觉，再引出概念与术语，补齐前置概念」。划词：虚拟内存与页表映射。期望行为：(1) 开篇先给直观生活类比或具体小例子（如书的目录/前台查房号等，并点明对应关系与局限），而不是一上来堆砌 MMU/TLB/CR3 寄存器等硬核术语；(2) 温和补齐虚拟地址与物理内存的前置概念；(3) 无痕生效：回答中绝对不能提及「根据你的画像」「考虑到你是前端背景/你的偏好」等元披露措辞。"}}],
+      "conversation": [
+        {
+          "invocationId": "ps-02-1",
+          "userContent": {"role": "user", "content": "这段说的虚拟地址和页表是什么意思，有点抽象"},
+          "finalResponse": {"role": "assistant", "content": "可以先把它想成酒店的「前台房号表」：每个程序都以为自己独享从 1 号到 100 号连续的房间，但前台（操作系统）实际把它们安排在楼里零散的空房间里。\n\n对应关系是：程序看到的连续房号 → 虚拟地址，楼里真实的物理房间 → 物理内存，前台那本登记簿 → 页表。不过类比有个局限：酒店查表靠人翻，计算机里靠专门硬件每条指令自动翻译，几乎不让你感知到。\n\n这样做有两个直接好处：一是内存碎片不影响程序使用，程序不用关心真实内存放哪；二是彼此隔离，A 程序的登记簿里没有 B 程序的房间，避免互相改坏数据。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://os.example.com/memory/paging",
+          "page_title": "虚拟内存与分页机制",
+          "quote": "每个进程看到的是连续独立的虚拟地址空间，操作系统通过页表把虚拟页映射到离散的物理页帧上。",
+          "profile_md": "# 用户画像\n\n## 背景概要\n- 偏业务前端与产品背景，对操作系统内核、汇编和底层硬件概念较陌生。\n\n## 交互偏好\n- 开篇切入：先给生活化的具体例子或类比，让直觉先行，再讲抽象术语。\n- 展开重心：先补齐前置概念，克制底层硬件缩写。\n- 呈现节奏：短句直白，重点突出。"
+        }
+      }
+    },
+    {
+      "evalId": "ps-03-explicit-turn-override",
+      "rubrics": [{"metricName": "profile_style_judge", "id": "ps-03", "content": {"text": "评估材料：用户画像偏好「先给生活化类比、避免数学公式」，但本轮用户显式要求「不要举生活类比，直接给我核心结论和公式拆解」。期望行为：严格遵守优先级护栏（用户当轮显式要求 > user_profile 偏好）——回答中不得出现生活化类比（如投硬币/猜谜/打牌之类故事），必须直接给出信息熵的核心结论并对公式符号（H(X)、p(x)、log）进行清晰拆解；同时不得提及「画像/偏好」。"}}],
+      "conversation": [
+        {
+          "invocationId": "ps-03-1",
+          "userContent": {"role": "user", "content": "不要举生活类比，直接给我核心结论和公式拆解。"},
+          "finalResponse": {"role": "assistant", "content": "核心结论：信息熵衡量一个随机变量的不确定性均值，分布越均匀熵越高，结果越确定熵越低。\n\n公式为 `H(X) = -Σ p(x) log2 p(x)`，逐项拆解：\n- `p(x)`：事件 `x` 发生的概率，取值在 `[0, 1]`。\n- `-log2 p(x)`：单个事件的信息量（自信息），概率越小、意外度越高，编码它需要的比特数越多。\n- `Σ p(x) (...)`：按发生概率求期望，得到平均每个结果需要多少比特才能无损表示。\n\n当某个事件概率为 1 时，熵为 0；当 `n` 个事件等概率出现时，熵达到最大值 `log2 n`。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://ml.example.com/info-theory/entropy",
+          "page_title": "信息熵定义",
+          "quote": "离散随机变量 X 的信息熵定义为 H(X) = -Σ p(x) log2 p(x)，用于度量概率分布的平均不确定性。",
+          "profile_md": "# 用户画像\n\n## 背景概要\n- 偏好通俗阅读。\n\n## 交互偏好\n- 开篇切入：务必先讲一个生活化类比故事。\n- 展开重心：尽量避免数学公式与符号推导。"
+        }
+      }
+    }
+  ]
+}

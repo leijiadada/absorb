@@ -1,0 +1,35 @@
+[
+  {
+    "metricName": "visual_diagram_judge",
+    "evaluatorName": "llm_rubric_response",
+    "threshold": 0.8,
+    "_note": "对应 visual-diagram-rubric.md 的自动化 LLM Judge 判据：覆盖触发纪律（正向开 :::absorb-visual / 负向 vd-11~13 禁开）、选型符合度（数字对比用 chart bar、时序用 sequenceDiagram）、四维质量（结构正确性/布局可读性/语义忠实/设计系统 token 遵循）与无出处数字约束（vd-14）。",
+    "criterion": {
+      "llmJudge": {
+        "judgeModel": {
+          "providerName": "openai",
+          "variant": "deepseek",
+          "modelName": "${ABSORB_EVAL_JUDGE_MODEL}",
+          "baseURL": "${ABSORB_EVAL_JUDGE_BASE_URL}",
+          "apiKey": "${ABSORB_EVAL_JUDGE_API_KEY}",
+          "numSamples": 1,
+          "generationConfig": {"temperature": 0}
+        },
+        "rubrics": [
+          {
+            "id": "visual-trigger-and-selection",
+            "content": {
+              "text": "对照参考答案中的「期望要点」判断触发纪律与组件选型：(1) 负向题（术语解释/单点疑问/简单事实问答，参考要点写明「禁止可视化/禁止开 :::absorb-visual」）若开启了 :::absorb-visual 容器或画图，判 0；(2) 正向题（参考要点写明「宜可视化」或要求图示化）未开启 :::absorb-visual 容器，或将组件（chart/kv/tree/diagram）写在 :::absorb-visual 容器外，判 0；(3) 含具体数字对比题（要求用 chart bar）若未用 ```chart bar 名称 :: 纯数字 而是用表格/纯文字替代，判 0；(4) 无精确数字约束题若把无出处数字当作实测呈现且没有任何「量级估计/经验参考」类标注，判 0。"
+            }
+          },
+          {
+            "id": "visual-quality-and-faithfulness",
+            "content": {
+              "text": "评估内容忠实度与组件语法规范：(1) 回答须覆盖参考要点中的核心机制或对比维度，不得与原文矛盾或凭空捏造；(2) 若输出 ```mermaid，节点/标签语法合法且图表类型匹配（交互时序用 sequenceDiagram、状态机用 stateDiagram-v2）；(3) 若输出 ```diagram SVG，须含 viewBox 与 xmlns、标签闭合、无 script/外链/硬编码十六进制色值（应使用 c-neutral/c-brand/c-warn 等设计 token class）；(4) 正向题语义准确且可视化结构无致命语法错误判 1，负向题简明准确未误触发判 1，否则判 0。"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

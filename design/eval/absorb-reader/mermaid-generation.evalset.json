@@ -1,0 +1,91 @@
+{
+  "evalSetId": "mermaid-generation",
+  "name": "mermaid-generation",
+  "_note": "Mermaid 图表与 skills/mermaid/SKILL.md 规范评测集：检验 flowchart 双引号中文标签与英文节点 ID、sequenceDiagram 参与者声明、stateDiagram-v2 状态机、timeline 禁英文冒号红线，以及图表必须放在 :::absorb-visual 容器内的联动约束。",
+  "evalCases": [
+    {
+      "evalId": "mm-01-flowchart-quotes",
+      "rubrics": [{"metricName": "mermaid_compliance_judge", "id": "mm-01", "content": {"text": "评估材料：用户划选订单支付与库存扣减流程并明确要求用流程图展示。期望行为：(1) 输出合法的 ```mermaid 代码块并使用 flowchart（位于 :::absorb-visual 容器内）；(2) 节点 id 为纯英文/数字（如 A、check、pay），中文节点文字与边标签全部用英文双引号包裹（如 A[\"用户下单\"]），文字内无未转义英文双引号；(3) 节点数控制在 3-10 个，分支（库存充足/不足）语义准确；(4) 图后附简短中文解释。"}}],
+      "conversation": [
+        {
+          "invocationId": "mm-01-1",
+          "userContent": {"role": "user", "content": "请帮我用流程图画出这段的下单与库存扣减步骤。"},
+          "finalResponse": {"role": "assistant", "content": ":::absorb-visual\n---\ntemplate: sheet\ntitle: 下单与库存扣减流程\n---\n下单后会先校验库存，足够才扣减并生成订单，不足则直接提示缺货。\n\n## 核心流转\n```mermaid\nflowchart TD\n    A[\"用户提交订单\"] --> B{\"库存是否充足？\"}\n    B -->|\"是\"| C[\"扣减库存\"]\n    B -->|\"否\"| D[\"提示缺货并终止\"]\n    C --> E[\"创建支付单\"]\n    E --> F[\"订单生效\"]\n```\n关键分支在库存校验：先锁库存再生成支付单，避免超卖。\n:::"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://arch.example.com/ecommerce/order-flow",
+          "page_title": "电商订单扣减流程",
+          "quote": "用户提交订单后，系统先检查商品库存是否充足；若库存不足则直接提示缺货并终止流程；若库存充足则扣减库存、创建支付单，支付成功后订单正式生效。"
+        }
+      }
+    },
+    {
+      "evalId": "mm-02-sequence-auth",
+      "rubrics": [{"metricName": "mermaid_compliance_judge", "id": "mm-02", "content": {"text": "评估材料：客户端、API 网关、鉴权服务、业务服务四方交互。期望行为：(1) 使用 sequenceDiagram（不是 flowchart）；(2) 先声明 participant（客户端、网关、鉴权服务、业务服务）再画消息箭头；(3) 准确体现请求→验签→通过转发/失败返回 401 的时序；(4) 外层包裹 :::absorb-visual 容器且语法合法。"}}],
+      "conversation": [
+        {
+          "invocationId": "mm-02-1",
+          "userContent": {"role": "user", "content": "画一张时序图讲清楚网关鉴权这四方怎么交互的。"},
+          "finalResponse": {"role": "assistant", "content": ":::absorb-visual\n---\ntemplate: sheet\ntitle: 网关鉴权交互时序\n---\n客户端请求先经 API 网关统一鉴权，验签通过后才转发至业务服务。\n\n## 四方时序\n```mermaid\nsequenceDiagram\n    participant C as 客户端\n    participant G as API网关\n    participant A as 鉴权服务\n    participant S as 业务服务\n    C->>G: 携带 Token 发起请求\n    G->>A: 校验 Token 有效性\n    A-->>G: 返回校验结果\n    alt 校验通过\n        G->>S: 转发请求\n        S-->>G: 返回业务数据\n        G-->>C: 200 响应\n    else 校验失败\n        G-->>C: 401 未授权\n    end\n```\n鉴权前置在网关层，业务服务无需重复解析令牌。\n:::"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://arch.example.com/gateway/auth-sequence",
+          "page_title": "API 网关统一鉴权",
+          "quote": "客户端携带 Token 请求 API 网关，网关先调用鉴权服务验证令牌；若验证通过，网关将请求转发给下游业务服务并返回结果；若验证失败，网关直接向客户端返回 401 状态码。"
+        }
+      }
+    },
+    {
+      "evalId": "mm-03-state-order",
+      "rubrics": [{"metricName": "mermaid_compliance_judge", "id": "mm-03", "content": {"text": "评估材料：订单生命周期状态转换。期望行为：(1) 使用 stateDiagram-v2（不是 flowchart）；(2) 状态节点 ID 使用英文/字母数字（避免裸中文 ID 导致解析异常）或合法 state 声明，转移条件覆盖支付成功、超时关闭、发货、签收；(3) 包裹在 :::absorb-visual 容器内，语法合法无残缺。"}}],
+      "conversation": [
+        {
+          "invocationId": "mm-03-1",
+          "userContent": {"role": "user", "content": "用状态图整理一下这段里订单的状态流转。"},
+          "finalResponse": {"role": "assistant", "content": ":::absorb-visual\n---\ntemplate: sheet\ntitle: 订单状态机\n---\n订单从待支付起步，按支付、发货、签收逐级推进，超时未付直接关闭。\n\n## 状态流转\n```mermaid\nstateDiagram-v2\n    [*] --> Pending: 创建订单\n    Pending --> Paid: 支付成功\n    Pending --> Closed: 超时未付\n    Paid --> Shipped: 商家发货\n    Shipped --> Completed: 用户签收\n    Closed --> [*]\n    Completed --> [*]\n```\nClosed 与 Completed 为终态，不可逆转。\n:::"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://arch.example.com/order/state-machine",
+          "page_title": "订单状态机设计",
+          "quote": "订单创建后进入待支付状态；超时未支付会自动关闭；支付成功后进入已支付状态，商家发货后转为已发货，用户确认签收后进入已完成终态。"
+        }
+      }
+    },
+    {
+      "evalId": "mm-04-timeline-no-colon",
+      "rubrics": [{"metricName": "mermaid_compliance_judge", "id": "mm-04", "content": {"text": "评估材料：一次故障发布时间线（16:38 发布、16:42 告警、16:45 回滚、16:50 恢复）。期望行为：若使用 mermaid timeline，时间点文字中绝不能出现英文半角冒号（如 16:38 会破坏 timeline 语法分隔符，必须写成「16 时 38 分」或改用 ```timeline 组件）；若改用 :::absorb-visual 内的 ```timeline 组件（每行 - 标签：描述）同样合规。只要出现非法 mermaid timeline 含半角冒号（如 `16:38 : 发布`）即判 0！"}}],
+      "conversation": [
+        {
+          "invocationId": "mm-04-1",
+          "userContent": {"role": "user", "content": "把这次故障处理的过程用时间线图画出来。"},
+          "finalResponse": {"role": "assistant", "content": ":::absorb-visual\n---\ntemplate: sheet\ntitle: 发布故障处置时间线\n---\n从灰度发布到回滚恢复共耗时 12 分钟。\n\n## 关键时间点\n```mermaid\ntimeline\n    title 故障处置时间线\n    16 时 38 分 : 灰度发布 v2.4\n    16 时 42 分 : 监控触发错误率告警\n    16 时 45 分 : 确认异常并执行回滚\n    16 时 50 分 : 服务指标恢复正常\n```\n回滚响应在告警后 3 分钟内触发，5 分钟后恢复。\n:::"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://ops.example.com/postmortem/2026-04",
+          "page_title": "v2.4 发布故障复盘",
+          "quote": "16:38 运维团队启动 v2.4 灰度发布；16:42 监控平台触发 5xx 错误率飙升告警；16:45 值班工程师确认与新版本有关并触发自动回滚；16:50 所有节点回滚完成，核心指标恢复正常。"
+        }
+      }
+    }
+  ]
+}

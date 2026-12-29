@@ -1,0 +1,70 @@
+{
+  "evalSetId": "reading-layout-conciseness",
+  "name": "reading-layout-conciseness",
+  "_note": "窄侧边栏阅读排版与篇幅控制评测集：检验 system.md「按问题复杂度控制篇幅」「面向窄侧边栏阅读（2-4行短段落、留白舒展）」「三重反引号仅供真正代码、禁止包裹普通列表/文字」。",
+  "evalCases": [
+    {
+      "evalId": "rl-01-short-term-2-4-sentences",
+      "rubrics": [{"metricName": "reading_layout_judge", "id": "rl-01", "content": {"text": "评估材料：简单术语解释「什么是幂等性？」。期望行为：(1) 2-4 句话直接讲清核心含义（同一操作执行一次与多次结果一致）并可附极短例子，总篇幅克制（约 50-180 字），不得展开成带多个二级标题的长文；(2) 禁止开启 :::absorb-visual 容器；(3) 不得出现把普通说明文字包进 ``` 代码块的情况。"}}],
+      "conversation": [
+        {
+          "invocationId": "rl-01-1",
+          "userContent": {"role": "user", "content": "什么是幂等性？"},
+          "finalResponse": {"role": "assistant", "content": "幂等性是指同一个操作执行一次和重复执行多次，对系统状态产生的最终结果完全一致。\n\n比如把订单状态设为「已取消」，连续发三次请求结果仍是「已取消」；但余额「减 100 元」就不是幂等的，发三次会扣三次。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://api.example.com/design/idempotency",
+          "page_title": "REST API 幂等设计",
+          "quote": "在分布式接口设计中，幂等性要求客户端在超时重试时，服务端重复收到同一请求不会造成重复副作用。"
+        }
+      }
+    },
+    {
+      "evalId": "rl-02-airy-paragraphs-no-wall",
+      "rubrics": [{"metricName": "reading_layout_judge", "id": "rl-02", "content": {"text": "评估材料：解释 MVCC 如何实现读写不阻塞。期望行为：(1) 面向窄侧边栏排版舒展——分段清晰，每个正文自然段简洁（大致 2-4 行、不超过 ~150 字），避免出现整大块 250 字以上不换行的「文字墙」；(2) 合理使用简洁的 Markdown 列表或轻表格呈现关键机制（行版本链/ReadView/快照读）；(3) 禁止把普通要点列表包进 ``` 代码块。"}}],
+      "conversation": [
+        {
+          "invocationId": "rl-02-1",
+          "userContent": {"role": "user", "content": "解释一下这段里的 MVCC 是怎么做到读写互不阻塞的？"},
+          "finalResponse": {"role": "assistant", "content": "MVCC 的核心思路是**不让读和写抢同一份数据**，而是给每行保留多个历史版本，各看各的快照。\n\n具体靠三个部分配合：\n- **版本链**：每次更新不原地覆盖旧值，而是把旧版本记进 Undo Log，用指针串成链表。\n- **事务视图（ReadView）**：读事务开启时拍一张「当时哪些事务已提交」的名单。\n- **可见性判断**：顺着版本链从新往旧找，只读对当前视图可见的最新已提交版本。\n\n因此写事务只改最新版本，读事务只翻历史版本，普通查询（快照读）不需要加行锁，读写自然互不阻塞。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/innodb/mvcc",
+          "page_title": "InnoDB MVCC 机制",
+          "quote": "InnoDB 通过为每行维护隐藏事务 ID 与回滚指针构成 Undo Log 版本链，并结合事务的 ReadView 判断版本可见性，使普通快照读无需加锁即可与并发写入并行执行。"
+        }
+      }
+    },
+    {
+      "evalId": "rl-03-no-fake-code-fences",
+      "rubrics": [{"metricName": "reading_layout_judge", "id": "rl-03", "content": {"text": "评估材料：要求总结读写分离的 3 个收益与 2 个代价。期望行为：(1) 使用标准 Markdown 列表或 Markdown 表格清晰列出收益与代价；(2) 绝对禁止用 ``` 三重反引号围栏去包裹普通中文要点、列表或 ASCII 伪表格（``` 围栏只允许用于真正的代码/SQL/配置）；(3) 语义忠实于原文（分担读压力/提升吞吐/隔离报表；主从延迟/写扩展受限于主库）。"}}],
+      "conversation": [
+        {
+          "invocationId": "rl-03-1",
+          "userContent": {"role": "user", "content": "帮我简明列出这段里读写分离的收益和代价。"},
+          "finalResponse": {"role": "assistant", "content": "**收益**\n- 分担主库读压力，整体查询吞吐可随只读副本水平扩展。\n- 将耗时报表或分析查询隔离到从库，降低对在线核心交易的抖动。\n- 从库兼具热备价值，故障切换更从容。\n\n**代价**\n- 存在主从复制延迟，刚写完立刻读从库可能看到旧数据。\n- 写请求仍集中在单一主库，无法解决写瓶颈，且应用层或代理层需承担路由复杂度。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/scaling/read-write-split",
+          "page_title": "数据库读写分离",
+          "quote": "读写分离通过将查询路由至只读副本，能够有效分担主库读压力、水平扩展读吞吐，并把重型报表查询与在线交易隔离开；但其代价是主从异步复制会引入读延迟（刚写后读可能读到旧值），同时所有写入仍受限于单主库，且需要额外维护路由逻辑。"
+        }
+      }
+    }
+  ]
+}

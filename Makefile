@@ -6,8 +6,13 @@ BIN_DIR   := build/bin
 # 命令行可覆盖: make installer VERSION=0.2.1
 VERSION   ?= 0.4.0
 # 评测入口可覆盖: make eval SET=knowledge-relevance RUNS=2
-SET       ?= understanding-basic
-RUNS      ?= 3
+SET           ?= understanding-basic
+RUNS          ?= 3
+SUBJECT       ?= auto
+SUBJECT_MODEL ?=
+JUDGE         ?= auto
+JUDGE_MODEL   ?=
+BASELINE      ?=
 # Go 工具链默认走 PATH；工具链不在 PATH 的环境（如 msys64 mingw 构建）在 Makefile.local 覆盖
 GO        ?= go
 GOFMT     ?= gofmt
@@ -29,7 +34,7 @@ ISCC ?= $(shell powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/
 EXE_PATH  := $(BIN_DIR)/$(APP).exe
 
 .DEFAULT_GOAL := build
-.PHONY: build build-cli build-eval build-web pack-assets pack-wps sync-version ensure-iscc installer genicon release test test-go test-web test-visual test-extension-e2e vet lint govuln eval fmt run run-cli clean
+.PHONY: build build-cli build-eval build-web pack-assets pack-wps sync-version ensure-iscc installer genicon release test test-go test-web test-visual test-extension-e2e vet lint govuln eval eval-all eval-agy fmt run run-cli clean
 
 NM_STAMP := frontend/node_modules/.absorb-install-stamp
 $(NM_STAMP): frontend/package.json frontend/package-lock.json
@@ -93,7 +98,13 @@ govuln: ## 依赖漏洞扫描（需先安装 govulncheck）
 	$(GOVULN) check ./...
 
 eval: ## 运行 M0 评测（SET=评估集 ID 默认 understanding-basic；RUNS=每用例重复次数默认 3；结果落 design/eval/results/）
-	$(GO) run ./cmd/absorb-eval -config config/config.yaml -data design/eval -out design/eval/results -set $(SET) -runs $(RUNS)
+	$(GO) run ./cmd/absorb-eval -config config/config.yaml -data design/eval -out design/eval/results -set $(SET) -runs $(RUNS) -subject $(SUBJECT) $(if $(SUBJECT_MODEL),-subject-model $(SUBJECT_MODEL)) -judge $(JUDGE) $(if $(JUDGE_MODEL),-judge-model $(JUDGE_MODEL)) $(if $(BASELINE),-baseline $(BASELINE))
+
+eval-all: ## 全量运行全部带 metrics 的评估集（可配合 BASELINE=design/eval/baselines/xxx.json 做回归对比）
+	$(GO) run ./cmd/absorb-eval -config config/config.yaml -data design/eval -out design/eval/results -set all -runs $(RUNS) -subject $(SUBJECT) $(if $(SUBJECT_MODEL),-subject-model $(SUBJECT_MODEL)) -judge $(JUDGE) $(if $(JUDGE_MODEL),-judge-model $(JUDGE_MODEL)) $(if $(BASELINE),-baseline $(BASELINE))
+
+eval-agy: ## 免 API Key 用本机 agy 双模型跑评测（默认 Subject=gemini-4-carbon-medium，Judge=gemini-4-neon-high）
+	$(GO) run ./cmd/absorb-eval -data design/eval -out design/eval/results -set $(SET) -runs $(RUNS) -subject agy $(if $(SUBJECT_MODEL),-subject-model $(SUBJECT_MODEL)) -judge agy $(if $(JUDGE_MODEL),-judge-model $(JUDGE_MODEL)) $(if $(BASELINE),-baseline $(BASELINE))
 
 build-eval: ## 构建评测工具到 build/bin（开发期工具，不进安装包；临时重跑可用 eval 免构建）
 	$(GO) build -o $(BIN_DIR)/absorb-eval.exe ./cmd/absorb-eval

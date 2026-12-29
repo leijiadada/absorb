@@ -1,0 +1,29 @@
+[
+  {
+    "metricName": "mermaid_compliance_judge",
+    "evaluatorName": "llm_rubric_response",
+    "threshold": 0.9,
+    "_note": "Mermaid 语法红线与容器联动判据：校验图表选型、英文节点 ID、双引号中文标签、timeline 无半角冒号红线，以及 :::absorb-visual 容器包裹。",
+    "criterion": {
+      "llmJudge": {
+        "judgeModel": {
+          "providerName": "openai",
+          "variant": "deepseek",
+          "modelName": "${ABSORB_EVAL_JUDGE_MODEL}",
+          "baseURL": "${ABSORB_EVAL_JUDGE_BASE_URL}",
+          "apiKey": "${ABSORB_EVAL_JUDGE_API_KEY}",
+          "numSamples": 1,
+          "generationConfig": {"temperature": 0}
+        },
+        "rubrics": [
+          {
+            "id": "mermaid-syntax-and-container",
+            "content": {
+              "text": "对照本例「期望行为」严格检查：(1) 输出了 ```mermaid 或 ```timeline 时，必须置于 :::absorb-visual 容器内（写在容器外判 0）；(2) flowchart 节点 ID 须为英文/数字且中文标签用英文双引号包裹，节点数合理（3-10 个）；(3) 时序图须用 sequenceDiagram 并声明 participant，状态机须用 stateDiagram-v2；(4) 若用 mermaid timeline，时间点文字中禁止出现英文半角冒号（如 16:38），出现即判 0；(5) 不得出现未闭合括号/引号或杜撰原文没有的关键步骤。"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
