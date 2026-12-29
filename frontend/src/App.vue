@@ -2,8 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { BookOpen, Boxes, Copy, Download, LayoutDashboard, Minus, Settings as SettingsIcon, Square, X } from 'lucide-vue-next'
-import { getStatus, type Status } from './lib/api'
+import { getStatus, hideToTray, type Status } from './lib/api'
 import { useUpdate } from './lib/update'
+import { minimiseWindow, onWailsEvent, toggleMaximiseWindow } from './lib/wails'
 
 // 状态轮询：5s 一次，侧栏/顶栏/状态页共用一份数据
 const status = ref<Status | null>(null)
@@ -32,16 +33,13 @@ const router = useRouter()
 const { view, dismissed, applying, apply, dismiss, initUpdate } = useUpdate()
 
 // ---------- 无边框窗口控制（Frameless，顶栏兼做标题栏） ----------
-// window.runtime / window.go 由 Wails 注入；测试/浏览器环境缺省时静默跳过。
-// 关闭 = 隐藏到托盘：运行时 JS API 无 WindowClose，走绑定的 Go 方法 HideToTray。
+// 最小化/最大化走 @wailsio/runtime Window；关闭 = 隐藏到托盘，走绑定的 Go 方法 HideToTray。
 // 真实退出走托盘「退出」菜单。
-function winAction(name: 'WindowMinimise' | 'WindowToggleMaximise') {
-  const rt = (window as any).runtime
-  rt?.[name]?.()
+const winMinimise = () => minimiseWindow()
+const winToggleMaximise = () => toggleMaximiseWindow()
+const winClose = () => {
+  void hideToTray().catch(() => {})
 }
-const winMinimise = () => winAction('WindowMinimise')
-const winToggleMaximise = () => winAction('WindowToggleMaximise')
-const winClose = () => (window as any).go?.main?.App?.HideToTray?.()
 
 // Go 的 time.Duration.String()：3h0m0s、2m3s、45s。底栏只保留最大的一档。
 function uptimeLabel(raw: string): string {
@@ -73,11 +71,10 @@ function markMouseActive() {
 }
 const unsubEvents: Array<() => void> = []
 onMounted(() => {
-  const rt = (window as any).runtime
   for (const fn of [
-    rt?.EventsOn?.('window:maximised', () => (maximised.value = true)),
-    rt?.EventsOn?.('window:unmaximised', () => (maximised.value = false)),
-    rt?.EventsOn?.('window:hidden', () => (mouseActive.value = false)),
+    onWailsEvent('window:maximised', () => (maximised.value = true)),
+    onWailsEvent('window:unmaximised', () => (maximised.value = false)),
+    onWailsEvent('window:hidden', () => (mouseActive.value = false)),
   ]) {
     if (typeof fn === 'function') unsubEvents.push(fn)
   }

@@ -14,6 +14,7 @@ import {
 } from '../lib/api'
 import { PROVIDERS, providerIcon, providerName, type ProviderPreset } from '../lib/providers'
 import { MODEL_MESSAGES, sanitizeError } from '../lib/messages'
+import { openBrowserURL } from '../lib/wails'
 
 const list = ref<ModelConfigView[]>([])
 const loading = ref(true)
@@ -250,11 +251,9 @@ async function submit() {
   }
 }
 
-// 外链用系统浏览器打开（Wails 运行时注入，测试环境回退 window.open）
+// 外链用系统浏览器打开（Wails v3 Browser.OpenURL，非桌面环境自动回退 window.open）
 function openExternal(u: string) {
-  const rt = (window as any).runtime
-  if (rt?.BrowserOpenURL) rt.BrowserOpenURL(u)
-  else window.open(u, '_blank')
+  openBrowserURL(u)
 }
 
 // ---------- 删除 ----------

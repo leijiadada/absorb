@@ -26,6 +26,7 @@ build/local-embedding/
 docs/pdf/
 # 游离构建产物
 *.exe
+*.syso
 # 捆绑运行时随包分发的 exe（mingit/poppler）是分发内容而非构建产物，白名单放行
 !runtime/**/*.exe
 

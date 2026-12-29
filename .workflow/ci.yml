@@ -36,10 +36,8 @@ stages:
             set -e
             ROOT=$(pwd)
 
-            echo '===== 1. 安装系统依赖（Wails Linux CGO 头文件 + zip） ====='
-            apt-get update -qq
-            apt-get install -y -qq libgtk-3-dev libwebkit2gtk-4.0-dev >/dev/null
-            command -v zip >/dev/null || apt-get install -y -qq zip
+            echo '===== 1. 安装系统依赖（zip） ====='
+            command -v zip >/dev/null || (apt-get update -qq && apt-get install -y -qq zip >/dev/null)
 
             echo '===== 2. 安装 Go 1.26 ====='
             cd /tmp

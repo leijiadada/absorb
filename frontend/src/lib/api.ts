@@ -1,7 +1,6 @@
-// 桌面端 Go 绑定访问封装：Wails 运行时把 main.App 的绑定方法注入 window.go.main.App。
+// 桌面端 Go 绑定访问封装：经 Wails v3 @wailsio/runtime Call.ByName 调用 main.App 绑定方法。
 // 字段名与 app.go 中各结构体的 json tag 一一对应。
-
-const app = () => (window as any).go.main.App
+import { callApp } from './wails'
 
 export interface Status {
   serviceRunning: boolean
@@ -71,18 +70,19 @@ export interface ModelTestResult {
   error: string
 }
 
-export const getStatus = (): Promise<Status> => app().GetStatus()
-export const getSettings = (): Promise<Settings> => app().GetSettings()
-export const saveSettings = (s: Settings): Promise<void> => app().SaveSettings(s)
-export const listModelConfigs = (): Promise<ModelConfigView[]> => app().ListModelConfigs()
-export const addModelConfig = (m: ModelConfigInput): Promise<void> => app().AddModelConfig(m)
-export const updateModelConfig = (m: ModelConfigInput): Promise<void> => app().UpdateModelConfig(m)
-export const deleteModelConfig = (id: string): Promise<void> => app().DeleteModelConfig(id)
-export const setDefaultModel = (id: string): Promise<void> => app().SetDefaultModel(id)
+export const hideToTray = (): Promise<void> => callApp<void>('HideToTray')
+export const getStatus = (): Promise<Status> => callApp<Status>('GetStatus')
+export const getSettings = (): Promise<Settings> => callApp<Settings>('GetSettings')
+export const saveSettings = (s: Settings): Promise<void> => callApp<void>('SaveSettings', s)
+export const listModelConfigs = (): Promise<ModelConfigView[]> => callApp<ModelConfigView[]>('ListModelConfigs')
+export const addModelConfig = (m: ModelConfigInput): Promise<void> => callApp<void>('AddModelConfig', m)
+export const updateModelConfig = (m: ModelConfigInput): Promise<void> => callApp<void>('UpdateModelConfig', m)
+export const deleteModelConfig = (id: string): Promise<void> => callApp<void>('DeleteModelConfig', id)
+export const setDefaultModel = (id: string): Promise<void> => callApp<void>('SetDefaultModel', id)
 export const testModelConnection = (m: ModelConfigInput): Promise<ModelTestResult> =>
-  app().TestModelConnection(m)
-export const exportExtension = (): Promise<ExportResult> => app().ExportExtension()
-export const openExtensionsPage = (): Promise<ExportResult> => app().OpenExtensionsPage()
+  callApp<ModelTestResult>('TestModelConnection', m)
+export const exportExtension = (): Promise<ExportResult> => callApp<ExportResult>('ExportExtension')
+export const openExtensionsPage = (): Promise<ExportResult> => callApp<ExportResult>('OpenExtensionsPage')
 
 // ---------- Token 用量统计 ----------
 
@@ -102,7 +102,7 @@ export interface TokenUsageStats {
   cacheHitRate: number // 今日缓存命中率 cached/prompt（0-1）
 }
 
-export const getTokenStats = (): Promise<TokenUsageStats> => app().GetTokenStats()
+export const getTokenStats = (): Promise<TokenUsageStats> => callApp<TokenUsageStats>('GetTokenStats')
 
 // ---------- 升级 ----------
 
@@ -116,11 +116,11 @@ export interface UpdateView {
 }
 
 // 最近一次检查结论（不触发网络），供展示与轮询。
-export const getUpdateStatus = (): Promise<UpdateView> => app().GetUpdateStatus()
+export const getUpdateStatus = (): Promise<UpdateView> => callApp<UpdateView>('GetUpdateStatus')
 // 手动检查更新（「检查更新」按钮）；已是最新时 err 为 nil，结论在 message。
-export const checkUpdate = (): Promise<UpdateView> => app().CheckUpdate()
+export const checkUpdate = (): Promise<UpdateView> => callApp<UpdateView>('CheckUpdate')
 // 下载并安装当前已发现的更新（需先 checkUpdate 或启动检查已发现新版本）。
-export const applyUpdate = (): Promise<void> => app().ApplyUpdate()
+export const applyUpdate = (): Promise<void> => callApp<void>('ApplyUpdate')
 
 // ---------- 个人知识库 ----------
 
@@ -165,14 +165,14 @@ export interface KnowledgeUpdateInput {
 }
 
 export const listKnowledge = (status: '' | 'active' | 'archived' = ''): Promise<KnowledgeItem[]> =>
-  app().ListKnowledge(status)
-export const getKnowledge = (id: string): Promise<KnowledgeDetail> => app().GetKnowledge(id)
+  callApp<KnowledgeItem[]>('ListKnowledge', status)
+export const getKnowledge = (id: string): Promise<KnowledgeDetail> => callApp<KnowledgeDetail>('GetKnowledge', id)
 export const updateKnowledge = (input: KnowledgeUpdateInput): Promise<KnowledgeItem> =>
-  app().UpdateKnowledge(input)
+  callApp<KnowledgeItem>('UpdateKnowledge', input)
 export const setKnowledgeStatus = (id: string, status: 'active' | 'archived'): Promise<void> =>
-  app().SetKnowledgeStatus(id, status)
-export const deleteKnowledge = (id: string): Promise<void> => app().DeleteKnowledge(id)
-export const openExternalURL = (rawUrl: string): Promise<void> => app().OpenExternalURL(rawUrl)
+  callApp<void>('SetKnowledgeStatus', id, status)
+export const deleteKnowledge = (id: string): Promise<void> => callApp<void>('DeleteKnowledge', id)
+export const openExternalURL = (rawUrl: string): Promise<void> => callApp<void>('OpenExternalURL', rawUrl)
 
 // ---------- 本地离线 OCR 组件管理 ----------
 
@@ -189,9 +189,10 @@ export interface OCRStatus {
   error?: string
 }
 
-export const getOCRStatus = (): Promise<OCRStatus> => app().GetOCRStatus()
-export const getOCRDownloadInfo = async (): Promise<{ version: string; sizeBytes: number }> => app().GetOCRDownloadInfo()
-export const installOCR = (): Promise<OCRStatus> => app().InstallOCR()
-export const importOCRZip = (): Promise<OCRStatus> => app().ImportOCRZip()
-export const cancelOCRInstall = (): Promise<OCRStatus> => app().CancelOCRInstall()
-export const uninstallOCR = (): Promise<OCRStatus> => app().UninstallOCR()
+export const getOCRStatus = (): Promise<OCRStatus> => callApp<OCRStatus>('GetOCRStatus')
+export const getOCRDownloadInfo = async (): Promise<{ version: string; sizeBytes: number }> =>
+  callApp<{ version: string; sizeBytes: number }>('GetOCRDownloadInfo')
+export const installOCR = (): Promise<OCRStatus> => callApp<OCRStatus>('InstallOCR')
+export const importOCRZip = (): Promise<OCRStatus> => callApp<OCRStatus>('ImportOCRZip')
+export const cancelOCRInstall = (): Promise<OCRStatus> => callApp<OCRStatus>('CancelOCRInstall')
+export const uninstallOCR = (): Promise<OCRStatus> => callApp<OCRStatus>('UninstallOCR')

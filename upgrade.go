@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"absorb-agent/internal/conf"
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/netproxy"
@@ -86,18 +84,18 @@ func (n cliNotifier) OnNoUpdate(cur, _ string) {
 func (n cliNotifier) OnError(err error) { fmt.Fprintf(n.out, "升级检查失败: %v\n", err) }
 
 // updateNotifier 桌面形态：经 Wails 事件推给前端（前端订阅 absorb:update-available /
-// absorb:update-progress）。ctx 由 startup 注入，事件只在窗口就绪后发出。
+// absorb:update-progress）。wailsApp 在启动期注入，事件只在窗口就绪后发出。
 type updateNotifier struct{ app *App }
 
 func (n updateNotifier) OnUpdateAvailable(rel upgrade.Release) {
-	runtime.EventsEmit(n.app.ctx, "absorb:update-available", map[string]any{
+	n.app.emit("absorb:update-available", map[string]any{
 		"version":         rel.Version,
 		"minimum_version": rel.MinimumVersion,
 		"notes_url":       rel.NotesURL,
 	})
 }
 func (n updateNotifier) OnDownloading(pct int) {
-	runtime.EventsEmit(n.app.ctx, "absorb:update-progress", map[string]any{"percent": pct})
+	n.app.emit("absorb:update-progress", map[string]any{"percent": pct})
 }
 func (n updateNotifier) OnNoUpdate(string, string) {} // 启动时静默：不该打扰
 func (n updateNotifier) OnError(err error) {

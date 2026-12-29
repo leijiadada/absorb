@@ -10,20 +10,21 @@ import (
 	"absorb-agent/internal/upgrade"
 )
 
-// fixtures 复刻真实文件的关键形态：wails.json 用 productVersion，
+// fixtures 复刻真实文件的关键形态：build/config.yml 用 version，
 // package.json 的 version 在顶层，manifest.json 的 version 与 manifest_version /
 // minimum_chrome_version 相邻（回归"误匹配 *_version 字段"的风险）。
 const (
-	fixWails = `{
-  "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "absorb-agent",
-  "outputfilename": "absorb-agent-desktop",
-  "info": {
-    "productName": "Absorb 阅读助手",
-    "productVersion": "0.1.0",
-    "comments": "Agent 服务宿主 + 管理后台"
-  }
-}
+	fixConfigYAML = `info:
+  companyName: "absorb-agent"
+  productName: "Absorb 阅读助手"
+  productIdentifier: "com.absorb.agent"
+  comments: "Agent 服务宿主 + 管理后台"
+  version: "0.1.0"
+`
+	fixWinManifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+    <assemblyIdentity type="win32" name="com.absorb.agent" version="0.1.0.0" processorArchitecture="*"/>
+</assembly>
 `
 	fixPkg = `{
   "name": "absorb-desktop",
@@ -65,10 +66,11 @@ func writeFixtures(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for path, content := range map[string]string{
-		filepath.Join(root, "wails.json"):                    fixWails,
-		filepath.Join(root, "frontend", "package.json"):      fixPkg,
-		filepath.Join(root, "extension", "manifest.json"):    fixManifest,
-		filepath.Join(root, "build", "windows", "info.json"): fixInfoJSON,
+		filepath.Join(root, "build", "config.yml"):                    fixConfigYAML,
+		filepath.Join(root, "frontend", "package.json"):               fixPkg,
+		filepath.Join(root, "extension", "manifest.json"):             fixManifest,
+		filepath.Join(root, "build", "windows", "info.json"):          fixInfoJSON,
+		filepath.Join(root, "build", "windows", "wails.exe.manifest"): fixWinManifest,
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("mkdir: %v", err)
@@ -95,12 +97,15 @@ func TestSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if len(changed) != 4 {
-		t.Fatalf("changed = %v, want 4 files", changed)
+	if len(changed) != 5 {
+		t.Fatalf("changed = %v, want 5 files", changed)
 	}
 
-	if got := read(t, filepath.Join(root, "wails.json")); !strings.Contains(got, `"productVersion": "0.2.1"`) {
-		t.Errorf("wails.json not synced:\n%s", got)
+	if got := read(t, filepath.Join(root, "build", "config.yml")); !strings.Contains(got, `version: "0.2.1"`) {
+		t.Errorf("build/config.yml not synced:\n%s", got)
+	}
+	if got := read(t, filepath.Join(root, "build", "windows", "wails.exe.manifest")); !strings.Contains(got, `version="0.2.1.0"`) {
+		t.Errorf("wails.exe.manifest not synced:\n%s", got)
 	}
 	if got := read(t, filepath.Join(root, "frontend", "package.json")); !strings.Contains(got, `"version": "0.2.1"`) {
 		t.Errorf("package.json not synced:\n%s", got)
@@ -116,8 +121,8 @@ func TestSync(t *testing.T) {
 		}
 	}
 	// 其余内容必须逐字节保留（不重排 key、不改格式）
-	if got := read(t, filepath.Join(root, "wails.json")); !strings.Contains(got, `"comments": "Agent 服务宿主 + 管理后台"`) {
-		t.Errorf("wails.json lost unrelated fields:\n%s", got)
+	if got := read(t, filepath.Join(root, "build", "config.yml")); !strings.Contains(got, `comments: "Agent 服务宿主 + 管理后台"`) {
+		t.Errorf("build/config.yml lost unrelated fields:\n%s", got)
 	}
 }
 
@@ -180,8 +185,8 @@ func TestSyncPreRelease(t *testing.T) {
 		t.Errorf("pre-release mapping wrong:\n%s", got)
 	}
 	// 非扩展产物保留原始 semver
-	if got := read(t, filepath.Join(root, "wails.json")); !strings.Contains(got, `"productVersion": "0.2.0-beta.3"`) {
-		t.Errorf("wails.json should keep the raw semver:\n%s", got)
+	if got := read(t, filepath.Join(root, "build", "config.yml")); !strings.Contains(got, `version: "0.2.0-beta.3"`) {
+		t.Errorf("build/config.yml should keep the raw semver:\n%s", got)
 	}
 }
 
@@ -191,7 +196,7 @@ func TestSyncIdempotent(t *testing.T) {
 	if _, err := Sync(root, "0.2.1"); err != nil {
 		t.Fatalf("first Sync: %v", err)
 	}
-	before := read(t, filepath.Join(root, "wails.json"))
+	before := read(t, filepath.Join(root, "build", "config.yml"))
 	changed, err := Sync(root, "0.2.1")
 	if err != nil {
 		t.Fatalf("second Sync: %v", err)
@@ -199,7 +204,7 @@ func TestSyncIdempotent(t *testing.T) {
 	if len(changed) != 0 {
 		t.Fatalf("second Sync changed = %v, want none", changed)
 	}
-	if after := read(t, filepath.Join(root, "wails.json")); after != before {
+	if after := read(t, filepath.Join(root, "build", "config.yml")); after != before {
 		t.Fatal("idempotent Sync rewrote the file")
 	}
 }
@@ -238,13 +243,14 @@ func TestRepoVersionMetadataInSync(t *testing.T) {
 	want := makefileDefaultVersion(t)
 	four := upgrade.ExtensionVersion(want)
 	for _, tc := range []struct{ file, field string }{
-		{"wails.json", `"productVersion": "` + want + `"`},
+		{"build/config.yml", `version: "` + want + `"`},
 		{"frontend/package.json", `"version": "` + want + `"`},
 		{"extension/manifest.json", `"version": "` + four + `"`},
 		{"build/windows/info.json", `"file_version": "` + four + `"`},
 		{"build/windows/info.json", `"product_version": "` + four + `"`},
 		{"build/windows/info.json", `"FileVersion": "` + four + `"`},
 		{"build/windows/info.json", `"ProductVersion": "` + want + `"`},
+		{"build/windows/wails.exe.manifest", `version="` + four + `"`},
 	} {
 		path := filepath.Join("..", "..", tc.file)
 		b, err := os.ReadFile(path)

@@ -36,10 +36,8 @@ import (
 	docextract "absorb-agent/pkg/document/extract"
 	fetch_page "absorb-agent/tool/fetch_page"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 // 桌面端版本号与构建时间；默认值供源码运行，正式构建由 Makefile 经 ldflags -X 注入。
@@ -452,38 +450,89 @@ func runDesktop() {
 		)
 	}
 
-	err := wails.Run(&options.App{
+	wailsApp := application.New(application.Options{
+		Name:        "absorb-agent",
+		Description: "Agent 服务宿主 + 管理后台",
+		Services: []application.Service{
+			application.NewService(app),
+		},
+		Assets: application.AssetOptions{
+			Handler: application.BundledAssetFileServer(frontendAssets),
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:               "absorb-agent-desktop-8f4a2c",
+			OnSecondInstanceLaunch: app.onSecondInstance,
+		},
+		Windows: application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: true,
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		Linux: application.LinuxOptions{
+			ProgramName:                   "absorb-agent-desktop",
+			DisableQuitOnLastWindowClosed: true,
+		},
+	})
+	app.wailsApp = wailsApp
+
+	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "main",
 		Title:            kind.MainWindowTitle,
 		Width:            960,
 		Height:           680,
 		MinWidth:         800,
 		MinHeight:        560,
 		Frameless:        true, // 无边框窗口，标题栏与窗口控制由前端实现
-		AssetServer:      &assetserver.Options{Assets: frontendAssets},
-		BackgroundColour: &options.RGBA{R: 247, G: 248, B: 250, A: 255},
-		OnStartup:        app.startup,
-		// 关窗（前端 X / Alt+F4）= 隐藏到托盘：OnBeforeClose 拦截关闭请求转 HideToTray，
-		// 托盘「退出」经 QuitApp 置位放行标志后从这里放行真实退出。两条路径统一走
-		// app.HideToTray（而非直接调 desktop），保证 window:hidden 事件都广播到前端。
-		OnBeforeClose: func(ctx context.Context) bool {
-			if app.quitting.Load() {
-				return false // 托盘「退出」放行
-			}
-			app.HideToTray()
-			return true // 拦截本次关闭，窗口隐藏到托盘
-		},
-		OnShutdown: app.shutdown,
-		Bind:       []any{app},
-		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId:               "absorb-agent-desktop-8f4a2c",
-			OnSecondInstanceLaunch: app.onSecondInstance,
-		},
-		Windows: &windows.Options{
-			WebviewIsTransparent: false,
-			WindowIsTranslucent:  false,
+		BackgroundColour: application.NewRGBA(247, 248, 250, 255),
+		URL:              "/",
+		Windows: application.WindowsWindow{
+			DisableFramelessWindowDecorations: false,
 		},
 	})
-	if err != nil {
+	app.mainWin = mainWin
+
+	// 关窗（前端 X / Alt+F4）= 隐藏到托盘：WindowClosing 钩子拦截关闭请求转 HideToTray，
+	// 托盘「退出」经 QuitApp 置位放行标志后从这里放行真实退出。两条路径统一走
+	// app.HideToTray，保证 window:hidden 事件都广播到前端。
+	mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if app.quitting.Load() {
+			return // 托盘「退出」放行
+		}
+		e.Cancel()
+		app.HideToTray() // 拦截本次关闭，窗口隐藏到托盘
+	})
+	mainWin.OnWindowEvent(events.Common.WindowMaximise, func(_ *application.WindowEvent) {
+		app.emit("window:maximised")
+	})
+	mainWin.OnWindowEvent(events.Common.WindowUnMaximise, func(_ *application.WindowEvent) {
+		app.emit("window:unmaximised")
+	})
+	mainWin.OnWindowEvent(events.Common.WindowRestore, func(_ *application.WindowEvent) {
+		app.emit("window:unmaximised")
+	})
+
+	// 官方跨平台系统托盘：左键唤起主窗口，右键打开菜单（显示主窗口 / 退出）。
+	tray := wailsApp.SystemTray.New()
+	tray.SetIcon(trayIconBytes())
+	tray.SetTooltip(kind.MainWindowTitle)
+	trayMenu := wailsApp.NewMenu()
+	trayMenu.Add("显示主窗口").OnClick(func(_ *application.Context) {
+		app.ShowMainWindow()
+	})
+	trayMenu.AddSeparator()
+	trayMenu.Add("退出").OnClick(func(_ *application.Context) {
+		app.QuitApp()
+	})
+	tray.SetMenu(trayMenu)
+	tray.OnClick(func() {
+		app.ShowMainWindow()
+	})
+	tray.OnRightClick(func() {
+		tray.OpenMenu()
+	})
+
+	if err := wailsApp.Run(); err != nil {
 		log.Fatalf("desktop app exited: %v", err)
 	}
 }

@@ -15,13 +15,11 @@ import (
 	"gopkg.in/yaml.v3"
 	"trpc.group/trpc-go/trpc-agent-go/runner"
 
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"absorb-agent/internal/bridge"
 	"absorb-agent/internal/chat"
 	"absorb-agent/internal/conf"
-	"absorb-agent/internal/desktop"
 	"absorb-agent/internal/extension"
 	"absorb-agent/internal/knowledge"
 	"absorb-agent/internal/log"
@@ -38,6 +36,8 @@ import (
 // 问答与取消不在此暴露——唯一链路是 HTTP 桥（扩展侧），桌面 UI 与流式解耦。
 type App struct {
 	ctx       context.Context
+	wailsApp  *application.App
+	mainWin   *application.WebviewWindow
 	cfgH      *conf.Handle // 配置运行时句柄：保存写入 / 请求侧读取（热切换）
 	cfgPath   string
 	dataRoot  string
@@ -66,33 +66,49 @@ func NewApp(cfgH *conf.Handle, cfgPath, dataRoot string, r runner.Runner,
 	}
 }
 
-func (a *App) startup(ctx context.Context) {
+func (a *App) emit(name string, data ...any) {
+	if a.wailsApp != nil {
+		a.wailsApp.Event.Emit(name, data...)
+	}
+}
+
+// ServiceStartup Wails v3 服务启动钩子：注入上下文、注册知识库变更事件与后台更新检查。
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
 	if a.ksvc != nil {
 		// 后台沉淀或扩展侧变更时即时通知桌面端知识库视图刷新（非阻塞）
 		a.ksvc.AddOnChange(func(ev knowledge.KnowledgeEvent) {
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "knowledge:changed", ev)
-			}
+			a.emit("knowledge:changed", ev)
 		})
 	}
-	go desktop.RunTray(appIconPNG, desktop.ShowMainWindow, a.QuitApp)
 	a.startUpdateCheck(ctx)
+	return nil
 }
 
-// QuitApp 托盘「退出」入口：置位放行标志后走标准 Quit（OnBeforeClose 放行真实退出）。
+// QuitApp 托盘「退出」入口：置位放行标志后走标准 Quit（WindowClosing 钩子放行真实退出）。
 func (a *App) QuitApp() {
 	a.quitting.Store(true)
-	runtime.Quit(a.ctx)
+	if a.wailsApp != nil {
+		a.wailsApp.Quit()
+	}
 }
 
-// HideToTray 关窗到托盘（前端 X 按钮绑定调用）。官方运行时 JS API 无 WindowClose，
-// 前端发起关闭只能走绑定的 Go 方法；隐藏细节见 desktop.HideToTray。
+// ShowMainWindow 还原并激活主窗口（托盘左键 / 托盘菜单 / 单实例二次启动共用）。
+func (a *App) ShowMainWindow() {
+	if a.mainWin == nil {
+		return
+	}
+	showWindowFromTray(a.mainWin)
+}
+
+// HideToTray 关窗到托盘（前端 X 按钮与 WindowClosing 钩子共用）。
 // 广播 window:hidden：隐藏时指针停在关闭按钮上，恢复显示后 Chromium 会按该
 // 过期位置重算 :hover 使按钮先红一下，前端据此事件关闭 hover 门禁。
 func (a *App) HideToTray() {
-	desktop.HideToTray()
-	runtime.EventsEmit(a.ctx, "window:hidden")
+	if a.mainWin != nil {
+		hideWindowToTray(a.mainWin)
+	}
+	a.emit("window:hidden")
 }
 
 // startUpdateCheck 启动时后台检查更新（节流内跳过；发现新版经 Wails 事件通知前端，
@@ -108,20 +124,23 @@ func (a *App) startUpdateCheck(ctx context.Context) {
 	}()
 }
 
-func (a *App) onSecondInstance(data options.SecondInstanceData) {
-	// 单实例唤醒：还原并显示主窗口（含 TOOLWINDOW 样式清理，任务栏按钮回归）
-	desktop.ShowMainWindow()
+func (a *App) onSecondInstance(_ application.SecondInstanceData) {
+	// 单实例唤醒：还原并激活主窗口
+	a.ShowMainWindow()
 }
 
-func (a *App) shutdown(ctx context.Context) {
-	desktop.QuitTray()
+// ServiceShutdown Wails v3 服务退出钩子：释放内嵌服务、端口/token 文件与链路追踪。
+func (a *App) ServiceShutdown() error {
 	if a.wpsAddon != nil {
 		a.wpsAddon.Stop()
 	}
-	a.bridge.Stop()
-	removeBridgePort(a.dataRoot, a.bridge.Port())
+	if a.bridge != nil {
+		a.bridge.Stop()
+		removeBridgePort(a.dataRoot, a.bridge.Port())
+	}
 	bridge.RemoveTokenFile(a.dataRoot)
 	obs.Close() // flush 剩余 span（幂等；未开启为 no-op）
+	return nil
 }
 
 // ---------- 状态仪表盘 ----------
@@ -600,7 +619,7 @@ func (a *App) opCtx() context.Context {
 
 // ExportExtension 释放内嵌扩展到数据目录并定位文件夹（GUI 模式弹资源管理器）。
 func (a *App) ExportExtension() extension.ExportResult {
-	return extension.Export(a.dataRoot, a.ctx != nil)
+	return extension.Export(a.dataRoot, a.wailsApp != nil || a.ctx != nil)
 }
 
 // OpenExtensionsPage 打开本机浏览器的扩展管理页。
@@ -697,11 +716,10 @@ func (a *App) OpenExternalURL(rawURL string) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("仅支持打开 http/https 链接")
 	}
-	if a.ctx == nil {
+	if a.wailsApp == nil {
 		return nil
 	}
-	runtime.BrowserOpenURL(a.ctx, u.String())
-	return nil
+	return a.wailsApp.Browser.OpenURL(u.String())
 }
 
 // ---------- 本地离线 OCR 组件管理（桌面端设置页绑定） ----------
@@ -735,16 +753,16 @@ func (a *App) ImportOCRZip() (ocr.Status, error) {
 	if a.ocrMgr == nil {
 		return ocr.Status{State: ocr.StateNotInstalled}, errors.New("OCR 组件管理器未就绪")
 	}
-	if a.ctx == nil {
+	if a.wailsApp == nil {
 		return a.ocrMgr.Status(), errors.New("桌面窗口未就绪")
 	}
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "选择本地 RapidOCR 离线压缩包（.zip）",
-		Filters: []runtime.FileFilter{{
-			DisplayName: "ZIP 压缩包 (*.zip)",
-			Pattern:     "*.zip",
-		}},
-	})
+	dlg := a.wailsApp.Dialog.OpenFile().
+		SetTitle("选择本地 RapidOCR 离线压缩包（.zip）").
+		AddFilter("ZIP 压缩包 (*.zip)", "*.zip")
+	if a.mainWin != nil {
+		dlg.AttachToWindow(a.mainWin)
+	}
+	path, err := dlg.PromptForSingleSelection()
 	if err != nil {
 		return a.ocrMgr.Status(), err
 	}

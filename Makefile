@@ -14,8 +14,8 @@ GOFMT     ?= gofmt
 # lint 工具不在 PATH 时在 Makefile.local 覆盖为绝对路径（安装：go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest 与 go install golang.org/x/vuln/cmd/govulncheck@latest）
 GOLANGCI  ?= golangci-lint
 GOVULN    ?= govulncheck
-# Wails CLI（官方构建管线）；不在 PATH 的环境在 Makefile.local 覆盖为绝对路径
-WAILS     ?= wails
+# Wails v3 CLI（官方构建管线，用于生成 Windows .syso 资源）；不在 PATH 时在 Makefile.local 覆盖
+WAILS     ?= wails3
 # msys64 登录 shell（-l）的 /etc/profile 默认 minimal 档只保留系统 PATH 段，
 # 会丢用户 PATH（npm/node 所在）；inherit 让登录环境继承完整 Windows PATH。
 # 非 msys 环境此变量无消费者、无副作用。
@@ -48,10 +48,10 @@ pack-assets: build-web ## 打包内嵌资源：扩展 bundle zip（依赖前端 
 pack-wps: ## 构建 WPS 加载项并复制到 build/bin/wps-addon（桌面方案 B / 安装包旁路）
 	@powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-wps.ps1
 
-# 版本元数据同步：VERSION 是唯一权威，构建前写入各产物（wails.json 的 PE 版本资源 /
-# package.json / 扩展 manifest 的四段版本）。必须排在 pack-assets 之前——manifest 的
+# 版本元数据同步：VERSION 是唯一权威，构建前写入各产物（build/config.yml / info.json /
+# wails.exe.manifest / package.json / 扩展 manifest）。必须排在 pack-assets 之前——manifest 的
 # 版本要随 bundle 一起打包，否则装进安装包的是旧版本。
-sync-version: ## 把 VERSION 同步到 wails.json / package.json / 扩展 manifest
+sync-version: ## 把 VERSION 同步到 build/config.yml / info.json / package.json / 扩展 manifest
 	@$(GO) run ./cmd/syncversion -version $(VERSION) -root .
 
 build: sync-version pack-assets ## 构建桌面端完整产物（VERSION 可覆盖；官方 wails 管线；自动停止运行中的桌面端并防构建期宿主复活锁文件）

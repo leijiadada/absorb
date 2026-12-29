@@ -1,0 +1,9 @@
+# Absorb 阅读助手 —— Wails v3 项目配置（供 wails3 工具链与版本同步使用）
+info:
+  companyName: "absorb-agent"
+  productName: "Absorb 阅读助手"
+  productIdentifier: "com.absorb.agent"
+  description: "Agent 服务宿主 + 管理后台"
+  copyright: "Copyright (C) 2026 leijia"
+  comments: "Agent 服务宿主 + 管理后台"
+  version: "0.4.0"

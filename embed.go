@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 //go:embed all:frontend/dist
@@ -15,6 +16,19 @@ var defaultConfigYAML []byte
 
 //go:embed assets/appicon.png
 var appIconPNG []byte
+
+//go:embed build/windows/icon.ico
+var appIconICO []byte
+
+// trayIconBytes 返回当前平台适配的托盘图标：
+// Windows 的 CreateIconFromResourceEx 不接受 >256x256 的原始 PNG（appicon.png 为 512x512），
+// 直接传入含 16/24/32/48/256px 多帧的 icon.ico，由 Wails v3 selectICOImage 按系统 DPI 精准选帧。
+func trayIconBytes() []byte {
+	if runtime.GOOS == "windows" {
+		return appIconICO
+	}
+	return appIconPNG
+}
 
 // resolveDataRoot 解析桌面端数据根并切换工作目录：
 // exe 旁存在 data\ 目录 → 便携模式（exe 目录为根）；否则安装模式（%APPDATA%\absorb-agent）。

@@ -22,6 +22,7 @@ import {
   type KnowledgeDetail,
   type KnowledgeItem,
 } from '../lib/api'
+import { onWailsEvent } from '../lib/wails'
 import { sanitizeError } from '../lib/messages'
 
 type StatusTab = 'active' | 'archived'
@@ -416,13 +417,10 @@ watch(visibleItems, (list) => {
 
 onMounted(() => {
   void loadList()
-  const rt = (window as any).runtime
-  if (rt?.EventsOn) {
-    const off = rt.EventsOn('knowledge:changed', () => {
-      void loadList({ silent: true })
-    })
-    if (typeof off === 'function') unsubEvent = off
-  }
+  const off = onWailsEvent('knowledge:changed', () => {
+    void loadList({ silent: true })
+  })
+  if (typeof off === 'function') unsubEvent = off
 })
 
 onActivated(() => {

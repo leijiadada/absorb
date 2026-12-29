@@ -65,7 +65,7 @@ stages:
             npm config set registry https://registry.npmmirror.com
             ( cd frontend && npm ci --no-audit --no-fund && npm run build )
 
-            echo '===== 5. 版本元数据同步（wails.json / package.json / 扩展 manifest，先于扩展打包） ====='
+            echo '===== 5. 版本元数据同步（build/config.yml / package.json / 扩展 manifest，先于扩展打包） ====='
             export GOPROXY=https://goproxy.cn,direct
             go run ./cmd/syncversion -version "$VERSION" -root .
 
@@ -79,10 +79,10 @@ stages:
             OUT=/tmp/portable/absorb-agent-"$VERSION"-windows-portable
             LDFLAGS_COMMON="-s -w -X main.desktopVersion=$VERSION -X main.builtAt=$BUILT_AT"
             CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-              -tags desktop,production -ldflags "-H windowsgui $LDFLAGS_COMMON" \
+              -tags production -ldflags "-H windowsgui $LDFLAGS_COMMON" \
               -o "$OUT/absorb-agent-desktop.exe" .
             CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-              -tags desktop,production -ldflags "$LDFLAGS_COMMON" \
+              -tags production -ldflags "$LDFLAGS_COMMON" \
               -o "$OUT/absorb-agent-cli.exe" .
 
             echo '===== 8. 组装便携包（data/ 为便携模式标记；扩展目录供浏览器加载） ====='

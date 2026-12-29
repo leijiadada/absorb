@@ -8,6 +8,7 @@
 import { ref, computed, type Ref } from 'vue'
 import { getUpdateStatus, checkUpdate, applyUpdate, type UpdateView } from './api'
 import { mapUpdateError, mapUpdateMessage, type Friendly } from './messages'
+import { onWailsEvent, openBrowserURL } from './wails'
 
 const view: Ref<UpdateView> = ref<UpdateView>({ current: '', available: false, mandatory: false })
 const checking = ref(false)
@@ -19,23 +20,19 @@ const dismissed = ref(false) // 全局横幅被用户手动关闭
 let subscribed = false
 
 function openExternal(url: string) {
-  const rt = (window as any).runtime
-  if (rt?.BrowserOpenURL) rt.BrowserOpenURL(url)
+  openBrowserURL(url)
 }
 
-// 订阅 Wails 升级事件。幂等：多次调用只生效一次。运行环境无 window.runtime（如单测）
-// 时安全跳过。
+// 订阅 Wails 升级事件。幂等：多次调用只生效一次。
 function subscribe() {
   if (subscribed) return
   subscribed = true
-  const rt = (window as any).runtime
-  if (!rt?.EventsOn) return
-  rt.EventsOn('absorb:update-available', (p: any) => {
+  onWailsEvent<any>('absorb:update-available', (p) => {
     view.value = { ...view.value, available: true, latest: p?.version ?? view.value.latest }
     // 事件负载不含 notesUrl/mandatory，回填以 LastResult 的完整视图
     void refresh()
   })
-  rt.EventsOn('absorb:update-progress', (p: any) => {
+  onWailsEvent<any>('absorb:update-progress', (p) => {
     applying.value = true
     progress.value = typeof p?.percent === 'number' ? p.percent : progress.value
   })

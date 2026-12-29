@@ -10,9 +10,9 @@ param(
   [string]$Version = '0.1.0',
   [string]$StopNames = '',                          # comma-separated process names to stop (default: $App)
   [switch]$Gui,                                     # GUI build adds -H windowsgui
-  [switch]$UseWails,                                # wails official pipeline (desktop only; it force-links -H windowsgui)
-  [string]$WailsTool = 'wails',                     # wails CLI path (official build pipeline)
-  [string]$GoTool = 'go'                            # go toolchain path (manual build for CLI console image)
+  [switch]$UseWails,                                # wails3 official pipeline (generate syso icon/manifest/version + go build)
+  [string]$WailsTool = 'wails3',                    # wails3 CLI path (for generate syso)
+  [string]$GoTool = 'go'                            # go toolchain path
 )
 $ErrorActionPreference = 'Stop'
 $binDir = 'build/bin'
@@ -49,22 +49,25 @@ $ldflags = '-w -s -X main.desktopVersion=' + $Version + ' -X main.builtAt=' + $b
 if ($Gui) { $ldflags = $ldflags + ' -H windowsgui' }
 
 if ($UseWails) {
-  # wails CLI: official pipeline (resources from build/appicon.png + go build).
-  # -s: frontend dist is built by make build-web (npm via PS channel); wails cannot
-  #     exec npm from msys-inherited POSIX-format PATH.
-  # -skipbindings -m: skip child-process steps that fail the same way (exit status 1).
-  # Note: production builds are force-linked -H windowsgui, unsuitable for CLI console image.
+  # Wails v3 pipeline: generate Windows PE resource (.syso) via wails3, then standard go build.
   if (-not (Get-Command $WailsTool -ErrorAction SilentlyContinue)) {
-    Write-Error ("[build] wails CLI not found: '" + $WailsTool + "'. Install with: go install github.com/wailsapp/wails/v2/cmd/wails@latest")
+    Write-Error ("[build] wails3 CLI not found: '" + $WailsTool + "'. Install with: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0")
     exit 1
   }
-  Write-Host ('[build] wails build -> ' + $tmp)
-  # wails -o takes a bare filename and always writes into build/bin
-  & $WailsTool build -s -skipbindings -m -tags desktop,production -ldflags $ldflags -o ($App + '.build.exe')
+  $syso = 'rsrc_windows_amd64.syso'
+  Write-Host ('[build] wails3 generate syso -> ' + $syso)
+  & $WailsTool generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out $syso
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  try {
+    Write-Host ('[build] go build (wails v3) -> ' + $tmp)
+    & $GoTool build -buildvcs=false -tags production -ldflags $ldflags -o $tmp .
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally {
+    Remove-Item -Force -ErrorAction SilentlyContinue $syso
+  }
 } else {
   Write-Host ('[build] go build -> ' + $tmp)
-  & $GoTool build -buildvcs=false -tags desktop,production -ldflags $ldflags -o $tmp .
+  & $GoTool build -buildvcs=false -tags production -ldflags $ldflags -o $tmp .
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 if (-not (Test-Path $tmp)) {

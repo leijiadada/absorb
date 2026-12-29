@@ -91,7 +91,7 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: 版本元数据同步（wails.json / package.json / 扩展 manifest，先于扩展打包）
+      - name: 版本元数据同步（build/config.yml / info.json / package.json / 扩展 manifest，先于扩展打包）
         run: go run ./cmd/syncversion -version ${{ steps.ver.outputs.version }} -root .
 
       - name: 前端构建（供 go:embed 嵌入桌面端）
@@ -103,11 +103,11 @@ jobs:
       - name: 打包扩展内嵌资源（文档不随扩展分发）
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-extension.ps1
 
-      - name: 安装 wails CLI（桌面端官方构建管线）
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+      - name: 安装 wails3 CLI（Wails v3 官方构建工具，生成 Windows PE 资源）
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
-      - name: 构建桌面端 exe（wails 管线，含图标/PE 版本资源）
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop.ps1 -App absorb-agent-desktop -Version ${{ steps.ver.outputs.version }} -StopNames absorb-agent-desktop -Gui -UseWails -WailsTool "$(go env GOPATH)\bin\wails.exe"
+      - name: 构建桌面端 exe（Wails v3 管线，含图标/PE 版本资源）
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop.ps1 -App absorb-agent-desktop -Version ${{ steps.ver.outputs.version }} -StopNames absorb-agent-desktop -Gui -UseWails -WailsTool "$(go env GOPATH)\bin\wails3.exe"
 
       - name: 打包 WPS 加载项产物（供安装包随包分发）
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/pack-wps.ps1

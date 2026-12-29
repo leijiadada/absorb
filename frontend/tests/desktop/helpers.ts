@@ -1,6 +1,7 @@
-// 组件测试共用工具：mock window.go.main.App（Wails 注入的绑定层）+ 挂载用 router。
+// 组件测试共用工具：通过 setWailsAdapterForTest 注入 Wails v3 桩实现 + 挂载用 router。
 import { createRouter, createMemoryHistory, type Router } from 'vue-router'
 import { flushPromises } from '@vue/test-utils'
+import { setWailsAdapterForTest, type WailsAdapter } from '../../src/lib/wails'
 import type {
   Status,
   Settings,
@@ -91,11 +92,12 @@ export function makeKnowledgeSource(overrides: Partial<KnowledgeSource> = {}): K
 
 type Handlers = Record<string, (...args: any[]) => any>
 
-// mockBackend 用给定处理器替换 window.go.main.App，未指定的方法返回默认值。
-export function mockBackend(h: Handlers = {}) {
+// mockBackend 用给定处理器替换 Wails v3 运行时绑定调用，未指定的方法返回默认值。
+export function mockBackend(h: Handlers = {}, rt: Partial<WailsAdapter> = {}) {
   const status = makeStatus()
   const models: ModelConfigView[] = [makeModelConfig()]
   const base: Handlers = {
+    HideToTray: () => Promise.resolve(),
     GetStatus: () => Promise.resolve(status),
     GetSettings: () => Promise.resolve(makeSettings()),
     SaveSettings: () => Promise.resolve(),
@@ -129,7 +131,19 @@ export function mockBackend(h: Handlers = {}) {
     CancelOCRInstall: () => Promise.resolve({ state: 'not_installed', installed: false }),
     UninstallOCR: () => Promise.resolve({ state: 'not_installed', installed: false }),
   }
-  ;(window as any).go = { main: { App: { ...base, ...h } } }
+  const merged: Handlers = { ...base, ...h }
+  setWailsAdapterForTest({
+    call: <T = any>(method: string, ...args: any[]): Promise<T> => {
+      const fn = merged[method]
+      if (!fn) return Promise.reject(new Error(`unmocked Wails method: ${method}`))
+      return Promise.resolve(fn(...args)) as Promise<T>
+    },
+    onEvent: () => () => {},
+    minimiseWindow: () => {},
+    toggleMaximiseWindow: () => {},
+    openBrowserURL: () => {},
+    ...rt,
+  })
   return { status, models }
 }
 

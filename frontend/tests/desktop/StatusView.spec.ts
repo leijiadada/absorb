@@ -3,9 +3,10 @@ import { mount } from '@vue/test-utils'
 import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
 import StatusView from '../../src/views/StatusView.vue'
 import { makeStatus, mockBackend, settle, testRouter, testTokenStats } from './helpers'
+import type { WailsAdapter } from '../../src/lib/wails'
 
-function mountStatus(statusValue: ReturnType<typeof makeStatus> | null) {
-  mockBackend()
+function mountStatus(statusValue: ReturnType<typeof makeStatus> | null, rt: Partial<WailsAdapter> = {}) {
+  mockBackend({}, rt)
   const router = testRouter()
   const w = mount(StatusView, {
     global: { plugins: [router], provide: { status: ref(statusValue) } },
@@ -39,14 +40,12 @@ describe('扩展卡四态', () => {
 
   it('断开（浏览器在运行）：重新安装按钮打开商店，手动链接打开弹窗', async () => {
     const openURL = vi.fn()
-    ;(window as any).runtime = { BrowserOpenURL: openURL }
-    const w = mountStatus(makeStatus({ extState: 'disconnected' }))
+    const w = mountStatus(makeStatus({ extState: 'disconnected' }), { openBrowserURL: openURL })
     await w.findAll('button').find((b) => b.text().includes('重新安装扩展'))!.trigger('click')
     expect(openURL).toHaveBeenCalledWith(expect.stringContaining('microsoftedge.microsoft.com/addons'))
     await w.findAll('button').find((b) => b.text().includes('手动安装'))!.trigger('click')
     await settle()
     expect(w.text()).toContain('手动安装扩展')
-    ;(window as any).runtime = undefined
     w.unmount()
   })
 
@@ -76,14 +75,14 @@ describe('扩展卡四态', () => {
   it('从未连接：10s 超时后展示安装按钮，点击打开商店', async () => {
     vi.useFakeTimers()
     const openURL = vi.fn()
-    ;(window as any).runtime = { BrowserOpenURL: openURL }
-    const w = mountStatus(makeStatus({ extConnected: false, extLastSeen: 0, extState: 'never' }))
+    const w = mountStatus(makeStatus({ extConnected: false, extLastSeen: 0, extState: 'never' }), {
+      openBrowserURL: openURL,
+    })
     await vi.advanceTimersByTimeAsync(10_000)
     await nextTick()
     expect(w.text()).toContain('未连接')
     await w.find('.btn-primary').trigger('click')
     expect(openURL).toHaveBeenCalledWith(expect.stringContaining('microsoftedge.microsoft.com/addons'))
-    ;(window as any).runtime = undefined
     w.unmount()
   })
 

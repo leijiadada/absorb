@@ -1,7 +1,8 @@
 // Command syncversion 将构建版本同步到各产物的版本元数据，仅定点替换版本值以保持其余内容不变。
 //
-// 注意：build/windows/info.json 在 Wails 打包时优先级高于 wails.json；其 fixed.* 字段与
-// extension/manifest.json 均要求四段纯数字版本（goversioninfo / Chrome 约束），展示字段保留原始 semver。
+// 注意：Windows PE 版本资源由 build/windows/info.json 与 build/windows/wails.exe.manifest 经
+// wails3 generate syso 嵌入；其中 fixed.*、manifest version 与 extension/manifest.json 均要求
+// 四段纯数字版本（winres / Chrome 约束），展示字段保留原始 semver。
 package main
 
 import (
@@ -16,11 +17,11 @@ import (
 )
 
 var (
-	reProductVersion = regexp.MustCompile(`(?m)^(\s*"productVersion"\s*:\s*")([^"]*)(")`)
-	reVersion        = regexp.MustCompile(`(?m)^(\s*"version"\s*:\s*")([^"]*)(")`)
+	reConfigYAMLVersion = regexp.MustCompile(`(?m)^(\s*version\s*:\s*")([^"]*)(")`)
+	reVersion           = regexp.MustCompile(`(?m)^(\s*"version"\s*:\s*")([^"]*)(")`)
+	reManifestVersion   = regexp.MustCompile(`(?m)(<assemblyIdentity\s+type="win32"\s+name="com\.absorb\.agent"\s+version=")([^"]*)(")`)
 	// build/windows/info.json：fixed 段必须四段纯数字，info 段的展示串保留 semver。
-	// 注意该文件用 PascalCase 的 "ProductVersion"/"FileVersion"，与 wails.json 的
-	// camelCase "productVersion" 不是同一个字段，需分别匹配。
+	// 注意该文件用 PascalCase 的 "ProductVersion"/"FileVersion"，需分别匹配。
 	reFixedFileVersion    = regexp.MustCompile(`(?m)^(\s*"file_version"\s*:\s*")([^"]*)(")`)
 	reFixedProductVersion = regexp.MustCompile(`(?m)^(\s*"product_version"\s*:\s*")([^"]*)(")`)
 	reFileVersion         = regexp.MustCompile(`(?m)^(\s*"FileVersion"\s*:\s*")([^"]*)(")`)
@@ -44,15 +45,16 @@ func Sync(root, version string) (map[string]string, error) {
 		re   *regexp.Regexp
 		want string
 	}{
-		{filepath.Join("wails.json"), reProductVersion, version},
+		{filepath.Join("build", "config.yml"), reConfigYAMLVersion, version},
 		{filepath.Join("frontend", "package.json"), reVersion, version},
 		// Chrome 扩展 manifest 的 version 只能是 1-4 段点分整数，预发布用递增的第四段表达
 		{filepath.Join("extension", "manifest.json"), reVersion, four},
-		// Windows PE 版本资源（Wails 优先用该文件而非 wails.json）
+		// Windows PE 版本资源与 Win32 清单（经 wails3 generate syso 嵌入可执行文件）
 		{filepath.Join("build", "windows", "info.json"), reFixedFileVersion, four},
 		{filepath.Join("build", "windows", "info.json"), reFixedProductVersion, four},
 		{filepath.Join("build", "windows", "info.json"), reFileVersion, four},
 		{filepath.Join("build", "windows", "info.json"), reDisplayProductVer, version},
+		{filepath.Join("build", "windows", "wails.exe.manifest"), reManifestVersion, four},
 	}
 	// 同一文件多处替换需顺序执行，按文件聚合结果
 	perFile := map[string][]string{}

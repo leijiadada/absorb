@@ -3,6 +3,7 @@ import { computed, inject, onActivated, onDeactivated, onMounted, onUnmounted, r
 import { Check, Copy, Download, ExternalLink, X, ArrowRight, RefreshCw } from 'lucide-vue-next'
 import type { Status, TokenUsageStats } from '../lib/api'
 import { exportExtension, getTokenStats, openExtensionsPage } from '../lib/api'
+import { openBrowserURL } from '../lib/wails'
 import { sanitizeError } from '../lib/messages'
 
 const status = inject<Ref<Status | null>>('status')
@@ -109,11 +110,9 @@ const EXT_PAGE_URL = 'edge://extensions'
 const EXT_STORE_URL =
   'https://microsoftedge.microsoft.com/addons/detail/absorb-%E9%98%85%E8%AF%BB%E5%8A%A9%E6%89%8B/nfnkckljlhlcoppcpoiomcfhdgpmdfld'
 
-// 外链用系统浏览器打开（Wails 运行时注入，测试环境回退 window.open）
+// 外链用系统浏览器打开（Wails v3 Browser.OpenURL，非桌面环境自动回退 window.open）
 function openStore() {
-  const rt = (window as any).runtime
-  if (rt?.BrowserOpenURL) rt.BrowserOpenURL(EXT_STORE_URL)
-  else window.open(EXT_STORE_URL, '_blank')
+  openBrowserURL(EXT_STORE_URL)
 }
 
 const copied = ref(false)

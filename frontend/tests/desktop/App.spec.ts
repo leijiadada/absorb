@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import App from '../../src/App.vue'
 import { makeStatus, mockBackend, settle, testRouter } from './helpers'
+import { setWailsAdapterForTest } from '../../src/lib/wails'
 
 beforeEach(() => {
   localStorage.clear()
@@ -58,15 +59,15 @@ describe('App 布局与状态', () => {
 })
 
 describe('无边框窗口控制', () => {
-  it('最小化/最大化走 runtime，关闭走 Go 绑定 HideToTray（隐藏到托盘）', async () => {
+  it('最小化/最大化走 Wails v3 Window，关闭走 Go 绑定 HideToTray（隐藏到托盘）', async () => {
     const calls: string[] = []
-    ;(window as any).runtime = {
-      WindowMinimise: () => calls.push('min'),
-      WindowToggleMaximise: () => calls.push('max'),
-    }
-    mockBackend()
-    // mockBackend 整体替换 window.go.main.App，HideToTray 须在其后合并
-    ;(window as any).go.main.App.HideToTray = () => calls.push('tray')
+    mockBackend(
+      { HideToTray: () => calls.push('tray') },
+      {
+        minimiseWindow: () => calls.push('min'),
+        toggleMaximiseWindow: () => calls.push('max'),
+      },
+    )
     const router = testRouter()
     const w = mount(App, { global: { plugins: [router] } })
     await router.isReady()
@@ -76,20 +77,19 @@ describe('无边框窗口控制', () => {
     await w.find('button[title="关闭"]').trigger('click')
     expect(calls).toEqual(['min', 'max', 'tray'])
     w.unmount()
-    delete (window as any).runtime
-    delete (window as any).go
+    setWailsAdapterForTest(null)
   })
 
-  it('runtime/go 缺失（测试/浏览器环境）时点击不报错', async () => {
-    delete (window as any).runtime
-    delete (window as any).go
-    mockBackend()
+  it('非桌面环境调用失败时点击不报错', async () => {
+    mockBackend({ HideToTray: () => Promise.reject(new Error('offline')) })
     const router = testRouter()
     const w = mount(App, { global: { plugins: [router] } })
     await router.isReady()
     await settle()
     await w.find('button[title="关闭"]').trigger('click')
     await w.find('header').trigger('dblclick')
+    await settle()
     w.unmount()
+    setWailsAdapterForTest(null)
   })
 })
