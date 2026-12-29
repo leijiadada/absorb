@@ -8,7 +8,7 @@ const fs = require("fs");
 process.chdir(path.resolve(__dirname, ".."));
 
 const wpsjsLib = path.resolve(__dirname, "..", "node_modules", "wpsjs", "src", "lib");
-const buildMoudle = require(path.join(wpsjsLib, "build.js"));
+const buildModule = require(path.join(wpsjsLib, "build.js"));
 const publishFn = require(path.join(wpsjsLib, "publish.js"));
 
 const serverUrl = process.argv[2];
@@ -18,7 +18,7 @@ if (!serverUrl || !serverUrl.endsWith("/")) {
 }
 
 (async () => {
-  await buildMoudle.buildWithArgs({ pluginType: "online" });
+  await buildModule.buildWithArgs({ pluginType: "online" });
   const buildRoot = path.resolve(process.cwd(), "wps-addon-build");
   const ribbon = path.join(buildRoot, "ribbon.xml");
   if (!fs.existsSync(ribbon)) {

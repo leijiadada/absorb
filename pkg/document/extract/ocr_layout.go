@@ -456,11 +456,11 @@ func (g *gapTreeCtx) partitionAroundAnchors(left, right, anchors []ocrBox, depth
 		out = append(out, g.partition(r, depth)...)
 	}
 
-	for _, anc := range sortedAnchors {
-		lAbove, lBelow := splitBoxesByY(remLeft, anc.cy)
-		rAbove, rBelow := splitBoxesByY(remRight, anc.cy)
+	for _, anchor := range sortedAnchors {
+		lAbove, lBelow := splitBoxesByY(remLeft, anchor.cy)
+		rAbove, rBelow := splitBoxesByY(remRight, anchor.cy)
 		emitPair(lAbove, rAbove)
-		if s := ocrLayoutLeaf([]ocrBox{anc}, g.medH); s != "" {
+		if s := ocrLayoutLeaf([]ocrBox{anchor}, g.medH); s != "" {
 			out = append(out, s)
 		}
 		remLeft, remRight = lBelow, rBelow
