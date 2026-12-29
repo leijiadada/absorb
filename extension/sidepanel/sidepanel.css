@@ -82,11 +82,13 @@ body {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI",
     "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   font-size: 14px;
   color: var(--text);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -110,12 +112,22 @@ button {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  /* 与内容同底色，纯色遮盖滚入 header 下方的内容（无虚化、无渐隐）；
-     消息区经 .main 负 margin 上拉，z-index 保证图标浮于内容上 */
+  /* 与内容同底色，底部 12px 柔化渐隐过渡，避免文字滚入顶部被硬切 */
   background: var(--bg);
   position: relative;
   z-index: 1;
   flex-shrink: 0;
+}
+
+.app-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+  background: linear-gradient(to bottom, var(--bg), transparent);
+  pointer-events: none;
 }
 
 .header-actions {
@@ -413,7 +425,8 @@ button {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  /* 轮次间距 24px > 标题上距 20px > 段落间距 10px > 列表间距 4px（格式塔亲密性韵律） */
+  gap: 24px;
   min-height: 0;
   overflow-y: auto;
   /* 抵消 .main 的 14px 水平 padding：滚动区撑满视口让滚动条贴面板右缘，
@@ -422,10 +435,37 @@ button {
   margin-right: -14px;
   padding-left: 14px;
   padding-right: 14px;
-  /* 顶部留白 = header 高度：静止时首条内容恰好位于 header 下缘；滚动后内容穿过遮罩淡出 */
-  padding-top: var(--header-h);
+  /* 顶部留白 = header 高度 + 4px 缓冲：静止时首条内容舒展落于 header 渐隐区下 */
+  padding-top: calc(var(--header-h) + 4px);
   /* 底部呼吸带（ChatGPT 同款）：内容滚到底时与输入框之间留出余白，作"内容结束"信号 */
   padding-bottom: 80px;
+}
+
+/* 极细圆角滚动条：降低窄侧边栏边缘视觉干扰 */
+.messages::-webkit-scrollbar,
+.db-panel::-webkit-scrollbar,
+.history-list::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.messages::-webkit-scrollbar-track,
+.db-panel::-webkit-scrollbar-track,
+.history-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.messages::-webkit-scrollbar-thumb,
+.db-panel::-webkit-scrollbar-thumb,
+.history-list::-webkit-scrollbar-thumb {
+  background: rgba(29, 29, 31, 0.12);
+  border-radius: 999px;
+}
+
+.messages::-webkit-scrollbar-thumb:hover,
+.db-panel::-webkit-scrollbar-thumb:hover,
+.history-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 29, 31, 0.26);
 }
 
 .empty-tip {
@@ -527,10 +567,9 @@ button {
   gap: 4px;
 }
 
+/* 角色靠对齐方向与气泡形态清晰区隔（右黑气泡=用户，左通栏=助手），隐藏冗余文字标签省空间减噪 */
 .msg .role {
-  font-size: 11px;
-  color: var(--muted);
-  padding: 0 2px;
+  display: none;
 }
 
 .msg.user {
@@ -543,6 +582,7 @@ button {
   color: #fff;
   border-radius: 18px 18px 4px 18px;
   /* 大圆角+右下小角保留对话方向感 */
+  padding: 8px 13px;
   max-width: 85%;
   white-space: pre-wrap;
   /* 用户消息为纯文本（不走 markdown），保留换行 */
@@ -570,25 +610,23 @@ button {
   border: none;
   border-radius: 0;
   max-width: 100%;
-  padding: 4px 2px;
-  /* 正文排版对齐主流 AI 侧板（16px/1.75 中密度档）：一屏有效字数 ~400，
-     与用户气泡的 13px 形成层级区分 */
-  font-size: 16px;
-  line-height: 1.75;
+  padding: 2px;
+  /* 窄侧边栏阅读排版基准（CLREQ + Apple HIG）：14.5px / 1.68，每行 24-27 汉字，舒展耐读 */
+  font-size: 14.5px;
+  line-height: 1.68;
 }
 
 .bubble {
   padding: 6px 10px;
-  /* 用户气泡压紧（assistant 气泡在上方覆写为 4px 2px） */
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.55;
   max-width: 90%;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Markdown 渲染样式 */
 .msg.assistant .bubble p {
-  margin: 16px 0;
+  margin: 10px 0;
 }
 
 .msg.assistant .bubble p:first-child {
@@ -610,31 +648,32 @@ button {
 .msg.assistant .bubble a {
   color: var(--link);
   text-decoration: underline;
-  word-break: break-all;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .msg.assistant .bubble code {
   background: rgba(127, 127, 127, 0.1);
-  border-radius: 3px;
+  border-radius: 4px;
   padding: 1px 5px;
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  font-size: 0.92em;
+  font-size: 0.88em;
 }
 
 .msg.assistant .bubble pre {
-  margin: 16px 0;
+  margin: 12px 0;
   padding: 10px 12px;
   background: rgba(127, 127, 127, 0.07);
   border-radius: var(--radius-sm);
   overflow-x: auto;
-  line-height: 1.45;
+  line-height: 1.55;
 }
 
 .msg.assistant .bubble pre code {
   background: none;
   padding: 0;
   border-radius: 0;
-  font-size: 0.92em;
+  font-size: 12.5px;
 }
 
 /* 语法高亮代码块(IDE 卡片感):由 hljs code 自管白底+内边距,pre 只包边框 */
@@ -649,8 +688,8 @@ button {
   padding: 10px 12px;
   background: var(--surface);
   border-radius: var(--radius-sm);
-  font-size: 0.92em;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 /* 语法高亮代码块：上下两段（工具条标签+按钮行 + 代码），复制按钮右上角、无边框 */
@@ -658,8 +697,16 @@ button {
   position: relative;
   display: flex;
   flex-direction: column;
-  margin: 0;
+  margin: 10px 0;
   padding: 0;
+}
+
+.msg.assistant .bubble pre.code-block:first-child {
+  margin-top: 0;
+}
+
+.msg.assistant .bubble pre.code-block:last-child {
+  margin-bottom: 0;
 }
 
 /* 工具条：独占一行，作为按钮/标签定位基准，不干扰代码行高 */
@@ -717,74 +764,98 @@ button {
 
 .msg.assistant .bubble ul,
 .msg.assistant .bubble ol {
-  margin: 12px 0 16px;
-  padding-left: 1.6em;
+  margin: 8px 0 12px;
+  padding-left: 1.35em;
 }
 
 .msg.assistant .bubble li {
-  margin: 8px 0;
+  margin: 4px 0;
+}
+
+.msg.assistant .bubble li > ul,
+.msg.assistant .bubble li > ol {
+  margin: 4px 0;
 }
 
 .msg.assistant .bubble blockquote {
-  margin: 16px 0;
-  padding: 4px 0 4px 12px;
-  border-left: 3px solid var(--border-strong);
+  margin: 10px 0;
+  padding: 3px 0 3px 12px;
+  border-left: 2.5px solid var(--border-strong);
+  font-size: 13.5px;
+  line-height: 1.65;
   color: var(--text-2);
 }
 
 .msg.assistant .bubble blockquote p {
-  margin: 8px 0;
+  margin: 6px 0;
 }
 
 .msg.assistant .bubble h1,
 .msg.assistant .bubble h2,
 .msg.assistant .bubble h3,
 .msg.assistant .bubble h4 {
-  margin: 20px 0 8px;
+  margin: 20px 0 6px;
   font-weight: 600;
   line-height: 1.4;
+  letter-spacing: -0.01em;
 }
 
-/* 侧板级标题克制：h3 与正文同字号靠字重区分，h1 罕见保底 */
+.msg.assistant .bubble h1:first-child,
+.msg.assistant .bubble h2:first-child,
+.msg.assistant .bubble h3:first-child,
+.msg.assistant .bubble h4:first-child {
+  margin-top: 0;
+}
+
+/* 侧板级标题阶梯（对齐 14.5px 正文，上松下紧归属下文） */
 .msg.assistant .bubble h1 {
-  font-size: 20px;
+  font-size: 17.5px;
 }
 
 .msg.assistant .bubble h2 {
-  font-size: 18px;
-}
-
-.msg.assistant .bubble h3 {
   font-size: 16px;
 }
 
+.msg.assistant .bubble h3 {
+  font-size: 14.5px;
+}
+
 .msg.assistant .bubble h4 {
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .msg.assistant .bubble hr {
-  margin: 16px 0;
+  margin: 14px 0;
   border: none;
   border-top: 1px solid var(--border);
 }
 
+/* 窄栏表格：横向可滚 + 表头不换行 + 12.5px 紧凑字号，彻底避免多列表格被挤成竖条 */
 .msg.assistant .bubble table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
   border-collapse: collapse;
-  margin: 16px 0;
-  font-size: 0.92em;
+  margin: 12px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
   width: 100%;
 }
 
 .msg.assistant .bubble th,
 .msg.assistant .bubble td {
   border: 1px solid var(--border);
-  padding: 6px 10px;
+  padding: 6px 9px;
   text-align: left;
+  vertical-align: top;
+  min-width: 72px;
 }
 
 .msg.assistant .bubble th {
-  background: rgba(127, 127, 127, 0.07);
+  background: var(--primary-soft);
   font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
 .msg.assistant .bubble img {
@@ -989,18 +1060,26 @@ button {
 }
 
 /* ---------- Reasoning & Multi-Step Process Timeline(思考与查阅过程折叠块) ---------- */
+/* 收起态极简无底色触发行（减噪，类似 Claude/ChatGPT）；展开后呈现浅灰时间线卡片 */
 .reasoning {
-  margin: 2px 2px 8px;
-  padding: 6px 10px;
-  background: rgba(127, 127, 127, 0.07);
-  border-left: 2px solid rgba(127, 127, 127, 0.35);
-  border-radius: 4px;
+  margin: 0 2px 6px;
+  padding: 2px 0;
+  background: transparent;
+  border-left: none;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   color: var(--muted);
   line-height: 1.55;
 }
 
-.reasoning.is-live {
+.reasoning[open] {
+  margin: 2px 2px 10px;
+  padding: 7px 10px;
+  background: rgba(127, 127, 127, 0.06);
+  border-left: 2px solid rgba(127, 127, 127, 0.3);
+}
+
+.reasoning[open].is-live {
   border-left-color: var(--primary);
 }
 
@@ -1192,7 +1271,7 @@ button {
 .composer {
   flex-shrink: 0;
   margin: 0 14px 12px;
-  padding: 0 8px 8px 12px;
+  padding: 10px 10px 8px 14px;
   background: var(--surface);
   border: none;
   border-radius: 22px;
@@ -1220,8 +1299,8 @@ button {
   border-radius: 0;
   padding: 8px 10px;
   font-family: inherit;
-  font-size: 16px;
-  line-height: 2.5;
+  font-size: 14px;
+  line-height: 1.6;
   color: var(--text);
   background: transparent;
   /* 背景由 input-shell 统一 */
@@ -1235,7 +1314,8 @@ button {
 
 /* 卡片自身已有内边距，输入框不再另留一圈，划词标签才和左下角图片对齐 */
 .composer #questionInput {
-  padding: 2px 4px 2px 0;
+  min-height: 24px;
+  padding: 0 4px 0 0;
 }
 
 .composer-actions {

@@ -39,7 +39,8 @@
   border: none;
   border-radius: 0;
   max-width: 100%;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.65;
 }
 
 /* ---------- 头部 / 导语 ---------- */
@@ -51,9 +52,10 @@
 
 .absorb-visual .av-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--av-text);
+  letter-spacing: -0.01em;
 }
 
 .absorb-visual .av-subtitle {
@@ -104,7 +106,7 @@
 
 .absorb-visual .av-panel-title {
   margin: 0 0 var(--sp-2);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--av-text);
 }
@@ -126,7 +128,8 @@
   display: block;          /* 窄面板横向滚动而非撑破（panel-responsive-width） */
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .absorb-visual th,
@@ -172,7 +175,8 @@
   border-radius: var(--av-radius);
   background: var(--av-surface-muted);
   border: 1px solid var(--av-border);
-  font-size: 12.5px;
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
 .absorb-visual .av-callout-tip {
