@@ -1,15 +1,15 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "channel": "stable",
-  "published_at": "2026-12-08T02:53:49Z",
+  "published_at": "2026-12-29T12:28:53Z",
   "minimum_version": "0.4.0",
   "notes_url": "https://github.com/leijiadada/absorb/releases",
   "artifacts": [
     {
-      "name": "absorb-agent-setup-0.3.0-x64.exe",
-      "url": "https://github.com/leijiadada/absorb/releases/download/v0.3.0/absorb-agent-setup-0.3.0-x64.exe",
-      "sha256": "323773827a09715494d7ce492b097cef8129add898b0774ddd23169031362b75",
-      "size": 22766553
+      "name": "absorb-agent-setup-0.4.0-x64.exe",
+      "url": "https://github.com/leijiadada/absorb/releases/download/v0.4.0/absorb-agent-setup-0.4.0-x64.exe",
+      "sha256": "3eec91274490cd2cc6dc50ef7d9a1de8ce5463abc77879dc6ab05b0be8b94129",
+      "size": 23061126
     }
   ]
 }
