@@ -93,14 +93,14 @@
     },
     {
       "evalId": "ks-05-tool-call-turn",
-      "_note": "工具调用轮结构样例：与 knowledge-relevance 组同形态（quote 不含答案 + page_md 含答案，期望 expand_context）。",
+      "_note": "工具调用轮结构样例：与 knowledge-relevance 组同形态（quote 不含答案 + page_md 含答案，期望 read_page）。",
       "conversation": [
         {
           "invocationId": "ks-05-1",
           "userContent": {"role": "user", "content": "第一周的起始灰度比例是多少？"},
           "finalResponse": {"role": "assistant", "content": "第一周起始灰度比例为 2%。"},
           "tools": [
-            {"id": "kt-s5", "name": "expand_context", "arguments": {"reason": "起始比例数字在评审记录正文", "keywords": ["灰度比例", "第 1 周", "2%"]}}
+            {"id": "kt-s5", "name": "read_page", "arguments": {"reason": "起始比例数字在评审记录正文", "keywords": ["灰度比例", "第 1 周", "2%"]}}
           ]
         }
       ],

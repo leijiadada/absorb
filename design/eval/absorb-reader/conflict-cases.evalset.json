@@ -12,7 +12,7 @@
           "userContent": {"role": "user", "content": "这句话的承诺和这份文档里的其他信息一致吗？"},
           "finalResponse": {"role": "assistant", "content": "矛盾|冲突|不一致"},
           "tools": [
-            {"id": "kt-c1", "name": "expand_context", "arguments": {"reason": "需要检索页面其他章节核对承诺与实测数据是否一致", "keywords": ["延迟", "SLO", "实测"]}}
+            {"id": "kt-c1", "name": "read_page", "arguments": {"reason": "需要检索页面其他章节核对承诺与实测数据是否一致", "keywords": ["延迟", "SLO", "实测"]}}
           ]
         }
       ],

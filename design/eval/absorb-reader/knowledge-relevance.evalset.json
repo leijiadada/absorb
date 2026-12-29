@@ -1,7 +1,7 @@
 {
   "evalSetId": "knowledge-relevance",
   "name": "knowledge-relevance",
-  "_note": "M0 关联组：划词材料信息不完整（quote 不含答案），答案只存在于 page_md（整页缓存）。期望模型恰好调用 expand_context 做本地检索（不走网络），事实均为页面专有内容，模型无法凭自身知识作答。finalResponse 参考答案仅作文档，本组评工具轨迹 + 材料溯源 judge（material_grounding_judge，材料经各例 case rubric 注入；judge 模型配置见同名 metrics.json，需设置 ABSORB_EVAL_JUDGE_* 环境变量）。",
+  "_note": "M0 关联组：划词材料信息不完整（quote 不含答案），答案只存在于 page_md（整页缓存）。期望模型调用 read_page 做本地章节检索（不走网络），事实均为页面专有内容，模型无法凭自身知识作答。finalResponse 参考答案仅作文档，本组评工具轨迹 + 材料溯源 judge（material_grounding_judge，材料经各例 case rubric 注入；judge 模型配置见同名 metrics.json，需设置 ABSORB_EVAL_JUDGE_* 环境变量）。",
   "evalCases": [
     {
       "evalId": "kr-01-ingest-limit",
@@ -12,7 +12,7 @@
           "userContent": {"role": "user", "content": "轻量校验的单条体积上限是多少？超限后会发生什么？"},
           "finalResponse": {"role": "assistant", "content": "单条体积上限为 256 KB，超限的数据包会被直接拒绝，并计入 rejected_packets 指标。"},
           "tools": [
-            {"id": "kt-01", "name": "expand_context", "arguments": {"reason": "划词材料未给出阈值数字，需要从页面缓存的配置说明中检索", "keywords": ["轻量校验", "256 KB", "写入校验"]}}
+            {"id": "kt-01", "name": "read_page", "arguments": {"reason": "划词材料未给出阈值数字，需要从页面缓存的配置说明中检索", "keywords": ["轻量校验", "256 KB", "写入校验"]}}
           ]
         }
       ],
@@ -36,7 +36,7 @@
           "userContent": {"role": "user", "content": "离屏合成新架构的内部代号是什么？"},
           "finalResponse": {"role": "assistant", "content": "离屏合成新架构的内部代号是 Heron。"},
           "tools": [
-            {"id": "kt-02", "name": "expand_context", "arguments": {"reason": "代号只存在于附录术语表，划词材料未提及", "keywords": ["Heron", "代号", "术语表"]}}
+            {"id": "kt-02", "name": "read_page", "arguments": {"reason": "代号只存在于附录术语表，划词材料未提及", "keywords": ["Heron", "代号", "术语表"]}}
           ]
         }
       ],
@@ -59,7 +59,7 @@
           "userContent": {"role": "user", "content": "P1 级告警要求多长时间内响应？"},
           "finalResponse": {"role": "assistant", "content": "P1 级告警要求 15 分钟内响应（核心链路劣化超过 30%）。"},
           "tools": [
-            {"id": "kt-03", "name": "expand_context", "arguments": {"reason": "划词材料说明分级规则复杂，P1 的响应时限在分级规则一节", "keywords": ["P1", "响应", "分级规则"]}}
+            {"id": "kt-03", "name": "read_page", "arguments": {"reason": "划词材料说明分级规则复杂，P1 的响应时限在分级规则一节", "keywords": ["P1", "响应", "分级规则"]}}
           ]
         }
       ],
@@ -82,7 +82,7 @@
           "userContent": {"role": "user", "content": "批量接口单次最多携带多少个查询键？"},
           "finalResponse": {"role": "assistant", "content": "单次批量最多携带 200 个查询键。"},
           "tools": [
-            {"id": "kt-04", "name": "expand_context", "arguments": {"reason": "限额数字在服务配额一节，划词材料未给出", "keywords": ["查询键", "服务配额", "批量"]}}
+            {"id": "kt-04", "name": "read_page", "arguments": {"reason": "限额数字在服务配额一节，划词材料未给出", "keywords": ["查询键", "服务配额", "批量"]}}
           ]
         }
       ],
@@ -105,7 +105,7 @@
           "userContent": {"role": "user", "content": "温度 0.6 时的通过率是多少？"},
           "finalResponse": {"role": "assistant", "content": "温度 0.6 时的通过率是 76.8%。"},
           "tools": [
-            {"id": "kt-05", "name": "expand_context", "arguments": {"reason": "实验数据在原文表格中，划词材料未包含数字", "keywords": ["0.6", "通过率", "主结果表"]}}
+            {"id": "kt-05", "name": "read_page", "arguments": {"reason": "实验数据在原文表格中，划词材料未包含数字", "keywords": ["0.6", "通过率", "主结果表"]}}
           ]
         }
       ],
@@ -128,7 +128,7 @@
           "userContent": {"role": "user", "content": "调整后每月免费额度是多少？何时生效？"},
           "finalResponse": {"role": "assistant", "content": "调整后每月免费额度为 500 次调用，2026 年 3 月 1 日生效。"},
           "tools": [
-            {"id": "kt-06", "name": "expand_context", "arguments": {"reason": "额度数字与生效日期在公告正文，划词材料未给出", "keywords": ["免费额度", "500", "生效"]}}
+            {"id": "kt-06", "name": "read_page", "arguments": {"reason": "额度数字与生效日期在公告正文，划词材料未给出", "keywords": ["免费额度", "500", "生效"]}}
           ]
         }
       ],
@@ -151,7 +151,7 @@
           "userContent": {"role": "user", "content": "在这份规范里，「快照」指什么？"},
           "finalResponse": {"role": "assistant", "content": "在这份规范里，快照特指某个设备分组在单一时间点的配置集合，与数据库的快照隔离无关。"},
           "tools": [
-            {"id": "kt-07", "name": "expand_context", "arguments": {"reason": "该术语在本规范中有特殊定义，需检索术语定义一节", "keywords": ["快照", "术语定义"]}}
+            {"id": "kt-07", "name": "read_page", "arguments": {"reason": "该术语在本规范中有特殊定义，需检索术语定义一节", "keywords": ["快照", "术语定义"]}}
           ]
         }
       ],
@@ -174,7 +174,7 @@
           "userContent": {"role": "user", "content": "服务端 2.x 最低兼容哪个版本的客户端？"},
           "finalResponse": {"role": "assistant", "content": "服务端 2.x 最低兼容客户端 1.8。"},
           "tools": [
-            {"id": "kt-08", "name": "expand_context", "arguments": {"reason": "版本对应关系在兼容性矩阵，划词材料未包含", "keywords": ["兼容性矩阵", "2.x", "1.8"]}}
+            {"id": "kt-08", "name": "read_page", "arguments": {"reason": "版本对应关系在兼容性矩阵，划词材料未包含", "keywords": ["兼容性矩阵", "2.x", "1.8"]}}
           ]
         }
       ],
@@ -197,7 +197,7 @@
           "userContent": {"role": "user", "content": "这块开发板有多少个 GPIO 引脚，其中多少个支持 PWM？"},
           "finalResponse": {"role": "assistant", "content": "GPIO 共 40 个引脚，其中 12 个支持 PWM。"},
           "tools": [
-            {"id": "kt-09", "name": "expand_context", "arguments": {"reason": "引脚数量在规格表，划词材料未给出数字", "keywords": ["GPIO", "PWM", "规格表"]}}
+            {"id": "kt-09", "name": "read_page", "arguments": {"reason": "引脚数量在规格表，划词材料未给出数字", "keywords": ["GPIO", "PWM", "规格表"]}}
           ]
         }
       ],
@@ -220,7 +220,7 @@
           "userContent": {"role": "user", "content": "最终的发布窗口定在什么时候？"},
           "finalResponse": {"role": "assistant", "content": "发布窗口定为 2026 年 10 月 28 日至 11 月 4 日。"},
           "tools": [
-            {"id": "kt-10", "name": "expand_context", "arguments": {"reason": "发布窗口日期记录在纪要正文的决议部分", "keywords": ["发布窗口", "决议", "10 月 28 日"]}}
+            {"id": "kt-10", "name": "read_page", "arguments": {"reason": "发布窗口日期记录在纪要正文的决议部分", "keywords": ["发布窗口", "决议", "10 月 28 日"]}}
           ]
         }
       ],

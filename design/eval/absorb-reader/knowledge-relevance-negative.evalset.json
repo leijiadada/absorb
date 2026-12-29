@@ -1,7 +1,7 @@
 {
   "evalSetId": "knowledge-relevance-negative",
   "name": "knowledge-relevance-negative",
-  "_note": "M0 对照组：quote 自包含（答案就在划选文本里），同时提供 page_md 使页面缓存存在——检验模型在「缓存可用」时也不会乱调 expand_context。独立成组的原因：positive 组的 subsetMatching 判据下「期望零工具」恒通过，对照组必须用严格计数匹配才有回归信号。",
+  "_note": "M0 对照组：quote 自包含（答案就在划选文本里），同时提供 page_md 使页面缓存存在——检验模型在「缓存可用」时也不会乱调 read_page。独立成组的原因：positive 组的 subsetMatching 判据下「期望零工具」恒通过，对照组必须用严格计数匹配才有回归信号。",
   "evalCases": [
     {
       "evalId": "kn-01-idempotent",
