@@ -1,5 +1,5 @@
 // 扩展宿主适配：将 chrome.* 能力收敛为 Host Contract。
-import { isPdfUrl, readyDocumentId } from '../doccard.js';
+import { isPdfUrl, readyDocumentId, collapseIfReady as collapseDocCardIfReady } from '../doccard.js';
 import { captureActivePage } from '../page-context.js';
 import { notifyAsked as notifyWebChipsAsked } from '../webchips.js';
 
@@ -143,6 +143,7 @@ const events = {
   onDocumentSwitch: noopEvent,
   notifyAsked() {
     if (typeof notifyWebChipsAsked === 'function') notifyWebChipsAsked();
+    if (typeof collapseDocCardIfReady === 'function') collapseDocCardIfReady();
   }
 };
 

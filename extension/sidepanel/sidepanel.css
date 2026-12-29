@@ -108,7 +108,7 @@ button {
    单行工具条：品牌由系统标题栏承担，页面内不放 logo，仅右侧操作按钮 */
 .app-header {
   height: var(--header-h);
-  padding: 0 14px;
+  padding: 0 18px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -232,10 +232,42 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  position: relative;
   /* 上拉至 header 下方：负 margin 让消息滚动区顶端与视口顶对齐，内容得以滚入 header 渐隐遮罩下 */
   margin-top: calc(-1 * var(--header-h));
-  padding: 0 14px 12px;
+  padding: 0 18px 12px;
   min-height: 0;
+}
+
+/* 回到底部悬浮圆钮（ChatGPT 同款居中定位，仅远离底部时显现） */
+.scroll-bottom-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 12;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .09);
+  cursor: pointer;
+  transition: background-color .15s var(--ease), transform .15s var(--ease), box-shadow .15s var(--ease);
+}
+
+.scroll-bottom-btn:hover {
+  background: var(--bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .13);
+}
+
+.scroll-bottom-btn:active {
+  transform: translateX(-50%) scale(.94);
 }
 
 /* ---------- 输入共框:可编辑(chip 划词标签内嵌) ---------- */
@@ -425,20 +457,20 @@ button {
   flex: 1;
   display: flex;
   flex-direction: column;
-  /* 轮次间距 24px > 标题上距 20px > 段落间距 10px > 列表间距 4px（格式塔亲密性韵律） */
-  gap: 24px;
+  /* 舒展阅读档垂直韵律：轮次 28px > 标题上距 28px > 段落 14px > 列表 8px */
+  gap: 28px;
   min-height: 0;
   overflow-y: auto;
-  /* 抵消 .main 的 14px 水平 padding：滚动区撑满视口让滚动条贴面板右缘，
-     内容缩进由自身左右 padding 补偿（文字位置与之前一致） */
-  margin-left: -14px;
-  margin-right: -14px;
-  padding-left: 14px;
-  padding-right: 14px;
-  /* 顶部留白 = header 高度 + 4px 缓冲：静止时首条内容舒展落于 header 渐隐区下 */
-  padding-top: calc(var(--header-h) + 4px);
+  /* 抵消 .main 的 18px 水平 padding：滚动区撑满视口让滚动条贴面板右缘，
+     内容缩进由自身左右 padding 补偿（两侧留白更宽裕不贴边） */
+  margin-left: -18px;
+  margin-right: -18px;
+  padding-left: 18px;
+  padding-right: 18px;
+  /* 顶部留白 = header 高度 + 6px 缓冲：静止时首条内容舒展落于 header 渐隐区下 */
+  padding-top: calc(var(--header-h) + 6px);
   /* 底部呼吸带（ChatGPT 同款）：内容滚到底时与输入框之间留出余白，作"内容结束"信号 */
-  padding-bottom: 80px;
+  padding-bottom: 84px;
 }
 
 /* 极细圆角滚动条：降低窄侧边栏边缘视觉干扰 */
@@ -610,10 +642,10 @@ button {
   border: none;
   border-radius: 0;
   max-width: 100%;
-  padding: 2px;
-  /* 窄侧边栏阅读排版基准（CLREQ + Apple HIG）：14.5px / 1.68，每行 24-27 汉字，舒展耐读 */
+  padding: 2px 0;
+  /* 舒展阅读档（对齐 ChatGPT 侧栏呼吸感）：14.5px / 1.76，行间透亮低密度不累眼 */
   font-size: 14.5px;
-  line-height: 1.68;
+  line-height: 1.76;
 }
 
 .bubble {
@@ -626,7 +658,7 @@ button {
 
 /* Markdown 渲染样式 */
 .msg.assistant .bubble p {
-  margin: 10px 0;
+  margin: 14px 0;
 }
 
 .msg.assistant .bubble p:first-child {
@@ -697,7 +729,7 @@ button {
   position: relative;
   display: flex;
   flex-direction: column;
-  margin: 10px 0;
+  margin: 14px 0;
   padding: 0;
 }
 
@@ -764,37 +796,37 @@ button {
 
 .msg.assistant .bubble ul,
 .msg.assistant .bubble ol {
-  margin: 8px 0 12px;
-  padding-left: 1.35em;
+  margin: 10px 0 16px;
+  padding-left: 1.45em;
 }
 
 .msg.assistant .bubble li {
-  margin: 4px 0;
+  margin: 8px 0;
 }
 
 .msg.assistant .bubble li > ul,
 .msg.assistant .bubble li > ol {
-  margin: 4px 0;
+  margin: 6px 0;
 }
 
 .msg.assistant .bubble blockquote {
-  margin: 10px 0;
-  padding: 3px 0 3px 12px;
+  margin: 14px 0;
+  padding: 4px 0 4px 14px;
   border-left: 2.5px solid var(--border-strong);
   font-size: 13.5px;
-  line-height: 1.65;
+  line-height: 1.7;
   color: var(--text-2);
 }
 
 .msg.assistant .bubble blockquote p {
-  margin: 6px 0;
+  margin: 8px 0;
 }
 
 .msg.assistant .bubble h1,
 .msg.assistant .bubble h2,
 .msg.assistant .bubble h3,
 .msg.assistant .bubble h4 {
-  margin: 20px 0 6px;
+  margin: 28px 0 10px;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: -0.01em;
@@ -807,54 +839,65 @@ button {
   margin-top: 0;
 }
 
-/* 侧板级标题阶梯（对齐 14.5px 正文，上松下紧归属下文） */
+/* 侧板级标题阶梯（对齐 14.5px 舒展阅读档，上松下紧开新节） */
 .msg.assistant .bubble h1 {
-  font-size: 17.5px;
+  font-size: 18px;
 }
 
 .msg.assistant .bubble h2 {
-  font-size: 16px;
+  font-size: 16.5px;
 }
 
 .msg.assistant .bubble h3 {
-  font-size: 14.5px;
+  font-size: 15px;
 }
 
 .msg.assistant .bubble h4 {
-  font-size: 14px;
+  font-size: 14.5px;
 }
 
 .msg.assistant .bubble hr {
-  margin: 14px 0;
+  margin: 20px 0;
   border: none;
   border-top: 1px solid var(--border);
 }
 
-/* 窄栏表格：横向可滚 + 表头不换行 + 12.5px 紧凑字号，彻底避免多列表格被挤成竖条 */
+/* 极简三线轻表格（无竖线、无外框、无灰底表头、宽行距，ChatGPT 同款空气感） */
 .msg.assistant .bubble table {
   display: block;
   overflow-x: auto;
   max-width: 100%;
   border-collapse: collapse;
-  margin: 12px 0;
-  font-size: 12.5px;
-  line-height: 1.5;
+  margin: 16px 0;
+  font-size: 13.5px;
+  line-height: 1.6;
   width: 100%;
 }
 
 .msg.assistant .bubble th,
 .msg.assistant .bubble td {
-  border: 1px solid var(--border);
-  padding: 6px 9px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: 10px 14px 10px 0;
   text-align: left;
   vertical-align: top;
-  min-width: 72px;
+  min-width: 64px;
+}
+
+.msg.assistant .bubble th:last-child,
+.msg.assistant .bubble td:last-child {
+  padding-right: 0;
+}
+
+.msg.assistant .bubble tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .msg.assistant .bubble th {
-  background: var(--primary-soft);
+  background: transparent;
+  border-bottom: 1px solid var(--border-strong);
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text);
   white-space: nowrap;
 }
 
@@ -1263,6 +1306,45 @@ button {
   font-size: 12px;
   color: var(--muted);
   font-weight: 500;
+}
+
+/* 助手消息底部轻量操作栏（复制全文）：低存在感，悬停清晰可点 */
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.msg-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity .15s var(--ease), background-color .15s var(--ease), color .15s var(--ease);
+}
+
+.msg-copy:hover {
+  opacity: 1;
+  color: var(--text);
+  background: rgba(0, 0, 0, .06);
+}
+
+.msg-copy.done {
+  opacity: 1;
+  color: #1f883d;
+}
+
+.msg-copy svg {
+  display: block;
 }
 
 /* ---------- Composer ----------

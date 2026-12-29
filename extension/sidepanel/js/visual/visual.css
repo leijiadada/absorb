@@ -40,7 +40,7 @@
   border-radius: 0;
   max-width: 100%;
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.72;
 }
 
 /* ---------- 头部 / 导语 ---------- */
@@ -128,22 +128,33 @@
   display: block;          /* 窄面板横向滚动而非撑破（panel-responsive-width） */
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .absorb-visual th,
 .absorb-visual td {
-  padding: 5px 8px;
-  border: 1px solid var(--av-border);
+  padding: 8px 12px 8px 0;
+  border: none;
+  border-bottom: 1px solid var(--av-border);
   text-align: left;
   vertical-align: top;
 }
 
+.absorb-visual th:last-child,
+.absorb-visual td:last-child {
+  padding-right: 0;
+}
+
+.absorb-visual tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .absorb-visual th {
-  background: var(--av-surface-muted);
+  background: transparent;
+  border-bottom: 1px solid var(--av-border-strong);
   font-weight: 600;
-  color: var(--av-text-2);
+  color: var(--av-text);
   white-space: nowrap;
 }
 

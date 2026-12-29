@@ -90,6 +90,15 @@ export async function readyDocumentId(url) {
   return '';
 }
 
+// 提问时自动收起已就绪文档卡，把阅读区空间还给对话流（未读取 / 扫描件选页 / 前台 OCR 态保持展开）
+export function collapseIfReady() {
+  if (!_current || !_expanded) return;
+  if (docState(_current.url) === 'ready') {
+    _expanded = false;
+    render();
+  }
+}
+
 // ---------- 读取中 / OCR 进行中（内存态） ----------
 let _reading = null; // { url, step: 1|2|3 } 同时只允许一份文档在读取
 let _ocr = null;     // { seq, url, mode: 'downloading'|'installing'|'ocr', background, jobId, phase, currentPage, donePages, totalTargetPages, totalRecognizedPages, percent, etaSec, canceled, abortCtrl }

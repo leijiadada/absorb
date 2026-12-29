@@ -277,6 +277,7 @@ function closeLightbox() {
 export const $ = (id) => document.getElementById(id);
 export const els = {
   messages: $('messages'),
+  scrollBottomBtn: $('scrollBottomBtn'),
   dock: $('dock'),
   emptyTip: $('emptyTip'),
   questionInput: $('questionInput'),
@@ -618,6 +619,37 @@ export function buildProcessDetails(steps, processDurationMs, legacyReasoning) {
   return details;
 }
 
+// 助手消息原始 Markdown 正文映射（供左下角一键复制，避免把全文塞入 DOM 属性或混入思考/关联卡）
+const _msgCopyTexts = new WeakMap();
+
+export function getMsgCopyText(msgNode) {
+  if (!msgNode) return '';
+  return _msgCopyTexts.get(msgNode) || '';
+}
+
+// 在助手消息正文下方挂载轻量操作栏（复制全文）；插在 .bubble 之后、.assoc-card 之前
+export function attachMsgActions(msgNode, rawContent) {
+  const text = String(rawContent || '').trim();
+  if (!msgNode || !text) return;
+  _msgCopyTexts.set(msgNode, text);
+  if (msgNode.querySelector('.msg-actions')) return;
+  const bar = document.createElement('div');
+  bar.className = 'msg-actions';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'msg-copy';
+  btn.title = t('copy.copyMsg');
+  btn.setAttribute('aria-label', t('copy.copyMsg'));
+  btn.innerHTML = ICON_COPY;
+  bar.appendChild(btn);
+  const bubble = msgNode.querySelector('.bubble');
+  if (bubble && bubble.nextSibling) {
+    msgNode.insertBefore(bar, bubble.nextSibling);
+  } else {
+    msgNode.appendChild(bar);
+  }
+}
+
 export function buildMsgNode(role, content, streaming = false, context = null, reasoning = null, stopped = false, images = null, steps = null, processDurationMs = 0) {
   const wrap = document.createElement('div');
   wrap.className = `msg ${role}${streaming ? ' streaming' : ''}`;
@@ -737,11 +769,15 @@ export function buildMsgNode(role, content, streaming = false, context = null, r
     bubble.appendChild(mark);
   }
   wrap.appendChild(bubble);
+  if (role === 'assistant' && !streaming && String(content || '').trim()) {
+    attachMsgActions(wrap, content);
+  }
   return wrap;
 }
 
 export function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
+  updateScrollBottomBtn();
 }
 
 // 是否粘在底部附近（用于智能跟随：用户滚上看历史时不强制拉回）
@@ -749,6 +785,14 @@ const SNAP_THRESHOLD = 80;
 export function isNearBottom() {
   const el = els.messages;
   return el.scrollHeight - el.scrollTop - el.clientHeight < SNAP_THRESHOLD;
+}
+
+// 远离底部时展示居中悬浮「回到底部」圆钮（容错无该按钮的宿主，如 WPS）
+export function updateScrollBottomBtn() {
+  const btn = els.scrollBottomBtn;
+  if (!btn || !els.messages) return;
+  const dist = els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight;
+  btn.hidden = dist < 120;
 }
 
 // 提问按钮双态:空闲=向上箭头 SVG(同形于参考设计,粗描边+currentColor 随状态适配);流式中=停止方块(红,可点触发 abort)

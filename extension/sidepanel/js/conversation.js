@@ -14,7 +14,7 @@ import {
   els, buildMsgNode, createProcessStepEl, formatProcessSec, formatProcessSummary,
   renderMarkdown, renderAssistantContent, decorateMermaid, renderComposerChips, appendNewQuoteChip, chipText, updatePlaceholder,
   renderMessages, renderHistoryList, serializeComposer, syncDraft,
-  scrollToBottom, isNearBottom, updateAskBtn, showToast, hideToast
+  scrollToBottom, isNearBottom, updateScrollBottomBtn, updateAskBtn, attachMsgActions, showToast, hideToast
 } from './render.js';
 
 
@@ -597,6 +597,7 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     cur.bubble.appendChild(renderAssistantContent(cur.msg.content, s.sessionId, { highlight: final, final }));
     if (cur.caret) cur.bubble.appendChild(cur.caret);
     if (stick) scrollToBottom();
+    else updateScrollBottomBtn();
   };
   const scheduleStreamRender = () => {
     if (renderTimer || req.invalidated) return;
@@ -610,8 +611,12 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
     renderStream(true);
     cur.node.classList.remove('streaming');
     if (cur.caret) cur.caret.remove();
+    if (cur.msg.content && cur.msg.content.trim()) {
+      attachMsgActions(cur.node, cur.msg.content);
+    }
     cur = createBubble();
     if (stick) scrollToBottom();
+    else updateScrollBottomBtn();
   };
   // 智能粘底:每个 token 渲染时实时判断滚动位置——
   // 输出中途上滑超 80px 即停止跟随,滚回底部自动恢复;强制 reflow 每 token 本就发生(读 scrollHeight),无新增开销
@@ -846,10 +851,14 @@ export async function streamAssistantReply(s, question, sendQ, ctxQuotes, page, 
   cur.node.classList.remove('streaming');
   const c = cur.node.querySelector('.stream-caret');
   if (c) c.remove();
+  if (cur.msg.content && cur.msg.content.trim()) {
+    attachMsgActions(cur.node, cur.msg.content);
+  }
   // 流式结束：mermaid 代码块此时语法已完整，替换为 SVG 图（失败降级保持代码块）
   decorateMermaid(cur.bubble);
   // 终帧长高后补滚底（关联卡片/知识条/mermaid 插在末次 token 滚动之后）
   if (follow) scrollToBottom();
+  else updateScrollBottomBtn();
 
   // 断流恢复:流中断开(未收到 done)→ 半截回答尾部提供手动重试。
   // 不自动重发(防消息重复/重复计费);重试移除半截 assistant 后原样重发该问题

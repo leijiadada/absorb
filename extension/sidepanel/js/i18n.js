@@ -206,10 +206,12 @@ const zh = {
     reconnect: '重连',
     newSession: '新会话',
     continue: '继续',
+    scrollBottom: '回到底部',
   },
   // 代码块复制
   copy: {
     copy: '复制',
+    copyMsg: '复制全文',
     copied: '✓ 已复制',
   },
   // 图表全屏查看器
@@ -459,9 +461,11 @@ const en = {
     reconnect: 'Reconnect',
     newSession: 'New session',
     continue: 'Continue',
+    scrollBottom: 'Scroll to bottom',
   },
   copy: {
     copy: 'Copy',
+    copyMsg: 'Copy response',
     copied: '✓ Copied',
   },
   lightbox: {

@@ -5,8 +5,8 @@ import {
 } from './state.js';
 import {
   els, renderComposerChips, appendNewQuoteChip, renderMessages, renderHistoryList,
-  updateAskBtn, updatePlaceholder, placeCaretAtEnd, restoreDraft, syncDraft,
-  ICON_COPY, ICON_CHECK, openLightbox, showToast
+  updateAskBtn, updatePlaceholder, updateScrollBottomBtn, placeCaretAtEnd, restoreDraft, syncDraft,
+  ICON_COPY, ICON_CHECK, getMsgCopyText, openLightbox, showToast
 } from './render.js';
 import { t, applyDomI18n, initI18n } from './i18n.js';
 import { getBridgePort } from './net.js';
@@ -93,6 +93,16 @@ function bindDomEvents() {
       waitForInit().then(() => submitQuestion());
     }
   });
+
+  if (els.messages) {
+    els.messages.addEventListener('scroll', updateScrollBottomBtn, { passive: true });
+  }
+  if (els.scrollBottomBtn) {
+    els.scrollBottomBtn.addEventListener('click', () => {
+      if (!els.messages) return;
+      els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: 'smooth' });
+    });
+  }
 
   els.askBtn.addEventListener('click', () => {
     if (getStreaming()) stopStreaming();
@@ -181,6 +191,24 @@ function bindDomEvents() {
     if (fig) {
       const svg = fig.querySelector('svg');
       if (svg) openLightbox(svg);
+      return;
+    }
+    const msgCopyBtn = e.target.closest('.msg-copy');
+    if (msgCopyBtn) {
+      const msgNode = msgCopyBtn.closest('.msg.assistant');
+      const raw = getMsgCopyText(msgNode) || msgNode?.querySelector('.bubble')?.innerText || '';
+      if (!raw) return;
+      const copied = await copyText(raw);
+      if (copied) {
+        msgCopyBtn.innerHTML = ICON_CHECK;
+        msgCopyBtn.title = t('copy.copied');
+        msgCopyBtn.classList.add('done');
+        setTimeout(() => {
+          msgCopyBtn.innerHTML = ICON_COPY;
+          msgCopyBtn.title = t('copy.copyMsg');
+          msgCopyBtn.classList.remove('done');
+        }, 1200);
+      }
       return;
     }
     const btn = e.target.closest('.code-copy');
