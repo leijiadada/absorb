@@ -1308,26 +1308,27 @@ button {
   font-weight: 500;
 }
 
-/* 助手消息底部轻量操作栏（复制全文）：低存在感，悬停清晰可点 */
+/* 助手消息底部轻量操作栏（复制全文）：对齐 16px 正文比例，18px 图标清晰易点 */
 .msg-actions {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .msg-copy {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
+  margin-left: -4px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  opacity: 0.6;
+  opacity: 0.75;
   cursor: pointer;
   transition: opacity .15s var(--ease), background-color .15s var(--ease), color .15s var(--ease);
 }
@@ -1345,6 +1346,8 @@ button {
 
 .msg-copy svg {
   display: block;
+  width: 18px;
+  height: 18px;
 }
 
 /* ---------- Composer ----------

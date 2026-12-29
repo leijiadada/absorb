@@ -30,12 +30,12 @@ import (
 )
 
 const (
-	currentOCRVersion        = 2 // 排除 URL 水印，重新识别旧版误判为 text_layer 的页。
-	defaultOCRBatch          = 8
-	defaultPriorityAllPages  = 20 // 传 "all" 时先将前 20 页作优先段立即可用，再后台续扫剩余页
-	defaultCheckpointPages   = 20 // 后台续扫每累积完成 20 页刷新一次正文与 FTS5 词法索引
-	maxRetainedJobs          = 64
-	retainedJobTTL           = 30 * time.Minute
+	currentOCRVersion       = 2 // 排除 URL 水印，重新识别旧版误判为 text_layer 的页。
+	defaultOCRBatch         = 8
+	defaultPriorityAllPages = 20 // 传 "all" 时先将前 20 页作优先段立即可用，再后台续扫剩余页
+	defaultCheckpointPages  = 20 // 后台续扫每累积完成 20 页刷新一次正文与 FTS5 词法索引
+	maxRetainedJobs         = 64
+	retainedJobTTL          = 30 * time.Minute
 )
 
 // 异步 OCR 任务阶段枚举。

@@ -39,9 +39,9 @@ type Service struct {
 	app, user    string
 	st           Store
 	extractor    extract.Extractor
-	embedder     retrieval.Embedder                                   // nil 时仅构建词法索引
-	pipe         *pkgdoc.Pipeline                                     // 摄入管线（提取编排 + 公网策略终审）
-	ocrInstalled func() bool                                          // 可选：检测本地 OCR 组件是否已安装（供 no_text 返回引导元信息）
+	embedder     retrieval.Embedder                                       // nil 时仅构建词法索引
+	pipe         *pkgdoc.Pipeline                                         // 摄入管线（提取编排 + 公网策略终审）
+	ocrInstalled func() bool                                              // 可选：检测本地 OCR 组件是否已安装（供 no_text 返回引导元信息）
 	fetchBytes   func(ctx context.Context, rawURL string) ([]byte, error) // 可选：远程扫描件 no_text 时探测页数与缓存指纹
 	probeInfo    func(ctx context.Context, pdfPath string) (extract.PDFInfo, error)
 }

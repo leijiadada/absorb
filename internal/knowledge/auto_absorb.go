@@ -20,16 +20,16 @@ import (
 )
 
 const (
-	defaultAutoAbsorbIdleAfter      = 15 * time.Minute
-	defaultAutoAbsorbSweepInterval  = 5 * time.Minute
-	defaultAutoAbsorbStartupDelay   = 15 * time.Second
-	defaultAutoAbsorbStartupLimit   = 3
-	defaultAutoAbsorbSweepLimit     = 5
-	defaultAutoAbsorbMaxFails       = 3
-	defaultAutoAbsorbLookback       = 7 * 24 * time.Hour
-	defaultAutoAbsorbCallTimeout    = 45 * time.Second
-	autoAbsorbMaxActionsPerWindow   = 3
-	autoAbsorbEnabledAtAppStateKey  = "auto_absorb_enabled_at"
+	defaultAutoAbsorbIdleAfter     = 15 * time.Minute
+	defaultAutoAbsorbSweepInterval = 5 * time.Minute
+	defaultAutoAbsorbStartupDelay  = 15 * time.Second
+	defaultAutoAbsorbStartupLimit  = 3
+	defaultAutoAbsorbSweepLimit    = 5
+	defaultAutoAbsorbMaxFails      = 3
+	defaultAutoAbsorbLookback      = 7 * 24 * time.Hour
+	defaultAutoAbsorbCallTimeout   = 45 * time.Second
+	autoAbsorbMaxActionsPerWindow  = 3
+	autoAbsorbEnabledAtAppStateKey = "auto_absorb_enabled_at"
 )
 
 const autoAbsorbProductionSystemPrompt = `你是个人知识库的「高信号沉淀守门员」。给定用户的「现有 OKF 知识目录」以及刚刚结束的一段阅读对话，你需要严格判断这段对话里有哪些真正值得沉淀进用户的个人知识库的内容。
@@ -125,11 +125,11 @@ type AutoAbsorbStore interface {
 // 持久化双游标（evaluated_seq / absorbed_seq）+ 周期长静默巡检 + 启动补扫，
 // 通用对话（kind.ScopeGeneral）不参与，前端零提示。
 type AutoAbsorber struct {
-	svc    *Service
-	st     AutoAbsorbStore
-	m      model.Model // 传入主 DynamicModel（保留思考开关，实测 100% 拦噪音 + 100% 准合并）
-	app    string
-	user   string
+	svc  *Service
+	st   AutoAbsorbStore
+	m    model.Model // 传入主 DynamicModel（保留思考开关，实测 100% 拦噪音 + 100% 准合并）
+	app  string
+	user string
 
 	isBusy         func(sessionID string) bool
 	enabled        func() bool
