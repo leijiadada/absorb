@@ -692,9 +692,11 @@ function sleep(ms) {
 // 将后端返回的 PrepareResult 合并写入本地文档卡并持久化（优先段就绪、后台检查点与终态共用）
 function applyOcrResult(url, title, prevCard, res) {
   if (!res || !res.documentId) return;
-  delete _ocrDraftRange[url];
   if (res.status === 'ready') {
     delete _showMoreOcr[url];
+    delete _ocrDraftRange[url];
+  } else if (!_showMoreOcr[url]) {
+    delete _ocrDraftRange[url];
   }
   _cards[url] = {
     url,
