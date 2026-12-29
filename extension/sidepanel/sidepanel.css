@@ -318,9 +318,9 @@ button {
   /* 与相邻文本、标签之间:左右各 2px */
   padding: 0 6px;
   /* 胶囊左右对称内边距,保持圆角观感 */
-  font-size: 14px;
-  /* 继承输入框字号 */
-  line-height: 1.5;
+  font-size: 14.5px;
+  /* 匹配 16px 输入框字号，保持基线对齐 */
+  line-height: 1.45;
   /* 继承输入框行高 → 与文字同高对齐 */
   vertical-align: text-bottom;
   /* 底边对齐文本行底,顶部自动贴齐,多行也整齐 */
@@ -643,14 +643,14 @@ button {
   border-radius: 0;
   max-width: 100%;
   padding: 2px 0;
-  /* 舒展阅读档（对齐 ChatGPT 侧栏呼吸感）：14.5px / 1.76，行间透亮低密度不累眼 */
-  font-size: 14.5px;
-  line-height: 1.76;
+  /* 1:1 对齐 ChatGPT 侧栏大字舒展阅读档：16px / 1.75，配短段与宽留白不费眼 */
+  font-size: 16px;
+  line-height: 1.75;
 }
 
 .bubble {
   padding: 6px 10px;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.55;
   max-width: 90%;
   overflow-wrap: break-word;
@@ -705,7 +705,7 @@ button {
   background: none;
   padding: 0;
   border-radius: 0;
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 
 /* 语法高亮代码块(IDE 卡片感):由 hljs code 自管白底+内边距,pre 只包边框 */
@@ -720,7 +720,7 @@ button {
   padding: 10px 12px;
   background: var(--surface);
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1.55;
 }
 
@@ -813,7 +813,7 @@ button {
   margin: 14px 0;
   padding: 4px 0 4px 14px;
   border-left: 2.5px solid var(--border-strong);
-  font-size: 13.5px;
+  font-size: 15px;
   line-height: 1.7;
   color: var(--text-2);
 }
@@ -839,21 +839,21 @@ button {
   margin-top: 0;
 }
 
-/* 侧板级标题阶梯（对齐 14.5px 舒展阅读档，上松下紧开新节） */
+/* 侧板级标题阶梯（对齐 16px 舒展阅读档，上松下紧开新节） */
 .msg.assistant .bubble h1 {
-  font-size: 18px;
+  font-size: 19.5px;
 }
 
 .msg.assistant .bubble h2 {
-  font-size: 16.5px;
+  font-size: 18px;
 }
 
 .msg.assistant .bubble h3 {
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .msg.assistant .bubble h4 {
-  font-size: 14.5px;
+  font-size: 15px;
 }
 
 .msg.assistant .bubble hr {
@@ -869,7 +869,7 @@ button {
   max-width: 100%;
   border-collapse: collapse;
   margin: 16px 0;
-  font-size: 13.5px;
+  font-size: 14.5px;
   line-height: 1.6;
   width: 100%;
 }
@@ -1353,10 +1353,10 @@ button {
 .composer {
   flex-shrink: 0;
   margin: 0 14px 12px;
-  padding: 10px 10px 8px 14px;
+  padding: 14px 12px 10px 16px;
   background: var(--surface);
   border: none;
-  border-radius: 22px;
+  border-radius: 24px;
   box-shadow:
     0 -6px 14px rgba(29, 29, 31, 0.07),
     0 6px 14px rgba(29, 29, 31, 0.05);
@@ -1381,8 +1381,8 @@ button {
   border-radius: 0;
   padding: 8px 10px;
   font-family: inherit;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 16px;
+  line-height: 1.55;
   color: var(--text);
   background: transparent;
   /* 背景由 input-shell 统一 */
@@ -1394,9 +1394,9 @@ button {
   cursor: not-allowed;
 }
 
-/* 卡片自身已有内边距，输入框不再另留一圈，划词标签才和左下角图片对齐 */
+/* 卡片自身已有舒展内边距，输入框给足 min-height 呈现从容输入感，多行保持正常 1.55 行高 */
 .composer #questionInput {
-  min-height: 24px;
+  min-height: 36px;
   padding: 0 4px 0 0;
 }
 
@@ -1406,7 +1406,7 @@ button {
   gap: 8px;
   /* 左：图片上传（+×隐藏后的文档迷你圆标）；右：发送（margin-left:auto 推到行尾） */
   justify-content: flex-start;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 /* 迷你圆标显示时：auto margin 移到圆标上 → 圆标贴发送左侧；隐藏时发送兜底靠右 */
