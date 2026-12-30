@@ -222,8 +222,32 @@ func (m *agyModel) invokeOnce(ctx context.Context, req *model.Request) (*model.R
 		}
 	}
 
-	stdout, stderr, execErr := m.execFn(callCtx, workDir, m.bin, args)
-	parsed, parseErr := parseAGYCLIOutput(stdout)
+	const maxTransientRetries = 2
+	var (
+		stdout, stderr []byte
+		execErr        error
+		parsed         *agyCLIOutput
+		parseErr       error
+	)
+	for attempt := 0; attempt <= maxTransientRetries; attempt++ {
+		if attempt > 0 {
+			backoff := time.Duration(attempt*2) * time.Second
+			select {
+			case <-callCtx.Done():
+				return nil, callCtx.Err()
+			case <-time.After(backoff):
+			}
+		}
+		stdout, stderr, execErr = m.execFn(callCtx, workDir, m.bin, args)
+		parsed, parseErr = parseAGYCLIOutput(stdout)
+		if execErr == nil && parseErr == nil && (parsed.Status == "" || strings.EqualFold(parsed.Status, "SUCCESS")) {
+			break
+		}
+		if attempt < maxTransientRetries && isTransientAGYError(execErr, parsed, parseErr, stderr) {
+			continue
+		}
+		break
+	}
 	if execErr != nil {
 		if parseErr == nil && parsed.Error != "" {
 			return nil, fmt.Errorf("agy cli failed: %s", parsed.Error)
@@ -501,4 +525,35 @@ func truncateForLog(s string, maxLen int) string {
 func hasAGYBinary() bool {
 	_, err := exec.LookPath("agy")
 	return err == nil
+}
+
+// isTransientAGYError identifies sporadic shared-server / startup race errors under concurrent agy -p calls.
+func isTransientAGYError(execErr error, parsed *agyCLIOutput, parseErr error, stderr []byte) bool {
+	var parts []string
+	if execErr != nil {
+		parts = append(parts, execErr.Error())
+	}
+	if parsed != nil && parsed.Error != "" {
+		parts = append(parts, parsed.Error)
+	}
+	if parseErr != nil {
+		parts = append(parts, parseErr.Error())
+	}
+	if len(stderr) > 0 {
+		parts = append(parts, string(stderr))
+	}
+	msg := strings.ToLower(strings.Join(parts, " "))
+	for _, needle := range []string{
+		"is not recognized as a known model",
+		"connection refused",
+		"connection reset",
+		"temporary failure",
+		"eof",
+		"server unavailable",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }

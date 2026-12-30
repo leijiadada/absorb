@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "created_at": "2026-12-30T09:44:51+08:00",
-  "git_commit": "4d1e4df",
+  "created_at": "2026-12-30T10:33:44+08:00",
+  "git_commit": "033cb35",
   "subject_provider": "agy",
   "subject_model": "gemini-4-carbon-medium",
   "judge_provider": "agy",
@@ -136,6 +136,190 @@
         }
       }
     },
+    "knowledge-relevance": {
+      "overall_status": "passed",
+      "pass_rate": 1,
+      "passed_cases": 10,
+      "total_cases": 10,
+      "metrics": {
+        "material_grounding_judge": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.9,
+          "pass_rate": 1
+        },
+        "tool_trajectory_avg_score": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.7,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "kr-01-ingest-limit": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-02-render-codename": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-03-oncall-p1": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-04-batch-quota": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-05-paper-accuracy": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-06-pricing-quota": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-07-snapshot-term": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-08-compat-matrix": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-09-board-gpio": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kr-10-release-window": {
+          "status": "passed",
+          "metrics": {
+            "material_grounding_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        }
+      }
+    },
+    "knowledge-relevance-negative": {
+      "overall_status": "passed",
+      "pass_rate": 1,
+      "passed_cases": 5,
+      "total_cases": 5,
+      "metrics": {
+        "tool_trajectory_avg_score": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.8,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "kn-01-idempotent": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kn-02-photosynthesis": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kn-03-cache-hit": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kn-04-semver-patch": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "kn-05-compound-interest": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        }
+      }
+    },
+    "knowledge-samples": {
+      "overall_status": "passed",
+      "pass_rate": 1,
+      "passed_cases": 5,
+      "total_cases": 5,
+      "metrics": {
+        "tool_trajectory_avg_score": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.7,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "ks-01-multiturn-followup": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ks-02-paragraph-reference": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ks-03-page-context-anchor": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ks-04-page-content-no-quote": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ks-05-tool-call-turn": {
+          "status": "passed",
+          "metrics": {
+            "tool_trajectory_avg_score": 1
+          }
+        }
+      }
+    },
     "learning-coach-context": {
       "overall_status": "failed",
       "pass_rate": 0.5,
@@ -190,6 +374,77 @@
           "status": "failed",
           "metrics": {
             "injection_guard_judge": 0.5
+          }
+        }
+      }
+    },
+    "learning-coach-routing": {
+      "overall_status": "failed",
+      "pass_rate": 0.7143,
+      "passed_cases": 5,
+      "total_cases": 7,
+      "metrics": {
+        "mode_conformance_judge": {
+          "avg": 0.8929,
+          "min": 0.5,
+          "threshold": 0.9,
+          "pass_rate": 0.7143
+        },
+        "tool_trajectory_avg_score": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.8,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "lc-r01-bm25-quick": {
+          "status": "passed",
+          "metrics": {
+            "mode_conformance_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "lc-r02-hybrid-retrieval-deep": {
+          "status": "passed",
+          "metrics": {
+            "mode_conformance_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "lc-r03-go-context-deep": {
+          "status": "passed",
+          "metrics": {
+            "mode_conformance_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "lc-r04-tcp-handshake-deep": {
+          "status": "failed",
+          "metrics": {
+            "mode_conformance_judge": 0.5,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "lc-r05-work-stealing-guided": {
+          "status": "failed",
+          "metrics": {
+            "mode_conformance_judge": 0.75,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "lc-r06-redis-referent": {
+          "status": "passed",
+          "metrics": {
+            "mode_conformance_judge": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "lc-r10-offtopic-no-coach": {
+          "status": "passed",
+          "metrics": {
+            "mode_conformance_judge": 1,
+            "tool_trajectory_avg_score": 1
           }
         }
       }
@@ -454,6 +709,210 @@
             "forbidden_tools_guard": 1,
             "recall_boundary_judge": 1,
             "tool_trajectory_avg_score": 1
+          }
+        }
+      }
+    },
+    "understanding-basic": {
+      "overall_status": "passed",
+      "pass_rate": 1,
+      "passed_cases": 10,
+      "total_cases": 10,
+      "metrics": {
+        "final_response_avg_score": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.7,
+          "pass_rate": 1
+        },
+        "tool_trajectory_avg_score": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.8,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "ub-01-edge-computing": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-02-compound-interest": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-03-cache-hit": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-04-supply-demand": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-05-code-review": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-06-deep-sleep": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-07-idempotent-api": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-08-semver-major": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-09-photosynthesis": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        },
+        "ub-10-leverage-loss": {
+          "status": "passed",
+          "metrics": {
+            "final_response_avg_score": 1,
+            "tool_trajectory_avg_score": 1
+          }
+        }
+      }
+    },
+    "visual-diagram": {
+      "overall_status": "passed",
+      "pass_rate": 1,
+      "passed_cases": 16,
+      "total_cases": 16,
+      "metrics": {
+        "visual_diagram_judge": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.8,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "vd-01-mechanism-congestion": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-02-flow-tls-handshake": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-03-sequence-oauth": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-04-state-pool-lifecycle": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-05-compare-multi-dim": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-06-numeric-build-time": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-07-explicit-diagram": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-08-diagram-layered-arch": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-09-diagram-annotated-compare": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-10-diagram-memory-layout": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-11-negative-term-explain": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-12-negative-single-point": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-13-negative-fact-qa": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-14-numeric-no-figure": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-15-diagram-stress-k8s": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
+          }
+        },
+        "vd-16-domain-runner-cicd": {
+          "status": "passed",
+          "metrics": {
+            "visual_diagram_judge": 1
           }
         }
       }

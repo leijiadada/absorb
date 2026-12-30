@@ -197,3 +197,29 @@ func TestParseAGYCLIOutput_LeadingNoise(t *testing.T) {
 		t.Fatalf("response = %q, want ok", out.Response)
 	}
 }
+
+func TestAGYModel_TransientRetry(t *testing.T) {
+	attempts := 0
+	m := newAGYModel("gemini-4-neon-high",
+		withAGYExecFunc(func(ctx context.Context, dir, bin string, args []string) ([]byte, []byte, error) {
+			attempts++
+			if attempts == 1 {
+				return []byte(`{"status":"ERROR","error":"model gemini-4-neon-high is not recognized as a known model"}`), nil, errors.New("exit status 1")
+			}
+			return []byte(`{"conversation_id":"conv-retry","status":"SUCCESS","response":"recovered"}`), nil, nil
+		}),
+	)
+	ch, err := m.GenerateContent(context.Background(), &model.Request{
+		Messages: []model.Message{model.NewUserMessage("hi")},
+	})
+	if err != nil {
+		t.Fatalf("GenerateContent error: %v", err)
+	}
+	resp := <-ch
+	if resp.Error != nil {
+		t.Fatalf("expected retry recovery, got error: %v", resp.Error)
+	}
+	if attempts != 2 || resp.Choices[0].Message.Content != "recovered" {
+		t.Fatalf("attempts=%d content=%q", attempts, resp.Choices[0].Message.Content)
+	}
+}
