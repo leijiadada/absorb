@@ -50,7 +50,7 @@ const (
 
 // NewRunner 构建带 LLMAgent 的 Runner。长期记忆服务由内部托管并仅作为
 // profile.md 画像蒸馏原料池，不再向对话 Prompt 直接暴露 L1 记忆检索。
-func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *PromptBuilder, sessionSvc *store.SessionService, gate *MemoryGate) (runner.Runner, error) {
+func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *PromptBuilder, sessionSvc *store.SessionService, gate *MemoryGate, fetchOpts ...fetch.FetchOption) (runner.Runner, error) {
 	if gate == nil {
 		gate = NewMemoryGate(cfg.Memory.Enabled) // 防御：未注入门控时按配置静态装配
 	}
@@ -81,7 +81,7 @@ func NewRunner(cfg conf.Config, proxyFn func() string, m model.Model, pb *Prompt
 	// fetch_page：代理地址、超时、内容上限均经 fn 每次请求实时读取（设置保存即时生效）
 	fetchTimeoutFn := func() time.Duration { return time.Duration(cfg.Fetch.TimeoutSeconds) * time.Second }
 	fetchMaxBytesFn := func() int64 { return int64(cfg.Fetch.MaxContentMB) * 1024 * 1024 }
-	fetchTool, ferr := fetch.NewFetchPageTool(proxyFn, fetchTimeoutFn, fetchMaxBytesFn)
+	fetchTool, ferr := fetch.NewFetchPageTool(proxyFn, fetchTimeoutFn, fetchMaxBytesFn, fetchOpts...)
 	if ferr != nil {
 		return nil, fmt.Errorf("构建 fetch_page 工具失败: %w", ferr)
 	}

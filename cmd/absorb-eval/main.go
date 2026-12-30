@@ -37,6 +37,7 @@ import (
 	"absorb-agent/internal/log"
 	"absorb-agent/internal/retrieval"
 	"absorb-agent/internal/store"
+	fetch "absorb-agent/tool/fetch_page"
 )
 
 // evalRunner 生产 runner 包装器：把评估用例（userContent + sessionInput.State）经
@@ -49,26 +50,39 @@ type evalRunner struct {
 	wsFn               func() conf.WorkingSetConfig
 	defaultProfilePath string
 	profileTmpDir      string
+	mockHTTP           *evalMockHTTPServer
 }
 
 // Run 拦截评估框架的每次调用：userContent 即用户问题；sessionInput.State 经
 // agent.WithRuntimeState 随 opts 传入（见 evaluation/service/internal/inference）。
 func (w *evalRunner) Run(ctx context.Context, userID, sessionID string, message model.Message, opts ...agent.RunOption) (<-chan *event.Event, error) {
 	ro := agent.NewRunOptions(opts...)
-	in := chat.InvocationInput{Question: message.Content, SessionID: sessionID}
+	mockBase := w.mockHTTP.BaseURL()
+	in := chat.InvocationInput{Question: expandMockBase(message.Content, mockBase), SessionID: sessionID}
 	profilePath := w.defaultProfilePath
 	gate := chat.NewMemoryGate(false)
+	wsFn := w.wsFn
 
 	if st := ro.RuntimeState; st != nil {
+		if w.mockHTTP != nil && st["mock_http_routes"] != nil {
+			w.mockHTTP.RegisterRoutes(st["mock_http_routes"])
+		}
+		if hasSeededSummary, err := seedSessionFixtures(ctx, w.sess, chat.AppName, userID, sessionID, st); err != nil {
+			return nil, fmt.Errorf("注入历史与摘要夹具失败: %w", err)
+		} else if hasSeededSummary {
+			// 摘要折叠评测期关闭 L1 工作集，防止被折叠的历史原文经 L1 重新回灌上下文。
+			off := false
+			wsFn = func() conf.WorkingSetConfig { return conf.WorkingSetConfig{Enabled: &off} }
+		}
 		in.Context = &chat.ContextInput{
-			Text:          stateStr(st, "quote"),
-			Paragraph:     stateStr(st, "paragraph"),
-			PageContext:   stateStr(st, "page_context"),
-			URL:           stateStr(st, "source_url"),
-			PageMd:        stateStr(st, "page_md"),
+			Text:          expandMockBase(stateStr(st, "quote"), mockBase),
+			Paragraph:     expandMockBase(stateStr(st, "paragraph"), mockBase),
+			PageContext:   expandMockBase(stateStr(st, "page_context"), mockBase),
+			URL:           expandMockBase(stateStr(st, "source_url"), mockBase),
+			PageMd:        expandMockBase(stateStr(st, "page_md"), mockBase),
 			ContentStatus: stateStr(st, "content_status"),
 		}
-		if u := stateStr(st, "page_url"); u != "" || stateStr(st, "page_title") != "" || stateStr(st, "document_id") != "" {
+		if u := expandMockBase(stateStr(st, "page_url"), mockBase); u != "" || stateStr(st, "page_title") != "" || stateStr(st, "document_id") != "" {
 			in.Page = &chat.PageInput{
 				URL:        u,
 				Title:      stateStr(st, "page_title"),
@@ -90,7 +104,7 @@ func (w *evalRunner) Run(ctx context.Context, userID, sessionID string, message 
 	prep, err := chat.PrepareInvocation(ctx, chat.AppName, userID, in, chat.InvocationDeps{
 		SessionSvc:  w.sess,
 		Prompt:      w.prompt,
-		WSFn:        w.wsFn,
+		WSFn:        wsFn,
 		ProfilePath: profilePath,
 		MemoryGate:  gate,
 	})
@@ -486,7 +500,10 @@ func main() {
 	gate := chat.NewMemoryGate(false)
 	prompt := chat.NewPromptBuilder(cfg.Model.Variant)
 
-	r, err := chat.NewRunner(cfg, proxyFn, subjectModel, prompt, sessSvc, gate)
+	mockHTTP := newEvalMockHTTPServer()
+	defer mockHTTP.Close()
+
+	r, err := chat.NewRunner(cfg, proxyFn, subjectModel, prompt, sessSvc, gate, fetch.WithURLValidator(mockHTTP.URLValidator()))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "创建 runner 失败: %v\n", err)
 		os.Exit(1)
@@ -499,6 +516,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "注册中文分词器失败: %v\n", err)
 		os.Exit(1)
 	}
+	evalReg := registry.New()
+	if err := evalReg.Register(forbiddenToolsEvaluatorName, forbiddenToolsEvaluator{}); err != nil {
+		fmt.Fprintf(os.Stderr, "注册 forbidden_tools 评分器失败: %v\n", err)
+		os.Exit(1)
+	}
 	evalSetManager := evalsetlocal.New(evalset.WithBaseDir(*dataDir))
 	baseMetricManager := metriclocal.New(metric.WithBaseDir(*dataDir))
 	metricManager := newJudgeOverrideMetricManager(baseMetricManager, judgeCfg)
@@ -508,7 +530,7 @@ func main() {
 		evaluation.WithEvalSetManager(evalSetManager),
 		evaluation.WithMetricManager(metricManager),
 		evaluation.WithEvalResultManager(evalResultManager),
-		evaluation.WithRegistry(registry.New()),
+		evaluation.WithRegistry(evalReg),
 		evaluation.WithMetricRegistry(metricReg),
 		evaluation.WithNumRuns(*runs),
 	}
@@ -526,6 +548,7 @@ func main() {
 		wsFn:               func() conf.WorkingSetConfig { return cfg.WorkingSet },
 		defaultProfilePath: strings.TrimSpace(*profileFile),
 		profileTmpDir:      tmpDir,
+		mockHTTP:           mockHTTP,
 	}, evalOpts...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "创建评估器失败: %v\n", err)

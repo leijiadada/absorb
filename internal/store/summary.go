@@ -360,6 +360,37 @@ func (s *SessionService) createSummary(ctx context.Context, r *summaryRunner, se
 	return sum, nil
 }
 
+// SeedSummary 直接向指定会话与 scope 写入一条已折叠摘要（供评测/测试夹具复现长会话摘要折叠态，
+// 跳过真实 LLM 摘要生成，复用同一持久化表结构与 SummaryBoundary 语义）。
+func (s *SessionService) SeedSummary(ctx context.Context, key session.Key, filterKey, text string, cutoff time.Time, lastEventID string) error {
+	sess, err := s.GetSession(ctx, key)
+	if err != nil {
+		return err
+	}
+	if sess == nil {
+		sess, err = s.CreateSession(ctx, key, nil)
+		if err != nil {
+			return err
+		}
+	}
+	sum := &session.Summary{
+		Summary:   stripRecallHint(text),
+		UpdatedAt: cutoff,
+		Boundary:  session.NewSummaryBoundaryWithEventID(filterKey, cutoff, lastEventID),
+	}
+	sess.SummariesMu.Lock()
+	if sess.Summaries == nil {
+		sess.Summaries = make(map[string]*session.Summary)
+	}
+	sess.Summaries[filterKey] = sum
+	snapshot := make(map[string]*session.Summary, len(sess.Summaries))
+	for k, v := range sess.Summaries {
+		snapshot[k] = v.Clone()
+	}
+	sess.SummariesMu.Unlock()
+	return s.store.SaveSummaries(ctx, key, snapshot, nil)
+}
+
 // stripRecallHint 剥离文本尾部的回溯提示行（kind.SummaryRecallHint）。
 func stripRecallHint(text string) string {
 	t := strings.TrimRight(strings.TrimSpace(text), "\n")

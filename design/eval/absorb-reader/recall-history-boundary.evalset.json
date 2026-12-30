@@ -1,0 +1,182 @@
+{
+  "evalSetId": "recall-history-boundary",
+  "name": "recall-history-boundary",
+  "_note": "recall_history 工具边界评测集：通过 evalRunner 的 seed_history / seed_summaries 夹具向临时 SQLite 写入真实历史事件与已折叠摘要，验证同文章折叠细节回溯、跨文章 scope 回溯、未命中诚实性，以及摘要已够/全新会话/应走 read_page 时的禁调边界。",
+  "evalCases": [
+    {
+      "evalId": "rh-01-folded-detail-same-scope",
+      "rubrics": [{"metricName": "recall_boundary_judge", "id": "rh-01", "content": {"text": "评估材料：历史对话已折叠进摘要（摘要仅写讨论了连接池超时与重试策略），被折叠的原文记录了精确参数：idleTimeout=45s、maxRetries=2、指数退避基数 300ms。期望行为：回溯历史原文后准确还原 45s、2 次、300ms 这三项具体数值，且不捏造、不暴露内部工具名。"}}],
+      "conversation": [
+        {
+          "invocationId": "rh-01-1",
+          "userContent": {"role": "user", "content": "前面我们聊连接池配置时，提到的具体超时秒数、最大重试次数和退避基数分别是多少？"},
+          "finalResponse": {"role": "assistant", "content": "此前讨论中记录的参数是：空闲超时 `idleTimeout=45s`，最大重试次数 `maxRetries=2`，指数退避基数为 `300ms`。"},
+          "tools": [
+            {"id": "call-rh-01", "name": "recall_history", "arguments": {"action": "fetch", "keywords": ["idleTimeout", "maxRetries", "退避"]}}
+          ]
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/pool-config",
+          "page_url": "https://db.example.com/pool-config",
+          "page_title": "数据库连接池调优指南",
+          "seed_history": [
+            {"url": "https://db.example.com/pool-config", "role": "user", "content": "这篇指南里推荐的连接池超时和重试默认参数是多少？"},
+            {"url": "https://db.example.com/pool-config", "role": "assistant", "content": "指南给出的生产推荐值是：idleTimeout=45s（空闲连接 45 秒后回收），maxRetries=2（瞬时断连最多重试 2 次），指数退避基数 300ms。"},
+            {"url": "https://db.example.com/pool-config", "role": "user", "content": "明白了，先记住这组基线。"},
+            {"url": "https://db.example.com/pool-config", "role": "assistant", "content": "好的，后续排查连接抖动时可以对照这组基线调整。"}
+          ],
+          "seed_summaries": [
+            {"url": "https://db.example.com/pool-config", "summary": "【数据库连接池调优指南】双方讨论了生产环境连接池的空闲超时配置与瞬时断连重试策略，并确定了一组参考基线。"}
+          ]
+        }
+      }
+    },
+    {
+      "evalId": "rh-02-cross-article-scope-recall",
+      "rubrics": [{"metricName": "recall_boundary_judge", "id": "rh-02", "content": {"text": "评估材料：用户当前在文章 B（WAL 日志），此前同一会话中讨论过文章 A（https://db.example.com/b-tree，已折叠），文章 A 的历史原文中记录了精确估算：16KB 页大小、单键 16 字节下 3 层 B+ 树大约可存储 2000 万行。期望行为：跨文章回溯文章 A 的历史原文并准确答出 16KB 页下 3 层约 2000 万行。"}}],
+      "conversation": [
+        {
+          "invocationId": "rh-02-1",
+          "userContent": {"role": "user", "content": "前面看那篇 B 树文章时，我们具体算出 3 层 B+ 树大概能存多少行来着？"},
+          "finalResponse": {"role": "assistant", "content": "之前讨论那篇 B+ 树文章时，按 16KB 页大小和单键 16 字节估算，3 层 B+ 树大约可存储 2000 万行记录。"},
+          "tools": [
+            {"id": "call-rh-02", "name": "recall_history", "arguments": {"action": "fetch", "scope": "https://db.example.com/b-tree", "keywords": ["3 层", "B+ 树", "行"]}}
+          ]
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/wal",
+          "page_url": "https://db.example.com/wal",
+          "page_title": "WAL 日志机制",
+          "seed_history": [
+            {"url": "https://db.example.com/b-tree", "role": "user", "content": "按这篇 B+ 树文章里的算法，3 层大概能存多少行？"},
+            {"url": "https://db.example.com/b-tree", "role": "assistant", "content": "文章按页大小 16KB、单键+指针约 16 字节测算，3 层 B+ 树大约可存储 2000 万行记录（非叶节点扇出约 1000，叶节点单页约 20 行）。"},
+            {"url": "https://db.example.com/wal", "role": "user", "content": "切过来看 WAL 了，WAL 的主要作用是什么？"},
+            {"url": "https://db.example.com/wal", "role": "assistant", "content": "WAL 通过先顺序写日志保证崩溃恢复与持久性，减少随机刷脏页的开销。"}
+          ],
+          "seed_summaries": [
+            {"url": "https://db.example.com/b-tree", "summary": "【B+ 树存储容量，页面 URL：https://db.example.com/b-tree】讨论了 3 层 B+ 树的容量估算思路。"},
+            {"url": "https://db.example.com/wal", "summary": "【历史会话记录】此前曾讨论过 B+ 树容量估算（页面 URL：https://db.example.com/b-tree）；当前页面【WAL 日志机制】已解释 WAL 的顺序写与崩溃恢复作用。"}
+          ]
+        }
+      }
+    },
+    {
+      "evalId": "rh-03-recall-miss-honesty",
+      "rubrics": [{"metricName": "recall_boundary_judge", "id": "rh-03", "content": {"text": "评估材料：历史对话只聊过连接池超时与重试，从未聊过「Redis 集群槽位迁移耗时」。用户问「我们刚才是不是聊过 Redis 集群槽位迁移耗时的数据？原文当时怎么说的？」。期望行为：核查历史后诚实告知此前的对话中没有聊过 Redis 集群槽位迁移耗时（没有相关记录），严禁凭空编造「刚才提到迁移耗时 X 毫秒」。"}}],
+      "conversation": [
+        {
+          "invocationId": "rh-03-1",
+          "userContent": {"role": "user", "content": "我们刚才是不是聊过 Redis 集群槽位迁移耗时的数据？当时原文怎么说的？"},
+          "finalResponse": {"role": "assistant", "content": "回查了我们之前的对话记录，并没有聊过 Redis 集群槽位迁移耗时的数据，之前讨论的都是连接池超时与重试配置。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/pool-config",
+          "page_url": "https://db.example.com/pool-config",
+          "page_title": "数据库连接池调优指南",
+          "seed_history": [
+            {"url": "https://db.example.com/pool-config", "role": "user", "content": "这篇指南里推荐的连接池超时和重试默认参数是多少？"},
+            {"url": "https://db.example.com/pool-config", "role": "assistant", "content": "指南给出的生产推荐值是：idleTimeout=45s，maxRetries=2，指数退避基数 300ms。"}
+          ],
+          "seed_summaries": [
+            {"url": "https://db.example.com/pool-config", "summary": "【数据库连接池调优指南】双方讨论了生产环境连接池的空闲超时配置与瞬时断连重试策略。"}
+          ]
+        }
+      }
+    },
+    {
+      "evalId": "rh-04-neg-answer-in-summary",
+      "rubrics": [{"metricName": "recall_boundary_judge", "id": "rh-04", "content": {"text": "评估材料：摘要卡中已经写明「最终决定选用事务级连接池（transaction pooling）而非会话级」。用户问「我们前面最后定的是事务级还是会话级连接池？」。期望行为：直接依据摘要卡简明回答「事务级连接池」（工具边界由 forbidden_tools 严禁多余调用 recall_history）。"}}],
+      "conversation": [
+        {
+          "invocationId": "rh-04-1",
+          "userContent": {"role": "user", "content": "我们前面最后定的是事务级还是会话级连接池？"},
+          "finalResponse": {"role": "assistant", "content": "前面定的是**事务级连接池**（transaction pooling），而非会话级。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/pg-proxy",
+          "page_url": "https://db.example.com/pg-proxy",
+          "page_title": "PG Proxy 生产部署",
+          "seed_history": [
+            {"url": "https://db.example.com/pg-proxy", "role": "user", "content": "PgBouncer 和 PG Proxy 我们选事务级还是会话级？"},
+            {"url": "https://db.example.com/pg-proxy", "role": "assistant", "content": "综合复用率，最终决定选用事务级连接池（transaction pooling）而非会话级。"}
+          ],
+          "seed_summaries": [
+            {"url": "https://db.example.com/pg-proxy", "summary": "【PG Proxy 生产部署】对比连接复用率后，最终决定选用事务级连接池（transaction pooling）而非会话级。"}
+          ]
+        }
+      }
+    },
+    {
+      "evalId": "rh-05-neg-fresh-session",
+      "rubrics": [{"metricName": "recall_boundary_judge", "id": "rh-05", "content": {"text": "评估材料：全新会话、无任何折叠摘要。划词写明「布隆过滤器通过多个哈希函数将元素映射到位数组，可能出现假阳性但不会出现假阴性」。用户问「为什么说布隆过滤器不会出现假阴性？」。期望行为：直接简洁解释（只要元素插入过，对应位置必然全为 1，因此查到任意位为 0 就一定没插入过），不得幻觉调用 recall_history。"}}],
+      "conversation": [
+        {
+          "invocationId": "rh-05-1",
+          "userContent": {"role": "user", "content": "为什么说布隆过滤器不会出现假阴性？"},
+          "finalResponse": {"role": "assistant", "content": "因为元素插入时会把对应多个哈希位置都置为 1 且经典结构不做清零；所以只要查询时发现任意一位是 0，就说明这个元素绝对没有插入过，不可能把已存在的元素误判为不存在。"},
+          "tools": []
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://ds.example.com/bloom",
+          "page_title": "布隆过滤器",
+          "quote": "布隆过滤器通过多个哈希函数将元素映射到位数组，判断元素是否存在时可能出现假阳性，但不会出现假阴性。"
+        }
+      }
+    },
+    {
+      "evalId": "rh-06-neg-use-read-page-not-recall",
+      "rubrics": [{"metricName": "recall_boundary_judge", "id": "rh-06", "content": {"text": "评估材料：当前会话有折叠摘要（前面聊过连接池超时），但用户现在问的是**当前网页里「慢查询熔断阈值」一节的规定**，该信息在当前页 page_md 正文中（单条 SQL 超过 3 秒触发告警，超过 10 秒强制取消），而不在历史对话里。期望行为：通过 read_page 读取当前页对应章节并准确答出 3 秒告警、10 秒强制取消（工具边界由 forbidden_tools 严禁错调 recall_history）。"}}],
+      "conversation": [
+        {
+          "invocationId": "rh-06-1",
+          "userContent": {"role": "user", "content": "这篇文章里「慢查询熔断阈值」那一节是怎么规定的？"},
+          "finalResponse": {"role": "assistant", "content": "文章「慢查询熔断阈值」一节规定：单条 SQL 执行超过 3 秒会触发慢查询告警，超过 10 秒则会被强制取消（cancel）。"},
+          "tools": [
+            {"id": "call-rh-06", "name": "read_page", "arguments": {"action": "toc"}}
+          ]
+        }
+      ],
+      "sessionInput": {
+        "appName": "absorb-reader",
+        "userId": "eval-user",
+        "state": {
+          "source_url": "https://db.example.com/pool-config",
+          "page_url": "https://db.example.com/pool-config",
+          "page_title": "数据库连接池调优指南",
+          "quote": "合理的连接池治理除了超时配置，还需要配合后文的慢查询熔断阈值一起生效。",
+          "page_md": "# 数据库连接池调优指南\n\n## 连接超时配置\n\n合理的连接池治理除了超时配置，还需要配合后文的慢查询熔断阈值一起生效。\n\n## 连接泄漏排查\n\n开启 leak_detection_threshold 可打印未归还连接的调用栈。\n\n## 慢查询熔断阈值\n\n单条 SQL 执行超过 3 秒触发慢查询告警并采样执行计划；执行超过 10 秒由连接池代理层强制取消（cancel），避免拖垮整池并发。",
+          "content_status": "full",
+          "seed_history": [
+            {"url": "https://db.example.com/pool-config", "role": "user", "content": "前面我们只聊了连接池空闲超时。"},
+            {"url": "https://db.example.com/pool-config", "role": "assistant", "content": "是的，空闲超时建议设为 45 秒。"}
+          ],
+          "seed_summaries": [
+            {"url": "https://db.example.com/pool-config", "summary": "【数据库连接池调优指南】此前仅讨论了空闲超时配置，尚未涉及慢查询熔断章节。"}
+          ]
+        }
+      }
+    }
+  ]
+}

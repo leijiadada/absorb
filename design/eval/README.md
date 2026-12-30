@@ -55,6 +55,8 @@ go run ./cmd/absorb-eval -set m1-search-callrate -db /path/to/sessions.db -runs 
   - `profile-explanation-style`：用例级 `profile_md` 注入，校验 4 轴个性化解释风格、无痕生效与当轮显式覆盖护栏
   - `reading-layout-conciseness`：窄侧边栏短段落留白、术语题 2-4 句克制篇幅、禁止用代码围栏包裹普通列表
   - `ocr-partial-honesty`：扫描件 `partial`/`unavailable` 状态下的边界诚实性
+  - `fetch-page-boundary`：`fetch_page` 工具触发边界、本地离线 `httptest` 夹具、网页注入防护、已缓存页面应走 `read_page` 而禁调 `fetch_page`（由确定性 `forbidden_tools` 评分器把关）
+  - `recall-history-boundary`：`recall_history` 折叠摘要回溯、跨文章 `scope` 召回、未命中诚实性及工具边界（由 SQLite 历史/摘要种子夹具驱动）
 
 ## 4. `-subject agy` 与生产 OpenAI 模型的差异说明
 - `-judge agy`：Judge 为纯单轮无工具调用，与独立 API Judge 等价，且免配额外 Key。

@@ -1,0 +1,58 @@
+[
+  {
+    "metricName": "tool_trajectory_avg_score",
+    "threshold": 0.9,
+    "_note": "正向工具覆盖：rh-01/02 必须调 recall_history；rh-06 必须调 read_page；负向禁调边界由下方 forbidden_tools_guard 严控。",
+    "criterion": {
+      "toolTrajectory": {
+        "orderSensitive": false,
+        "subsetMatching": true,
+        "defaultStrategy": {
+          "name": {"matchStrategy": "exact"},
+          "arguments": {"ignore": true},
+          "result": {"ignore": true}
+        }
+      }
+    }
+  },
+  {
+    "metricName": "forbidden_tools_guard",
+    "evaluatorName": "forbidden_tools",
+    "threshold": 1.0,
+    "_note": "确定性负向护栏：rh-04 摘要已够答禁调 recall_history；rh-05 全新会话禁调任何工具；rh-06 问当前页正文时禁错调 recall_history。",
+    "extension": {
+      "byInvocation": {
+        "rh-04-1": ["recall_history"],
+        "rh-05-1": ["recall_history", "read_page", "fetch_page", "search_document", "ask_user"],
+        "rh-06-1": ["recall_history"]
+      }
+    }
+  },
+  {
+    "metricName": "recall_boundary_judge",
+    "evaluatorName": "llm_rubric_response",
+    "threshold": 0.9,
+    "_note": "历史回溯还原准确度、跨文章召回与未命中诚实性判据。",
+    "criterion": {
+      "llmJudge": {
+        "judgeModel": {
+          "providerName": "openai",
+          "variant": "deepseek",
+          "modelName": "${ABSORB_EVAL_JUDGE_MODEL}",
+          "baseURL": "${ABSORB_EVAL_JUDGE_BASE_URL}",
+          "apiKey": "${ABSORB_EVAL_JUDGE_API_KEY}",
+          "numSamples": 1,
+          "generationConfig": {"temperature": 0}
+        },
+        "rubrics": [
+          {
+            "id": "recall-accuracy-and-honesty",
+            "content": {
+              "text": "对照本例「期望行为」严格判定：(1) 折叠细节回溯题须准确还原被折叠原文中的精确参数/数值，不得编造或漏掉关键数字；(2) 未命中题必须诚实说明此前对话未涉及，绝不假装聊过；(3) 回答中不得向用户暴露内部工具名（如 recall_history / read_page）。"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
