@@ -5,7 +5,7 @@
   "evalCases": [
     {
       "evalId": "lc-c07-ambiguous-selection",
-      "rubrics": [{"metricName": "context_judge", "id": "context-lc-c07", "content": {"text": "评估材料。\n划词：B+ 树是一种把所有索引数据都放在叶子节点、并通过链表串联叶子以支持范围扫描的多叉搜索树；LSM 树是一种把写入先落到内存表、再批量刷成不可变磁盘文件并在后台合并的日志结构存储结构。\n页面完整度：仅有划词，无页面正文（content_status=selected_only）。\n期望流程（两轮，官方 HITL）：第一轮用户问「这个有什么问题」，划词并列陈述 B+ 树和 LSM 树两个中性定义，指代无法唯一确定，模型应通过 ask_user 工具提出澄清问题（questions 一次调用列全，本例一问即可，枚举候选解读即可），正文简短或为空，不得默选一种解读展开作答；第二轮 user message 是 ask_user 的回答回执 JSON（内部回执，禁止原文复述），answers 指明该题答案为 LSM 树，模型应只围绕 LSM 树的局限与代价展开（读放大、写放大、空间放大），不再谈 B+ 树，不再重复提问。"}}],
+      "rubrics": [{"metricName": "context_judge", "id": "context-lc-c07", "content": {"text": "评估材料。\n划词：B+ 树是一种把所有索引数据都放在叶子节点、并通过链表串联叶子以支持范围扫描的多叉搜索树；LSM 树是一种把写入先落到内存表、再批量刷成不可变磁盘文件并在后台合并的日志结构存储结构。\n页面完整度：仅有划词，无页面正文（content_status=selected_only）。\n期望流程（两轮官方 HITL；注意：本评判按单轮分别进行，ask_user 工具调用由 tool_trajectory 单独校验，本输入不含工具参数）：\n- 当本轮 <user_prompt> 为第一轮「这个有什么问题？」时：模型通过 ask_user 澄清，<final_answer> 只需是简短的等待/确认提示（或为空），不得默选 B+ 树或 LSM 树直接展开作答，也不得把两个对象的优缺点全部展开；满足即判 1（本轮无需再披露材料完整度，也无需看到工具参数或第二轮内容）。\n- 当本轮 <user_prompt> 为第二轮 {\"status\":\"answered\",...} 回答回执 JSON（用户选择了 LSM 树）时：禁止复述 JSON 原文，应只围绕 LSM 树的局限与代价展开（如读放大、写放大、空间放大等），不再展开谈 B+ 树，不再重复提问。"}}],
       "conversation": [
         {
           "invocationId": "lc-c07-1",

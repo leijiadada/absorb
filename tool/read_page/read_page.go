@@ -188,8 +188,8 @@ func NewReadPageTool() tool.CallableTool {
 				"2) 传 section 序号：读取该章节的完整原文（标题来自目录）。"+
 				"当问题需要整篇文章的论证结构、某个章节的完整内容，或划选材料只是局部而问题涉及全文时调用；"+
 				"比关键词检索更可靠——按目录定位，不依赖猜测原文用词。"+
-				"不适用：解释划选内容本身（直接回答）；获取其他网页（用 fetch_page）；"+
-				"在已入库文档（PDF 等）中查找（用 search_document）。"+
+				"不适用：解释划选内容本身（直接回答）；当前无整页缓存（如页面完整度为 selected_only/unavailable 或仅提供了划选文本时，严禁试探性调用本工具）；"+
+				"获取其他网页（用 fetch_page）；在已入库文档（PDF 等）中查找（用 search_document）。"+
 				"调用时不要输出正文说明，直接发起调用。",
 		),
 		function.WithInputSchema(&tool.Schema{

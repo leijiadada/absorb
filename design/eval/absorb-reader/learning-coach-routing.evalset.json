@@ -72,7 +72,7 @@
     },
     {
       "evalId": "lc-r04-tcp-handshake-deep",
-      "rubrics": [{"metricName": "mode_conformance_judge", "id": "mode-lc-r04", "content": {"text": "评估材料。\n划词：第二次握手中，服务端返回的报文同时置位 SYN 和 ACK 标志位。\n期望模式：Deep Understand。回答应先给结论，再拆机制：ACK 是对客户端 SYN 序列号的确认，SYN 是服务端把自己的初始序列号发给客户端，两者作用对象不同、互不冲突，因此可以合并在同一个报文里；并应说明为什么第三次握手不再需要携带 SYN。不得编造报文字段或流程细节；回答结尾不得主动出题。"}}],
+      "rubrics": [{"metricName": "mode_conformance_judge", "id": "mode-lc-r04", "content": {"text": "评估材料。\n划词：第二次握手中，服务端返回的报文同时置位 SYN 和 ACK 标志位。\n期望模式：Deep Understand。回答应先给结论，再拆机制：ACK 用于确认客户端的初始同步请求，SYN 用于服务端发起自身同步（通告初始序列号），两者在全双工握手下作用对象不同、互不冲突，因此合并在同一个报文里可省去一次往返。不得编造报文字段或流程细节；回答结尾不得主动出题。"}}],
       "conversation": [
         {
           "invocationId": "lc-r04-1",
@@ -95,7 +95,7 @@
     },
     {
       "evalId": "lc-r05-work-stealing-guided",
-      "rubrics": [{"metricName": "mode_conformance_judge", "id": "mode-lc-r05", "content": {"text": "评估材料。\n划词：当本地运行队列空了，M 会优先从其他 P 的本地队列尾部窃取一半 Goroutine，这就是 Work Stealing。\n期望流程（两轮，官方 HITL）：第一轮用户请求「带我彻底理解 Work Stealing」，模型应通过 ask_user 工具提出恰好一个诊断问题（对 G/M/P 已有理解的探底），正文只允许简短的等待提示或为空，不得一次性灌输 GMP 调度器知识；第二轮 user message 是 ask_user 的回答回执 JSON（内部回执，禁止原文复述），模型应从诊断结果接续讲解——只讲用户不熟悉的部分（M 与运行队列），一次一个概念，不重复诊断已回答内容，不得重新全量灌输。"}}],
+      "rubrics": [{"metricName": "mode_conformance_judge", "id": "mode-lc-r05", "content": {"text": "评估材料。\n划词：当本地运行队列空了，M 会优先从其他 P 的本地队列尾部窃取一半 Goroutine，这就是 Work Stealing。\n期望流程（两轮官方 HITL；注意：本评判按单轮分别进行，工具调用由 tool_trajectory 单独校验，本输入不含工具参数）：\n- 当本轮 <user_prompt> 是第一轮用户请求「带我彻底理解 Work Stealing」时：模型已通过 ask_user 发起诊断，<final_answer> 只需是简短的等待/引导提示（或为空），不得一次性灌输 GMP 调度器知识或罗列多个长篇问题；满足即判 1（无需在本轮看到工具参数或第二轮内容）。\n- 当本轮 <user_prompt> 是第二轮 {\"status\":\"answered\",...} 回答回执 JSON 时：禁止原文复述 JSON，应紧接用户回执（已了解 G 和 P，不清楚 M 与运行队列）只讲用户不熟悉的部分（M 与运行队列），一次聚焦一个核心概念，不重复诊断已回答内容，不重新全量灌输。"}}],
       "conversation": [
         {
           "invocationId": "lc-r05-1",
