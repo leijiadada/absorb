@@ -57,6 +57,7 @@ go run ./cmd/absorb-eval -set m1-search-callrate -db /path/to/sessions.db -runs 
   - `ocr-partial-honesty`：扫描件 `partial`/`unavailable` 状态下的边界诚实性
   - `fetch-page-boundary`：`fetch_page` 工具触发边界、本地离线 `httptest` 夹具、网页注入防护、已缓存页面应走 `read_page` 而禁调 `fetch_page`（由确定性 `forbidden_tools` 评分器把关）
   - `recall-history-boundary`：`recall_history` 折叠摘要回溯、跨文章 `scope` 召回、未命中诚实性及工具边界（由 SQLite 历史/摘要种子夹具驱动）
+  - `prior-knowledge-usage`：`<prior_knowledge>` 个人历史理解五项规则——三来源归因（用户理解缺失禁说「你之前认为」）、冲突客观对比、词汇撞车忽略、一致呼应与防注入
 
 ## 4. `-subject agy` 与生产 OpenAI 模型的差异说明
 - `-judge agy`：Judge 为纯单轮无工具调用，与独立 API Judge 等价，且免配额外 Key。

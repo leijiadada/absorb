@@ -120,12 +120,13 @@ type InvocationInput struct {
 
 // InvocationDeps 组装所需的运行时依赖：生产 AskHandler 与评估入口注入同一套实例。
 type InvocationDeps struct {
-	SessionSvc  *store.SessionService
-	Prompt      *PromptBuilder               // 公共提示词渲染器（nil 时退化 NewPromptBuilder("")）
-	WSFn        func() conf.WorkingSetConfig // 工作集配置读取闭包（nil 视为默认启用）
-	Knowledge   *knowledge.Service           // 个人知识服务（OKF 唯一知识真源；nil 时跳过生成前召回）
-	ProfilePath string                       // L3 用户画像文件路径（空时跳过注入）
-	MemoryGate  *MemoryGate                  // 记忆运行时开关（控制画像读取；nil 视为开启）
+	SessionSvc             *store.SessionService
+	Prompt                 *PromptBuilder               // 公共提示词渲染器（nil 时退化 NewPromptBuilder("")）
+	WSFn                   func() conf.WorkingSetConfig // 工作集配置读取闭包（nil 视为默认启用）
+	Knowledge              *knowledge.Service           // 个人知识服务（OKF 唯一知识真源；nil 时跳过生成前召回）
+	PriorKnowledgeOverride []PriorKnowledge             // 可选直注历史知识（仅评测/测试用；非空时跳过检索，直接走生产渲染）
+	ProfilePath            string                       // L3 用户画像文件路径（空时跳过注入）
+	MemoryGate             *MemoryGate                  // 记忆运行时开关（控制画像读取；nil 视为开启）
 }
 
 // KnowledgeRetrievalResult 单次生成前检索的完整结果，供 Prompt 注入与关联卡片复用。
@@ -197,8 +198,14 @@ func PrepareInvocation(ctx context.Context, app, user string, in InvocationInput
 	pageText, docScope := hydratePageOrDocument(ctx, sessionSvc, app, user, sessionID, filterKey, in, &askCtx)
 
 	askCtx.UserProfile = loadUserProfile(deps.ProfilePath, deps.MemoryGate)
-	priorItems, knowledgeResult := resolvePriorKnowledge(ctx, app, user, askCtx, in.CompareItemID, deps.Knowledge)
-	askCtx.PriorKnowledge = priorItems
+	var knowledgeResult KnowledgeRetrievalResult
+	if len(deps.PriorKnowledgeOverride) > 0 {
+		askCtx.PriorKnowledge = deps.PriorKnowledgeOverride
+	} else {
+		var priorItems []PriorKnowledge
+		priorItems, knowledgeResult = resolvePriorKnowledge(ctx, app, user, askCtx, in.CompareItemID, deps.Knowledge)
+		askCtx.PriorKnowledge = priorItems
+	}
 
 	prompt := pb.BuildUserMessage(askCtx)
 	log.Debugf("[Absorb] [%s] prompt:\n%s\n---", pb.ID(), prompt)

@@ -62,6 +62,7 @@ func (w *evalRunner) Run(ctx context.Context, userID, sessionID string, message 
 	profilePath := w.defaultProfilePath
 	gate := chat.NewMemoryGate(false)
 	wsFn := w.wsFn
+	var priorOverride []chat.PriorKnowledge
 
 	if st := ro.RuntimeState; st != nil {
 		if w.mockHTTP != nil && st["mock_http_routes"] != nil {
@@ -73,6 +74,11 @@ func (w *evalRunner) Run(ctx context.Context, userID, sessionID string, message 
 			// 摘要折叠评测期关闭 L1 工作集，防止被折叠的历史原文经 L1 重新回灌上下文。
 			off := false
 			wsFn = func() conf.WorkingSetConfig { return conf.WorkingSetConfig{Enabled: &off} }
+		}
+		if items, err := parsePriorKnowledgeFixtures(st); err != nil {
+			return nil, fmt.Errorf("解析 prior_knowledge 夹具失败: %w", err)
+		} else if len(items) > 0 {
+			priorOverride = items
 		}
 		in.Context = &chat.ContextInput{
 			Text:          expandMockBase(stateStr(st, "quote"), mockBase),
@@ -102,11 +108,12 @@ func (w *evalRunner) Run(ctx context.Context, userID, sessionID string, message 
 	}
 
 	prep, err := chat.PrepareInvocation(ctx, chat.AppName, userID, in, chat.InvocationDeps{
-		SessionSvc:  w.sess,
-		Prompt:      w.prompt,
-		WSFn:        wsFn,
-		ProfilePath: profilePath,
-		MemoryGate:  gate,
+		SessionSvc:             w.sess,
+		Prompt:                 w.prompt,
+		WSFn:                   wsFn,
+		PriorKnowledgeOverride: priorOverride,
+		ProfilePath:            profilePath,
+		MemoryGate:             gate,
 	})
 	if err != nil {
 		return nil, err

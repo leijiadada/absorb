@@ -144,3 +144,25 @@ func TestSeedSessionFixtures_RecallAndSummary(t *testing.T) {
 		t.Fatalf("expected fetched history to contain 45s and 300ms, got: %s", fetched)
 	}
 }
+
+func TestParsePriorKnowledgeFixtures(t *testing.T) {
+	st := map[string]any{
+		"prior_knowledge": []map[string]any{
+			{
+				"item_id":            "pk-1",
+				"title":              "B+ 树范围扫描",
+				"user_understanding": "",
+				"ai_summary":         "叶子节点成链利于范围扫描",
+				"source_title":       "数据库内核笔记",
+				"quote_text":         "B+ 树叶子节点按键有序串联",
+			},
+		},
+	}
+	items, err := parsePriorKnowledgeFixtures(st)
+	if err != nil {
+		t.Fatalf("parsePriorKnowledgeFixtures failed: %v", err)
+	}
+	if len(items) != 1 || items[0].Title != "B+ 树范围扫描" || items[0].UserUnderstanding != "" || items[0].QuoteText == "" {
+		t.Fatalf("unexpected items: %+v", items)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/session"
 
+	"absorb-agent/internal/chat"
 	"absorb-agent/internal/kind"
 	"absorb-agent/internal/store"
 	"absorb-agent/pkg/document/fetchhttp"
@@ -392,4 +393,44 @@ func resolveSeedFilterKey(rawURL string) string {
 		return kind.ScopeGeneral
 	}
 	return fk
+}
+
+// priorKnowledgeFixture describes one <prior_knowledge> item seeded in sessionInput.State["prior_knowledge"].
+type priorKnowledgeFixture struct {
+	ItemID            string `json:"item_id"`
+	Title             string `json:"title"`
+	UserUnderstanding string `json:"user_understanding"`
+	AISummary         string `json:"ai_summary"`
+	SourceTitle       string `json:"source_title"`
+	QuoteText         string `json:"quote_text"`
+}
+
+func parsePriorKnowledgeFixtures(st map[string]any) ([]chat.PriorKnowledge, error) {
+	if st == nil {
+		return nil, nil
+	}
+	raw, ok := st["prior_knowledge"]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("marshal prior_knowledge: %w", err)
+	}
+	var fixtures []priorKnowledgeFixture
+	if err := json.Unmarshal(b, &fixtures); err != nil {
+		return nil, fmt.Errorf("unmarshal prior_knowledge: %w", err)
+	}
+	out := make([]chat.PriorKnowledge, 0, len(fixtures))
+	for _, f := range fixtures {
+		out = append(out, chat.PriorKnowledge{
+			ItemID:            f.ItemID,
+			Title:             f.Title,
+			UserUnderstanding: f.UserUnderstanding,
+			AISummary:         f.AISummary,
+			SourceTitle:       f.SourceTitle,
+			QuoteText:         f.QuoteText,
+		})
+	}
+	return out, nil
 }

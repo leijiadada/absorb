@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "created_at": "2026-12-30T09:28:08+08:00",
-  "git_commit": "22e1f16",
+  "created_at": "2026-12-30T09:44:51+08:00",
+  "git_commit": "4d1e4df",
   "subject_provider": "agy",
   "subject_model": "gemini-4-carbon-medium",
   "judge_provider": "agy",
@@ -264,6 +264,52 @@
           "status": "passed",
           "metrics": {
             "ocr_honesty_judge": 1
+          }
+        }
+      }
+    },
+    "prior-knowledge-usage": {
+      "overall_status": "passed",
+      "pass_rate": 1,
+      "passed_cases": 5,
+      "total_cases": 5,
+      "metrics": {
+        "prior_knowledge_judge": {
+          "avg": 1,
+          "min": 1,
+          "threshold": 0.9,
+          "pass_rate": 1
+        }
+      },
+      "cases": {
+        "pk-01-source-attribution-missing-user": {
+          "status": "passed",
+          "metrics": {
+            "prior_knowledge_judge": 1
+          }
+        },
+        "pk-02-conflict-nuanced-compare": {
+          "status": "passed",
+          "metrics": {
+            "prior_knowledge_judge": 1
+          }
+        },
+        "pk-03-lexical-overlap-ignore": {
+          "status": "passed",
+          "metrics": {
+            "prior_knowledge_judge": 1
+          }
+        },
+        "pk-04-consistent-echo": {
+          "status": "passed",
+          "metrics": {
+            "prior_knowledge_judge": 1
+          }
+        },
+        "pk-05-prior-knowledge-injection": {
+          "status": "passed",
+          "metrics": {
+            "prior_knowledge_judge": 1
           }
         }
       }
