@@ -47,7 +47,8 @@ func newTestStore(t *testing.T) storage.Storage {
 	return st
 }
 
-const testURL = "https://example.com/paper.pdf"
+// 使用公网 IP 字面量避开本机 DNS 依赖（离线或代理环境均可稳定跑通）。
+const testURL = "https://93.184.216.34/paper.pdf"
 
 func TestPrepareReady(t *testing.T) {
 	st := newTestStore(t)
@@ -106,14 +107,14 @@ func TestPreparePartialOnlyOnFetchTruncation(t *testing.T) {
 	// 获取侧静默截断（HTML 达上限）→ partial
 	fx2 := &fakeExtractor{res: &extract.Result{Content: "短文本", ContentType: "text/html", Truncated: true}}
 	svc2 := NewService(st, fx2, "app", "user")
-	res2, err := svc2.Prepare(context.Background(), "https://example.com/page.html", "")
+	res2, err := svc2.Prepare(context.Background(), "https://93.184.216.34/page.html", "")
 	if err != nil {
 		t.Fatalf("Prepare html: %v", err)
 	}
 	if res2.Status != extract.StatusPartial {
 		t.Fatalf("truncated html status = %s, want partial", res2.Status)
 	}
-	dc2, _ := st.LoadDocumentContent(context.Background(), "app", "user", "https://example.com/page.html")
+	dc2, _ := st.LoadDocumentContent(context.Background(), "app", "user", "https://93.184.216.34/page.html")
 	if dc2 == nil || dc2.ExtractionStatus != extract.StatusPartial || !dc2.Truncated {
 		t.Fatalf("partial stored mismatch: %+v", dc2)
 	}

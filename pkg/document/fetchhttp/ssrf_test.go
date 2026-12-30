@@ -34,6 +34,7 @@ func TestValidatePublicURL(t *testing.T) {
 		{"172.16/12 私网", "http://172.16.0.9/x", true},
 		{"192.168/16 私网", "http://192.168.1.5/x", true},
 		{"链路本地含云元数据地址", "http://169.254.169.254/latest/meta-data", true},
+		{"Fake-IP 字面量仍拒绝", "http://198.18.0.190/x", true},
 		{"非 http 协议", "file:///C:/Windows/system.ini", true},
 		{"ftp 协议", "ftp://example.com/x", true},
 		{"非 URL 输入", "随便一段话", true},
@@ -65,6 +66,7 @@ func TestValidatePublicURLDNSRejections(t *testing.T) {
 	}{
 		{"解析结果为私网", []net.IP{net.ParseIP("10.1.2.3")}},
 		{"多 IP 之一为内网（全 IP 判定）", []net.IP{net.ParseIP("93.184.216.34"), net.ParseIP("192.168.0.1")}},
+		{"Fake-IP 混杂环回仍拒绝", []net.IP{net.ParseIP("198.18.0.190"), net.ParseIP("127.0.0.1")}},
 		{"解析结果为环回", []net.IP{net.ParseIP("127.0.0.1")}},
 		{"IPv4-mapped IPv6 私网", []net.IP{net.ParseIP("::ffff:10.0.0.1")}},
 	}
@@ -78,6 +80,15 @@ func TestValidatePublicURLDNSRejections(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("域名解析为 TUN Fake-IP 放行", func(t *testing.T) {
+		origLookup := lookupIP
+		lookupIP = func(host string) ([]net.IP, error) { return []net.IP{net.ParseIP("198.18.0.190")}, nil }
+		t.Cleanup(func() { lookupIP = origLookup })
+		if err := ValidatePublicURL("https://example.com/paper.pdf"); err != nil {
+			t.Fatalf("TUN Fake-IP from DNS should be allowed, got: %v", err)
+		}
+	})
 
 	t.Run("域名解析失败拒绝", func(t *testing.T) {
 		origLookup := lookupIP

@@ -60,11 +60,29 @@ func ValidatePublicURL(raw string) error {
 		return fmt.Errorf("域名解析失败: %w", err)
 	}
 	for _, ip := range ips {
-		if !isPublicIP(ip) {
+		// 域名经系统 DNS 解析出 198.18.0.0/15 通常是本机 TUN 代理（Clash/Mihomo/sing-box）
+		// 分配的 Fake-IP；环回/私网/云元数据等高危地址仍严格拒绝，且直接填 IP 字面量不放行。
+		if !isPublicIP(ip) && !isTunnelFakeIP(ip) {
 			return fmt.Errorf("拒绝访问非公网地址: %s → %s", host, ip)
 		}
 	}
 	return nil
+}
+
+// tunnelFakeIPCIDR 桌面 TUN 代理 Fake-IP 常用网段（RFC 2544 benchmarking，Clash/Mihomo/sing-box 默认池）。
+var tunnelFakeIPCIDR = func() *net.IPNet {
+	_, n, err := net.ParseCIDR("198.18.0.0/15")
+	if err != nil {
+		panic(err)
+	}
+	return n
+}()
+
+func isTunnelFakeIP(ip net.IP) bool {
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
+	return tunnelFakeIPCIDR.Contains(ip)
 }
 
 // extraNonPublicCIDRs 标准库 IsPrivate/IsLoopback 未覆盖的保留网段（CGNAT、当前网络、文档、基准、保留/广播等）。
